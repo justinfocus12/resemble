@@ -78,8 +78,8 @@ function SpeedyWeather.forcing!(
         model::AbstractModel,
     )
     # Damping
-    diagn.tendencies.vor_tend .-= progn.vor[:,:,lf] .* drag
-    diagn.tendencies.div_tend .-= progn.div[:,:,lf] .* drag
+    diagn.tendencies.vor_tend .-= progn.vor[:,:,lf] .* forcing.drag
+    diagn.tendencies.div_tend .-= progn.div[:,:,lf] .* forcing.drag
     # Forcing
     rng = forcing.rngs[1]
     layer = 1
@@ -239,7 +239,7 @@ function main(pert_lon, pert_lat, pert_radius)
     # ----------- Directories -----------
     dir_output_base = joinpath(
                                "/net/scratch/jfinkel/resemble/shallowwater",
-                               "2026-03-29/1"
+                               "2026-03-29/2"
                               )
     param_string = @sprintf("T%d_drag%.1e_eps%.0e_wave%d_pertlon%dlat%drad%.1f", trunc, drag, energy_input, wavenumber, pert_lon*180/pi, pert_lat*180/pi, pert_radius)
     dir_output_pert = joinpath(dir_output_base, 
