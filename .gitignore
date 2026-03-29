@@ -1,0 +1,49 @@
+# Ignore stuff inside data, but keep the directory 
+data/*
+!data/.gitkeep
+
+# Binary outputs 
+*.nc
+*.hdf5
+*.npy
+*.jld2
+*.pickle
+*.pkl
+*.csv
+*.log
+
+# HPC artifacts 
+*.out
+*.err
+core.*
+
+# --- PYTHON ARTIFACTS ---
+__pycache__/
+*.py[cod]
+*$py.class
+.venv/
+env/
+venv/
+.ipynb_checkpoints/
+
+# --- JULIA ARTIFACTS ---
+scripts/compiled/
+*.jl.cov
+*.jl.mem
+
+# --- COMPILED CODE & BINARIES ---
+*.so
+*.dylib
+*.dll
+*.exe
+*.o
+*.obj
+*.a
+
+# --- SYSTEM & IDE ---
+.DS_Store
+.vscode/
+.idea/
+.env
+*.swp        # Vim swap files
+*~           # Backup files
