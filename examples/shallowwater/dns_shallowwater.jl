@@ -53,15 +53,33 @@ end
 
 #---------------- Custom forcing ------------------------
 @kwdef struct MyForcing{NF} <: SpeedyWeather.AbstractForcing
+    # Linear drag on both vorticity and divergence  (ergo, velocity)
     drag::NF = 0.0 # units of s⁻¹
+
+    # Stochastic forcing
+    rngs::Vector{<:Random.AbstractRNG} = [Random.MersenneTwister(387)] # in an array just to make it a refernce; TODO turn into "Ref"
     wavenumber::Integer = 16
     wavenumber_halfwidth::Integer = 2
-    decor_timescale = Day(0.0)
+    decor_timescale::NF = 0.0
     energy_input::NF = 0.0
-    rngs::Vector{<:Random.AbstractRNG} = [Random.MersenneTwister(387)] # in an array just to make it a refernce; TODO turn into "Ref"
-    # TODO things to try for forcing
-    # 1. Vary the central wavenumber and width of the forcing
-    # 2. Include autocorrelation in the noise 
+    coefs::Vector{NF}
+    fnms::Vector{Vector{NF}}
+
+    function MyForcing(wavenumber::Int64, wavenumber_halfwidth::Int64, energy_input::NF; kwargs...) where NF
+        fnms = [zeros{NF}(wavenumber+dw+1) for dw=(-wavenumber_halfwidth):wavenumber_halfwidth]
+        coefs = zeros{NF}(2*wavenumber+1)
+        for (i_n,n) in enumerate(wavenumber .+ (-wavenumber_halfwidth:wavenumber_halfwidth))
+            coefs[i_n] = sqrt(
+                              2*n*(n+1)*forcing.energy_input / 
+                              ((2*n+1) * model.time_stepping.Δt_sec * forcing.wavenumber_halfwidth * 2)
+                             )
+            for m = 0:n
+                U = rand(rng, model.spectral_grid.NF)
+                fnms[m][n+1] = exp(1im * 2pi * U) * coef 
+            end
+        end
+        return MyForcing(coefs=coefs, fnms=fnms; kwargs...)
+    end
 end
 
 
@@ -83,21 +101,19 @@ function SpeedyWeather.forcing!(
     # Forcing
     rng = forcing.rngs[1]
     layer = 1
-    for n = forcing.wavenumber .+ (-forcing.wavenumber_halfwidth:forcing.wavenumber_halfwidth)
-        coef = sqrt(
-                    2*n*(n+1)*forcing.energy_input / 
-                    ((2*n+1) * model.time_stepping.Δt_sec * forcing.wavenumber_halfwidth * 2)
-                   )
-        for m = 0:n
+    memory_coef = exp(-model.time_stepping.Δt_sec / forcing.decor_timescale)
+    for (i_n,n) in enumerate(forcing.wavenumber .+ (-forcing.wavenumber_halfwidth:forcing.wavenumber_halfwidth))
+        for (i_m,m) in enumerate(0:n)
             U = rand(rng, model.spectral_grid.NF)
-            fnm = exp(1im * 2pi * U) * coef 
+            fnm = memory_coef * fnms[i_n][i_m] + sqrt(1-memory_coef^2) * exp(1im * 2pi * U) * forcing.coefs[i_n] 
             znm = progn.vor[n+1,m+1,layer,lf]
             if (znm != 0) && (fnm != 0)
                 fnm /= (conj(znm) * fnm)
             else
                 fnm = 0.0
             end
-            diagn.tendencies.vor_tend[n+1,m+1,layer] += forcing.energy_input * fnm
+            fnms[i_n][i_m] = fnm
+            diagn.tendencies.vor_tend[n+1,m+1,layer] += forcing.energy_input * fms[i_n][i_m]
             if isnan(diagn.tendencies.vor_tend[n+1,m+1,layer])
                 @infiltrate
             end
