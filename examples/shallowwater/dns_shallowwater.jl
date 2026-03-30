@@ -52,40 +52,40 @@ function ax_style_args()
 end
 
 #---------------- Custom forcing ------------------------
-@kwdef struct MyForcing{NF} <: SpeedyWeather.AbstractForcing
+struct MyForcing{NF} <: SpeedyWeather.AbstractForcing
     # Linear drag on both vorticity and divergence  (ergo, velocity)
-    drag::NF = 0.0 # units of s⁻¹
+    drag::NF # units of s⁻¹
+    rngs::Vector{<:Random.AbstractRNG}
 
     # Stochastic forcing
-    rngs::Vector{<:Random.AbstractRNG} = [Random.MersenneTwister(387)] # in an array just to make it a refernce; TODO turn into "Ref"
-    wavenumber::Integer = 16
-    wavenumber_halfwidth::Integer = 2
-    decor_timescale::NF = 0.0
-    energy_input::NF = 0.0
+    wavenumber::Integer
+    wavenumber_halfwidth::Integer
+    decor_timescale::NF
+    energy_input::NF
     coefs::Vector{NF}
-    fnms::Vector{Vector{NF}}
+    fnms::Vector{Vector{Complex{NF}}}
 
-    function MyForcing(wavenumber::Int64, wavenumber_halfwidth::Int64, energy_input::NF; kwargs...) where NF
-        fnms = [zeros{NF}(wavenumber+dw+1) for dw=(-wavenumber_halfwidth):wavenumber_halfwidth]
-        coefs = zeros{NF}(2*wavenumber+1)
-        for (i_n,n) in enumerate(wavenumber .+ (-wavenumber_halfwidth:wavenumber_halfwidth))
-            coefs[i_n] = sqrt(
-                              2*n*(n+1)*forcing.energy_input / 
-                              ((2*n+1) * model.time_stepping.Δt_sec * forcing.wavenumber_halfwidth * 2)
-                             )
-            for m = 0:n
-                U = rand(rng, model.spectral_grid.NF)
-                fnms[m][n+1] = exp(1im * 2pi * U) * coef 
-            end
-        end
-        return MyForcing(coefs=coefs, fnms=fnms; kwargs...)
+    function MyForcing(drag::NF, rngseed::Integer, wavenumber::Integer, wavenumber_halfwidth::Integer, decor_timescale::NF, energy_input::NF) where NF
+        # here we just allocate arrays of the right size. We initialize them in initialize!
+        fnms = [zeros(NF, wavenumber+dw+1) for dw=(-wavenumber_halfwidth):wavenumber_halfwidth]
+        coefs = zeros(NF, 2*wavenumber+1)
+        rngs = [Random.MersenneTwister(rngseed)]
+        return new{NF}(drag, rngs, wavenumber, wavenumber_halfwidth, decor_timescale, energy_input, coefs, fnms)
     end
 end
 
-
 function SpeedyWeather.initialize!(forcing::MyForcing, model::AbstractModel)
-    dt = model.time_stepping.Δt_sec # just in case this might be useful...but probably not 
-    # TODO initialize the coefficient arrays so as not to re-compute them each timestep 
+    rng = forcing.rngs[1]
+    for (i_n,n) in enumerate(forcing.wavenumber .+ (-forcing.wavenumber_halfwidth:forcing.wavenumber_halfwidth))
+        forcing.coefs[i_n] = sqrt(
+                          2*n*(n+1) * forcing.energy_input / 
+                          ((2*n+1) * model.time_stepping.Δt_sec * forcing.wavenumber_halfwidth * 2)
+                         )
+        for (i_m,m) in enumerate(0:n)
+            U = rand(rng, model.spectral_grid.NF)
+            forcing.fnms[i_n][i_m] = exp(1im * 2pi * U) * forcing.coefs[i_n]
+        end
+    end
     return nothing
 end
 function SpeedyWeather.forcing!(
@@ -101,18 +101,18 @@ function SpeedyWeather.forcing!(
     # Forcing
     rng = forcing.rngs[1]
     layer = 1
-    memory_coef = exp(-model.time_stepping.Δt_sec / forcing.decor_timescale)
+    memory_coef = exp(-model.time_stepping.Δt_sec / forcing.decor_timescale) # decor small, memory coef ~ exp(-inf) = 0
     for (i_n,n) in enumerate(forcing.wavenumber .+ (-forcing.wavenumber_halfwidth:forcing.wavenumber_halfwidth))
         for (i_m,m) in enumerate(0:n)
             U = rand(rng, model.spectral_grid.NF)
-            fnm = memory_coef * fnms[i_n][i_m] + sqrt(1-memory_coef^2) * exp(1im * 2pi * U) * forcing.coefs[i_n] 
+            fnm = memory_coef * forcing.fnms[i_n][i_m] + sqrt(1-memory_coef^2) * exp(1im * 2pi * U) * forcing.coefs[i_n] 
             znm = progn.vor[n+1,m+1,layer,lf]
             if (znm != 0) && (fnm != 0)
                 fnm /= (conj(znm) * fnm)
             else
                 fnm = 0.0
             end
-            fnms[i_n][i_m] = fnm
+            forcing.fnms[i_n][i_m] = fnm
             diagn.tendencies.vor_tend[n+1,m+1,layer] += forcing.energy_input * fms[i_n][i_m]
             if isnan(diagn.tendencies.vor_tend[n+1,m+1,layer])
                 @infiltrate
@@ -220,7 +220,7 @@ end
 
     
 
-function main(pert_lon, pert_lat, pert_radius)
+function main(NF)
     #pert_wavenumber_mer, pert_wavenumber_zon = kpert, kpert
     todo = Dict{String,Bool}(
                              "dns" =>              1,
@@ -233,23 +233,29 @@ function main(pert_lon, pert_lat, pert_radius)
 
     # ------------ Adjustable parameters ----------------
     # Regarding physics
-    trunc = 21
-    drag = 0.0
-    energy_input = 1e-2
-    wavenumber = 3
+    trunc = 42
+    drag::NF = 0.0
+    energy_input::NF = 1e-2
+    wavenumber = 14
+    wavenumber_halfwidth = 2
+    decor_timescale::NF = 24*3600
+    rngseed = 387
     # Regarding ensemble
-    durations_dns_chunks = [720]
+    durations_dns_chunks = [180]
     num_chunks_dns = length(durations_dns_chunks)
     duration_branch = 20
     num_nonzero_perts = 6
     init_time = DateTime(2020,1,1)
     # Regarding perturbations
+    pert_lon::NF = pi/2
+    pert_lat::NF = pi/3
+    pert_radius::NF = 2pi/5
     pert_magnitude_abs = 0.05 * 2pi/(24*3600)
 
     # ------------------------------------ end Adjustable parameters ---
 
     # ---------- Derived parameters -------
-    perts_abs = Vector{Float32}(pert_magnitude_abs .* vcat([0.0], range(-1,1; length=num_nonzero_perts)))
+    perts_abs = Vector{NF}(pert_magnitude_abs .* vcat([0.0], range(-1,1; length=num_nonzero_perts)))
     # ------------------------------------- end Derived parameter ----
 
     # ----------- Directories -----------
@@ -257,7 +263,7 @@ function main(pert_lon, pert_lat, pert_radius)
                                "/net/scratch/jfinkel/resemble/shallowwater",
                                "2026-03-29/2"
                               )
-    param_string = @sprintf("T%d_drag%.1e_eps%.0e_wave%d_pertlon%dlat%drad%.1f", trunc, drag, energy_input, wavenumber, pert_lon*180/pi, pert_lat*180/pi, pert_radius)
+    param_string = @sprintf("T%d_drag%.1e_eps%.0e_wave%dpm%d_pertlon%dlat%drad%.1f", trunc, drag, energy_input, wavenumber, wavenumber_halfwidth, pert_lon*180/pi, pert_lat*180/pi, pert_radius)
     dir_output_pert = joinpath(dir_output_base, 
                                replace(param_string, "."=>"p"),
                               )
@@ -297,7 +303,7 @@ function main(pert_lon, pert_lat, pert_radius)
     grid_disp = FullClenshawGrid(48) # for display purposes only 
     londs_disp,latds_disp = get_londlatds(grid_disp)
     orography = NoOrography(spectral_grid) #EarthOrography(spectral_grid)
-    forcing = MyForcing{spectral_grid.NF}(drag=drag, energy_input=energy_input, wavenumber=wavenumber)
+    forcing = MyForcing(drag, rngseed, wavenumber, wavenumber_halfwidth, decor_timescale, energy_input)
     coriolis = Coriolis(spectral_grid; f=(2 * 2pi/(24*3600)) .* sin.(get_lat(spectral_grid.grid)))
     # --------------------------------------- end Constant shared configurations ---------
 
@@ -546,7 +552,6 @@ function main(pert_lon, pert_lat, pert_radius)
     
 end
 
-pert_lon = pi/2
-pert_lat = pi/6
-pert_radius = 2pi/5
-main(pert_lon, pert_lat, pert_radius)
+
+NFSpeedy = Float32
+main(NFSpeedy)
