@@ -83,7 +83,7 @@ function SpeedyWeather.initialize!(forcing::MyForcing, model::AbstractModel)
                          )
         for (i_m,m) in enumerate(0:n)
             U = rand(rng, model.spectral_grid.NF)
-            forcing.fnms[i_n][i_m] = exp(1im * 2pi * U) * forcing.coefs[i_n]
+            forcing.fnms[i_n][i_m] = exp(1im * 2pi * U) #* forcing.coefs[i_n]
         end
     end
     return nothing
@@ -105,16 +105,11 @@ function SpeedyWeather.forcing!(
     for (i_n,n) in enumerate(forcing.wavenumber .+ (-forcing.wavenumber_halfwidth:forcing.wavenumber_halfwidth))
         for (i_m,m) in enumerate(0:n)
             U = rand(rng, model.spectral_grid.NF)
-            fnm = memory_coef * forcing.fnms[i_n][i_m] + sqrt(1-memory_coef^2) * exp(1im * 2pi * U) * forcing.coefs[i_n] 
+            forcing.fnms[i_n][i_m] = memory_coef * forcing.fnms[i_n][i_m] + sqrt(1-memory_coef^2) * exp(1im * 2pi * U) #* forcing.coefs[i_n] 
             znm = progn.vor[n+1,m+1,layer,lf]
-            if (znm != 0) && (fnm != 0)
-                fnm /= (conj(znm) * fnm)
-            else
-                fnm = 0.0
-            end
-            forcing.fnms[i_n][i_m] = fnm
-            diagn.tendencies.vor_tend[n+1,m+1,layer] += forcing.energy_input * fms[i_n][i_m]
-            if isnan(diagn.tendencies.vor_tend[n+1,m+1,layer])
+            fnm_scaled = forcing.fnms[i_n][i_m] * forcing.energy_input * (znm==0 || forcing.fnms[i_n][i_m]==0 ? 0 : 1/(conj(znm) * forcing.fnms[i_n][i_m]))
+            diagn.tendencies.vor_tend[n+1,m+1,layer] += fnm_scaled
+            if !isfinite(diagn.tendencies.vor_tend[n+1,m+1,layer])
                 @infiltrate
             end
         end
@@ -136,7 +131,7 @@ function animate_field(
     )
     (time_dim,lat_dim,layer_dim,F_xyzt,lats,lons,times,layers
     ) = (
-         nc.NCDataset(data_filename) do ds
+         nc.NCDataset(data_filename,"r") do ds
              time_dim,lat_dim,layer_dim = map(dim_name->getdim(dim_name,ds[field_name]), ("time","lat","layer"))
              F_xyzt, lats, lons, times, layers = map(dim_name->Array(ds[dim_name]), (field_name, "lat","lon","time","layer"))
              F_xyzt = reverse(F_xyzt; dims=lat_dim)
@@ -224,21 +219,22 @@ function main(NF)
     #pert_wavenumber_mer, pert_wavenumber_zon = kpert, kpert
     todo = Dict{String,Bool}(
                              "dns" =>              1,
-                             "plot_dns_snap" =>    1,
                              "plot_dns_anim" =>    1,
                              "plot_dns_tser" =>    1,
                              "perturb" =>          0,
                              "plot_perts" =>       0,
+                             # ----- old stuff ------
+                             "plot_dns_snap" =>    0,
                             )
 
     # ------------ Adjustable parameters ----------------
     # Regarding physics
     trunc = 42
-    drag::NF = 0.0
+    drag::NF = 1 / 1.5
     energy_input::NF = 1e-2
     wavenumber = 14
     wavenumber_halfwidth = 2
-    decor_timescale::NF = 24*3600
+    decor_timescale::NF = 1000 * 24*3600
     rngseed = 387
     # Regarding ensemble
     durations_dns_chunks = [180]
@@ -250,7 +246,8 @@ function main(NF)
     pert_lon::NF = pi/2
     pert_lat::NF = pi/3
     pert_radius::NF = 2pi/5
-    pert_magnitude_abs = 0.05 * 2pi/(24*3600)
+    pert_impulsive_mag_rel = 0*1/10
+    pert_magnitude_abs = 0.001 * 2pi/(24*3600)
 
     # ------------------------------------ end Adjustable parameters ---
 
@@ -261,9 +258,9 @@ function main(NF)
     # ----------- Directories -----------
     dir_output_base = joinpath(
                                "/net/scratch/jfinkel/resemble/shallowwater",
-                               "2026-03-29/2"
+                               "2026-03-29/4"
                               )
-    param_string = @sprintf("T%d_drag%.1e_eps%.0e_wave%dpm%d_pertlon%dlat%drad%.1f", trunc, drag, energy_input, wavenumber, wavenumber_halfwidth, pert_lon*180/pi, pert_lat*180/pi, pert_radius)
+    param_string = @sprintf("T%d_drag%.1e_imp%.1e_eps%.0e_mem%.1e_wave%dpm%d_pertlon%dlat%drad%.1f", trunc, drag, pert_impulsive_mag_rel, energy_input, decor_timescale, wavenumber, wavenumber_halfwidth, pert_lon*180/pi, pert_lat*180/pi, pert_radius)
     dir_output_pert = joinpath(dir_output_base, 
                                replace(param_string, "."=>"p"),
                               )
@@ -345,7 +342,7 @@ function main(NF)
             if true #i_dns_chunk == 1
                 pres_grid = transform(sim.prognostic_variables.pres[:,1], spectrans)
                 pres_scale = maximum(abs.(pres_grid))
-                pres_grid .*= (1 .+ pert_grid_unit./10)
+                pres_grid .*= (1 .+ pert_grid_unit.*pert_impulsive_mag_rel)
                 pres_spec = transform(pres_grid, spectrans)
                 #sim.prognostic_variables.pres[:,1] .= pres_spec.data
             end
