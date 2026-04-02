@@ -95,22 +95,35 @@ function SpeedyWeather.forcing!(
         lf::Integer,
         model::AbstractModel,
     )
-    # Damping
+    # Drag
     diagn.tendencies.vor_tend .-= progn.vor[:,:,lf] .* forcing.drag
     diagn.tendencies.div_tend .-= progn.div[:,:,lf] .* forcing.drag
-    # Forcing
+    # Diffusion parameters
+    N = model.spectral_grid.trunc
+    δₕ = 4
+    νₕ = 10 / (N*(N+1))^δₕ
+    # TODO complete this 
+    
+    # Forcing parameters 
     rng = forcing.rngs[1]
     layer = 1
     memory_coef = exp(-model.time_stepping.Δt_sec / forcing.decor_timescale) # decor small, memory coef ~ exp(-inf) = 0
+    normalizer = 0.0
     for (i_n,n) in enumerate(forcing.wavenumber .+ (-forcing.wavenumber_halfwidth:forcing.wavenumber_halfwidth))
         for (i_m,m) in enumerate(0:n)
             U = rand(rng, model.spectral_grid.NF)
             forcing.fnms[i_n][i_m] = memory_coef * forcing.fnms[i_n][i_m] + sqrt(1-memory_coef^2) * exp(1im * 2pi * U) #* forcing.coefs[i_n] 
             znm = progn.vor[n+1,m+1,layer,lf]
-            fnm_scaled = forcing.fnms[i_n][i_m] * forcing.energy_input * (znm==0 || forcing.fnms[i_n][i_m]==0 ? 0 : 1/(conj(znm) * forcing.fnms[i_n][i_m]))
-            diagn.tendencies.vor_tend[n+1,m+1,layer] += fnm_scaled
-            if !isfinite(diagn.tendencies.vor_tend[n+1,m+1,layer])
-                @infiltrate
+            normalizer += conj(znm) * forcing.fnms[i_n][i_m]
+            @infiltrate !isfinite(normalizer)
+        end
+    end
+    if normalizer != 0
+        for (i_n,n) in enumerate(forcing.wavenumber .+ (-forcing.wavenumber_halfwidth:forcing.wavenumber_halfwidth))
+            for (i_m,m) in enumerate(0:n)
+                @infiltrate !isfinite(normalizer)
+                fnm_scaled = forcing.fnms[i_n][i_m] * forcing.energy_input / normalizer
+                diagn.tendencies.vor_tend[n+1,m+1,layer] += fnm_scaled
             end
         end
     end
@@ -229,9 +242,9 @@ function main(NF)
 
     # ------------ Adjustable parameters ----------------
     # Regarding physics
-    trunc = 42
+    trunc = 21
     drag::NF = 1 / 1.5
-    energy_input::NF = 1e-2
+    energy_input::NF = 1 * 1e-1
     wavenumber = 14
     wavenumber_halfwidth = 2
     decor_timescale::NF = 1000 * 24*3600
@@ -258,7 +271,7 @@ function main(NF)
     # ----------- Directories -----------
     dir_output_base = joinpath(
                                "/net/scratch/jfinkel/resemble/shallowwater",
-                               "2026-03-29/4"
+                               "2026-04-01/1"
                               )
     param_string = @sprintf("T%d_drag%.1e_imp%.1e_eps%.0e_mem%.1e_wave%dpm%d_pertlon%dlat%drad%.1f", trunc, drag, pert_impulsive_mag_rel, energy_input, decor_timescale, wavenumber, wavenumber_halfwidth, pert_lon*180/pi, pert_lat*180/pi, pert_radius)
     dir_output_pert = joinpath(dir_output_base, 
