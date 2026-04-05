@@ -280,8 +280,8 @@ function main(NF)
     # ------------ Adjustable parameters ----------------
     # Regarding physics
     trunc = 21
-    drag::NF = 1e-2 / 1.5
-    energy_input::NF = 1 * 1e-1
+    drag::NF = 0 / 1.5
+    energy_input::NF = 0 * 1.2e-6
     wavenumber = 14
     wavenumber_halfwidth = 2
     decor_timescale::NF = 1000 * 24*3600
@@ -309,7 +309,7 @@ function main(NF)
     # ----------- Directories -----------
     dir_output_base = joinpath(
                                "/net/scratch/jfinkel/resemble/shallowwater",
-                               "2026-04-03/1"
+                               "2026-04-04/1"
                               )
     param_string = @sprintf("T%d_drag%.1e_dis%s_imp%.1e_eps%.0e_mem%.1e_wave%dpm%d_pertlon%dlat%drad%.1f", trunc, drag, largediss, pert_impulsive_mag_rel, energy_input, decor_timescale, wavenumber, wavenumber_halfwidth, pert_lon*180/pi, pert_lat*180/pi, pert_radius)
     dir_output_pert = joinpath(dir_output_base, 
