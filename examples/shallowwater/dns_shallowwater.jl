@@ -59,6 +59,7 @@ struct MyForcing{NF} <: SpeedyWeather.AbstractForcing
 
     # Dissipation
     largediss::String
+    smalldiss::String
 
     # Stochastic forcing
     wavenumber::Integer
@@ -68,12 +69,12 @@ struct MyForcing{NF} <: SpeedyWeather.AbstractForcing
     coefs::Vector{NF}
     fnms::Vector{Vector{Complex{NF}}}
 
-    function MyForcing(drag::NF, rngseed::Integer, largediss::String, wavenumber::Integer, wavenumber_halfwidth::Integer, decor_timescale::NF, energy_input::NF) where NF
+    function MyForcing(drag::NF, rngseed::Integer, largediss::String, smalldiss::String, wavenumber::Integer, wavenumber_halfwidth::Integer, decor_timescale::NF, energy_input::NF) where NF
         # here we just allocate arrays of the right size. We initialize them in initialize!
         fnms = [zeros(NF, wavenumber+dw+1) for dw=(-wavenumber_halfwidth):wavenumber_halfwidth]
         coefs = zeros(NF, 2*wavenumber+1)
         rngs = [Random.MersenneTwister(rngseed)]
-        return new{NF}(drag, rngs, largediss, wavenumber, wavenumber_halfwidth, decor_timescale, energy_input, coefs, fnms)
+        return new{NF}(drag, rngs, largediss, smalldiss, wavenumber, wavenumber_halfwidth, decor_timescale, energy_input, coefs, fnms)
     end
 end
 
@@ -107,8 +108,13 @@ function SpeedyWeather.forcing!(
     lengthscale = model.planet.radius
     timescale = 24*3600.0
     N = model.spectral_grid.trunc
-    δₕ = 4
-    νₕ = 10 / (N*(N+1))^δₕ 
+    if forcing.smalldiss == "off"
+        δₕ = 1
+        νₕ = 0
+    else
+        δₕ = 4
+        νₕ = 1 / (N*(N+1))^δₕ / 0.1  # the denominator coefficient is the timescale for largest wavenumbers
+    end
     if forcing.largediss == "ray"
         νₗ = 0.0001 
         δₗ = 0
@@ -117,26 +123,34 @@ function SpeedyWeather.forcing!(
         νₗ = 1.0
         δₗ = 0
         D_ζ = D_δ = 0.0
-        D_η = 1.0
+        D_η = 1.0 
     elseif forcing.largediss == "hyp"
         νₗ = 0.01
         δₗ = -1
-        D_ζ = D_δ = D_η = 1.0
+        D_ζ = D_δ = D_η = 1.0 
+    elseif forcing.largediss == "off"
+        δₗ = 1
+        νₗ = 0.0
+        D_ζ = D_δ = D_η = 1.0 
     end
 
-    #νₕ *= lengthscale^2/timescale
-    #νₗ *= lengthscale^2/timescale
+    νₕ *= 1/timescale #lengthscale^2/timescale
+    νₗ *= 1/timescale #lengthscale^2/timescale
+    #@infiltrate
+    # For debugging: take ∇² of progn.vor, and compare with -l(l+1) * progn.vor
 
     for n = 1:N # no diffusion acting at zero wavenumber
         for m = 0:n
             lap_eigval_neg = n*(n+1) * one(NF) #/model.planet.radius^2
-            diffusion_operator = -(νₕ*lap_eigval_neg^δₕ + νₗ*lap_eigval_neg^δₗ) / timescale
-            if true 
+            diffusion_operator = -(νₕ*lap_eigval_neg^δₕ + νₗ*lap_eigval_neg^δₗ) 
+            if true
                 diagn.tendencies.vor_tend[n+1,m+1,layer] += D_ζ * diffusion_operator * progn.vor[n+1,m+1,layer,lf]
                 diagn.tendencies.div_tend[n+1,m+1,layer] += D_δ * diffusion_operator * progn.div[n+1,m+1,layer,lf]
-                diagn.tendencies.pres_tend[n+1,m+1] += D_η * diffusion_operator * progn.pres[n+1,m+1,lf]
+                diagn.tendencies.pres_tend[n+1,m+1] +=      D_η * diffusion_operator * progn.pres[n+1,m+1,lf]
             end
-            @infiltrate !all([all(isfinite.(arr)) for arr=(diagn.tendencies.vor_tend,diagn.tendencies.div_tend,diagn.tendencies.pres_tend)])
+            if !all([all(isfinite.(arr)) for arr=(diagn.tendencies.vor_tend,diagn.tendencies.div_tend,diagn.tendencies.pres_tend)])
+                error()
+            end
         end
     end
 
@@ -281,14 +295,15 @@ function main(NF)
     # Regarding physics
     trunc = 21
     drag::NF = 0 / 1.5
-    energy_input::NF = 0 * 1.2e-6
-    wavenumber = 14
+    energy_input::NF = 1 * 1e-6
+    wavenumber = 12
     wavenumber_halfwidth = 2
-    decor_timescale::NF = 1000 * 24*3600
+    decor_timescale::NF = 10 * 24*3600
     rngseed = 387
-    largediss = "hyp"
+    largediss = "off"
+    smalldiss = "off"
     # Regarding ensemble
-    durations_dns_chunks = [180]
+    durations_dns_chunks = [720]
     num_chunks_dns = length(durations_dns_chunks)
     duration_branch = 20
     num_nonzero_perts = 6
@@ -297,7 +312,7 @@ function main(NF)
     pert_lon::NF = pi/2
     pert_lat::NF = pi/3
     pert_radius::NF = 2pi/5
-    pert_impulsive_mag_rel = 0*1/10
+    pert_impulsive_mag_rel = 0 * 1/1000
     pert_magnitude_abs = 0.001 * 2pi/(24*3600)
 
     # ------------------------------------ end Adjustable parameters ---
@@ -309,9 +324,9 @@ function main(NF)
     # ----------- Directories -----------
     dir_output_base = joinpath(
                                "/net/scratch/jfinkel/resemble/shallowwater",
-                               "2026-04-04/1"
+                               "2026-04-06/2"
                               )
-    param_string = @sprintf("T%d_drag%.1e_dis%s_imp%.1e_eps%.0e_mem%.1e_wave%dpm%d_pertlon%dlat%drad%.1f", trunc, drag, largediss, pert_impulsive_mag_rel, energy_input, decor_timescale, wavenumber, wavenumber_halfwidth, pert_lon*180/pi, pert_lat*180/pi, pert_radius)
+    param_string = @sprintf("T%d_drag%.1e_lgdis%s_smdis%s_imp%.1e_eps%.0e_mem%.1e_wave%dpm%d_pertlon%dlat%drad%.1f", trunc, drag, largediss, smalldiss, pert_impulsive_mag_rel, energy_input, decor_timescale, wavenumber, wavenumber_halfwidth, pert_lon*180/pi, pert_lat*180/pi, pert_radius)
     dir_output_pert = joinpath(dir_output_base, 
                                replace(param_string, "."=>"p"),
                               )
@@ -351,7 +366,7 @@ function main(NF)
     grid_disp = FullClenshawGrid(48) # for display purposes only 
     londs_disp,latds_disp = get_londlatds(grid_disp)
     orography = NoOrography(spectral_grid) #EarthOrography(spectral_grid)
-    forcing = MyForcing(drag, rngseed, largediss, wavenumber, wavenumber_halfwidth, decor_timescale, energy_input)
+    forcing = MyForcing(drag, rngseed, largediss, smalldiss, wavenumber, wavenumber_halfwidth, decor_timescale, energy_input)
     coriolis = Coriolis(spectral_grid; f=(2 * 2pi/(24*3600)) .* sin.(get_lat(spectral_grid.grid)))
     # --------------------------------------- end Constant shared configurations ---------
 
@@ -372,6 +387,7 @@ function main(NF)
                             orography = orography,
                             forcing = forcing,
                            )
+    model.horizontal_diffusion.time_scale = Second(1*3600)
     
     # -------------------- DNS ----------------------------------
     path_prev_chunk = nothing
@@ -387,6 +403,7 @@ function main(NF)
                                     time_stepping = Leapfrog(spectral_grid, start_with_euler=(i_dns_chunk==1)),
                                     forcing = forcing,
                                    )
+            model.horizontal_diffusion.time_scale = Second(0.25*3600)
             configure_model_output!(model.output, dir_output_pert_data, mem)
             sim = initialize!(model; time=current_time)
             # ------ Modify the initial conditions -------
@@ -395,7 +412,7 @@ function main(NF)
                 pres_scale = maximum(abs.(pres_grid))
                 pres_grid .*= (1 .+ pert_grid_unit.*pert_impulsive_mag_rel)
                 pres_spec = transform(pres_grid, spectrans)
-                #sim.prognostic_variables.pres[:,1] .= pres_spec.data
+                sim.prognostic_variables.pres[:,1] .= pres_spec.data
             end
             # ------ run the simulation ----------
             run!(sim, period=Day(durations_dns_chunks[i_dns_chunk]), output=true)

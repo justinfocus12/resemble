@@ -38,46 +38,54 @@ function test_legpoly()
     sg = SW.SpectralGrid(trunc=trunc, nlayers=1)
     lons,lats = RG.get_lonlats(sg.grid)
     
-    psi_g,zeta_g = [RG.Field(sg.grid) for _=1:2]
+    psi_g,psi_lap_g,zeta_g = [RG.Field(sg.grid) for _=1:3]
 
-    psi_s_predicted,zeta_s_predicted = [zeros(ComplexF32, n_terms) for _=1:2]
+    (
+     psi_s_pred,psi_lap_s_pred,zeta_s_pred,
+     psi_s_actual,psi_lap_s_actual,zeta_s_actual,
+    ) = [zeros(ComplexF32, n_terms) for _=1:6]
+
     
     for k = 1:n_terms
         ell = ells[k]
         m = ms[k]
         P = legpoly.(ell, m, lats) 
         Z = cos.(m.*(lons .+ phases[k])) # same as (1/2)*(exp(imϕ)exp(imα) + exp(-imϕ)exp(-imα))
-        psi_g .+= amplitudes[k] .* Z .* P
-        zeta_g .+= amplitudes[k] .* Z .* P .* (-(ell*(ell+1)/radius^2)) 
+        psi_g .+=     amplitudes[k] .* Z .* P
+        zeta_g .+=    amplitudes[k] .* Z .* P .* (-(ell*(ell+1)/radius^2)) 
 
         normalizer = 1/sqrt((2*ell+1)/(4*pi) * factorial(ell-m)/factorial(ell+m))
         if m > 0; normalizer /= 2; end
-        psi_s_predicted[k] = normalizer * amplitudes[k] * exp(1im*m*phases[k])
-        zeta_s_predicted[k] = -ell*(ell+1)/radius^2 * psi_s_predicted[k]
+        psi_s_pred[k]  = normalizer * amplitudes[k] * exp(1im*m*phases[k])
+        zeta_s_pred[k]    = -ell*(ell+1)/radius^2 * psi_s_pred[k]
+        psi_lap_s_pred[k] = -ell*(ell+1)/radius^2 * psi_s_pred[k]
     end
-
 
     
     # Transform to spectral space
     psi_s = ST.transform(psi_g)
     zeta_s = ST.transform(zeta_g)
+    psi_lap_s = ST.∇²(psi_s) #ST.transform(psi_lap_g)
+    psi_lap_g = ST.transform(psi_lap_s)
     
-    psi_s_actual = [psi_s[ell+1,m+1] for (m,ell)=zip(ms,ells)]
+    for k = 1:n_terms
+        ell = ells[k]
+        m = ms[k]
+        psi_s_actual[k] = psi_s[ell+1,m+1]
+        zeta_s_actual[k] = zeta_s[ell+1,m+1]
+        psi_lap_s_actual[k] = psi_lap_s[ell+1,m+1]
+    end
 
     expected_ratios = -ells.*(ells.+1)./radius.^2
     actual_ratios = [zeta_s[ell+1,m+1] ./ psi_s[ell+1,m+1] for (m,ell)=zip(ms,ells)]
 
-    println("psi_s_predicted")
-    display(psi_s_predicted)
-    println("psi_s_actual")
-    display(psi_s_actual)
-    println("(expected/actual) coefs:")
-    display(psi_s_predicted ./ psi_s_actual)
+    println("psi_s_<pred,actual>")
+    display(hcat(psi_s_pred, psi_s_actual))
+    println("zeta_s_<pred,actual>")
+    display(hcat(zeta_s_pred, zeta_s_actual))
+    println("psi_lap_s_<pred,actual>")
+    display(hcat(psi_lap_s_pred, psi_lap_s_actual))
     
-    println("expected_ratios:")
-    display(expected_ratios)
-    println("actual_ratios:")
-    display(actual_ratios)
 
 end
 
