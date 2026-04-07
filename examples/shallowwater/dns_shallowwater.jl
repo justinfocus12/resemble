@@ -293,17 +293,17 @@ function main(NF)
 
     # ------------ Adjustable parameters ----------------
     # Regarding physics
-    trunc = 21
-    drag::NF = 0 / 1.5
-    energy_input::NF = 1 * 1e-6
-    wavenumber = 12
+    trunc = 63
+    drag::NF = 0.25 / 1.5
+    energy_input::NF = 1 * 1e-5
+    wavenumber = 14
     wavenumber_halfwidth = 2
-    decor_timescale::NF = 10 * 24*3600
+    decor_timescale::NF = 1000 * 24*3600
     rngseed = 387
     largediss = "off"
     smalldiss = "off"
     # Regarding ensemble
-    durations_dns_chunks = [720]
+    durations_dns_chunks = [360]
     num_chunks_dns = length(durations_dns_chunks)
     duration_branch = 20
     num_nonzero_perts = 6
@@ -324,7 +324,7 @@ function main(NF)
     # ----------- Directories -----------
     dir_output_base = joinpath(
                                "/net/scratch/jfinkel/resemble/shallowwater",
-                               "2026-04-06/2"
+                               "2026-04-06/4"
                               )
     param_string = @sprintf("T%d_drag%.1e_lgdis%s_smdis%s_imp%.1e_eps%.0e_mem%.1e_wave%dpm%d_pertlon%dlat%drad%.1f", trunc, drag, largediss, smalldiss, pert_impulsive_mag_rel, energy_input, decor_timescale, wavenumber, wavenumber_halfwidth, pert_lon*180/pi, pert_lat*180/pi, pert_radius)
     dir_output_pert = joinpath(dir_output_base, 
@@ -387,7 +387,7 @@ function main(NF)
                             orography = orography,
                             forcing = forcing,
                            )
-    model.horizontal_diffusion.time_scale = Second(1*3600)
+    model.horizontal_diffusion.time_scale = Second(4*3600)
     
     # -------------------- DNS ----------------------------------
     path_prev_chunk = nothing
@@ -403,7 +403,7 @@ function main(NF)
                                     time_stepping = Leapfrog(spectral_grid, start_with_euler=(i_dns_chunk==1)),
                                     forcing = forcing,
                                    )
-            model.horizontal_diffusion.time_scale = Second(0.25*3600)
+            model.horizontal_diffusion.time_scale = Second(0.5*3600)
             configure_model_output!(model.output, dir_output_pert_data, mem)
             sim = initialize!(model; time=current_time)
             # ------ Modify the initial conditions -------
@@ -451,7 +451,7 @@ function main(NF)
 
         fig = Figure()
         lout = fig[1,1] = GridLayout()
-        ax = Axis(lout[1,1], xlabel="Time", ylabel="Mean energy")
+        ax = Axis(lout[1,1], xlabel="Time", ylabel="Mean energy", yscale=log10)
         lines!(ax, 1:length(times), energies; color=:black)
         save(joinpath(dir_output_pert_plots,"dns_tser_energy.png"), fig)
     end
