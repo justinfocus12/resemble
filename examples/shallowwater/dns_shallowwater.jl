@@ -71,6 +71,7 @@ struct MyForcing{NF} <: SpeedyWeather.AbstractForcing
 
     function MyForcing(drag::NF, rngseed::Integer, largediss::String, smalldiss::String, wavenumber::Integer, wavenumber_halfwidth::Integer, decor_timescale::NF, energy_input::NF) where NF
         # here we just allocate arrays of the right size. We initialize them in initialize!
+        @assert 1 <= wavenumber-wavenumber_halfwidth-1
         fnms = [zeros(NF, wavenumber+dw+1) for dw=(-wavenumber_halfwidth):wavenumber_halfwidth]
         coefs = zeros(NF, 2*wavenumber+1)
         rngs = [Random.MersenneTwister(rngseed)]
@@ -293,12 +294,13 @@ function main(NF)
 
     # ------------ Adjustable parameters ----------------
     # Regarding physics
-    trunc = 63
-    drag::NF = 0.25 / 1.5
-    energy_input::NF = 1 * 1e-5
-    wavenumber = 14
+    trunc = 21
+    drag::NF = 0 / 1.5
+    energy_input::NF = 1 * 1e-6 / (24*3600)
+    wavenumber = div(trunc,4)
     wavenumber_halfwidth = 2
     decor_timescale::NF = 1000 * 24*3600
+    horz_diff_timescale::NF = 4*3600
     rngseed = 387
     largediss = "off"
     smalldiss = "off"
@@ -326,7 +328,7 @@ function main(NF)
                                "/net/scratch/jfinkel/resemble/shallowwater",
                                "2026-04-06/4"
                               )
-    param_string = @sprintf("T%d_drag%.1e_lgdis%s_smdis%s_imp%.1e_eps%.0e_mem%.1e_wave%dpm%d_pertlon%dlat%drad%.1f", trunc, drag, largediss, smalldiss, pert_impulsive_mag_rel, energy_input, decor_timescale, wavenumber, wavenumber_halfwidth, pert_lon*180/pi, pert_lat*180/pi, pert_radius)
+    param_string = @sprintf("T%d_drag%.1e_hzd%.1e_lgdis%s_smdis%s_imp%.1e_eps%.0e_mem%.1e_wave%dpm%d_pertlon%dlat%drad%.1f", trunc, drag, horz_diff_timescale, largediss, smalldiss, pert_impulsive_mag_rel, energy_input, decor_timescale, wavenumber, wavenumber_halfwidth, pert_lon*180/pi, pert_lat*180/pi, pert_radius)
     dir_output_pert = joinpath(dir_output_base, 
                                replace(param_string, "."=>"p"),
                               )
@@ -387,7 +389,7 @@ function main(NF)
                             orography = orography,
                             forcing = forcing,
                            )
-    model.horizontal_diffusion.time_scale = Second(4*3600)
+    model.horizontal_diffusion.time_scale = Second(horz_diff_timescale)
     
     # -------------------- DNS ----------------------------------
     path_prev_chunk = nothing
