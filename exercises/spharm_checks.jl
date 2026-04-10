@@ -23,13 +23,10 @@ function legpoly(ell, m, lat)
     error()
 end
 
-function get_normalizer(ell, m)
-    # N[ℓ,m]² = 4π/(2ℓ+1) * (ℓ+m)!/(ℓ-m)!
-    normalizer = sqrt((4*pi)/(2*ell+1) * factorial(ell+m)/factorial(ell-m))
-    if m > 0
-        normalizer /= 2
-    end
-    return normalizer
+function get_normsquare(ell, m)
+    # Z[ℓ,m]² = 4π/(2ℓ+1) * (ℓ+m)!/(ℓ-m)!
+    Zsq = 2/(2*ell+1) * factorial(ell+m)/factorial(ell-m)
+    return Zsq
 end
 
 function test_legpoly()
@@ -41,8 +38,7 @@ function test_legpoly()
     amplitudes = rand(rng, Float32, n_terms)
     phases = 2*pi .* rand(rng, Float32, n_terms)
     
-    trunc = 42
-    radius = 1.0 
+    trunc = 85
     
     sg = SW.SpectralGrid(trunc=trunc, nlayers=1)
     lons,lats = RG.get_lonlats(sg.grid)
@@ -54,27 +50,35 @@ function test_legpoly()
      psi_s_actual,psi_lap_s_actual,zeta_s_actual,
     ) = [zeros(ComplexF32, n_terms) for _=1:6]
 
-    (enstrophy_pred,psil2_pred) = [zero(ComplexF32) for _=1:2] # In both cases, normalize by area
+    (enstrophy_pred_amps,enstrophy_pred_coefs,psil2_pred_amps,psil2_pred_coefs) = [zero(ComplexF32) for _=1:4] # In both cases, normalize by area
 
     
     for k = 1:n_terms
         ell = ells[k]
         m = ms[k]
         P = legpoly.(ell, m, lats)  # unnormalized Legendre Polynomials
-        Z = cos.(m.*(lons .+ phases[k])) # same as (1/2)*(exp(imϕ)exp(imα) + exp(-imϕ)exp(-imα))
-        psi_g .+=     amplitudes[k] .* Z .* P
-        zeta_g .+=    amplitudes[k] .* Z .* P .* (-(ell*(ell+1)/radius^2)) 
+        A = cos.(m.*(lons .+ phases[k])) # same as (1/2)*(exp(imϕ)exp(imα) + exp(-imϕ)exp(-imα))
+        psi_g .+=     amplitudes[k] .* A .* P
+        zeta_g .+=    amplitudes[k] .* A .* P .* (-(ell*(ell+1))) 
 
         # predict what the coefficients will be in spectral space
-        eigval = -ell*(ell+1)/radius^2
-        normalizer = get_normalizer(ell,m)
-        psi_s_pred[k]  = normalizer * amplitudes[k] * exp(1im*m*phases[k])
-        zeta_s_pred[k]    = eigval * psi_s_pred[k]
+        eigval = -ell*(ell+1)
+        Zsq = get_normsquare(ell,m)
+        Z = sqrt(Zsq)
+        psi_s_pred[k]  = amplitudes[k] * sqrt(2pi) * Z * exp(1im*m*phases[k]) / 2
+        if m == 0
+            psi_s_pred[k] *= 2
+        end
         psi_lap_s_pred[k] = eigval * psi_s_pred[k]
+        zeta_s_pred[k]    = eigval * psi_s_pred[k]
 
-        symmetry_factor = m==0 ? 1 : 2
-        enstrophy_pred += symmetry_factor * abs2(zeta_s_pred[k]) / (4*pi*radius^2)
-        psil2_pred += symmetry_factor * abs2(psi_s_pred[k]) / (4*pi*radius^2)
+        # Compute the L2 norms using amplitudes
+        psil2_pred_amps     +=            amplitudes[k]^2 * Zsq * 2*pi * (m==0 ? 1.0 : 0.5) / (4*pi)
+        enstrophy_pred_amps += eigval^2 * amplitudes[k]^2 * Zsq * 2*pi * (m==0 ? 1.0 : 0.5) / (4*pi)
+        # Compute the L2 norms using coefficients
+        psil2_pred_coefs += abs2(psi_s_pred[k]) * (m==0 ? 1.0 : 2.0) / (4*pi)
+        enstrophy_pred_coefs += abs2(zeta_s_pred[k]) * (m==0 ? 1.0 : 2.0) / (4*pi)
+
     end
 
     # To compute enstrophy ham-fistedly, convert to a non-reduced grid
@@ -99,16 +103,16 @@ function test_legpoly()
         psi_lap_s_actual[k] = psi_lap_s[ell+1,m+1]
     end
 
-    println("psi_s_<pred,actual>")
+    println("psi_s_<amppred,actual>")
     display(hcat(psi_s_pred, psi_s_actual))
     println("zeta_s_<pred,actual>")
     display(hcat(zeta_s_pred, zeta_s_actual))
     println("psi_lap_s_<pred,actual>")
     display(hcat(psi_lap_s_pred, psi_lap_s_actual))
-    println("enstrophy_<pred,actual>")
-    display([enstrophy_pred, enstrophy_actual]')
-    println("psil2_<pred,actual>")
-    display([psil2_pred, psil2_actual]')
+    println("enstrophy_<pred_amps,pred_coefs,actual>")
+    display([enstrophy_pred_amps, enstrophy_pred_coefs, enstrophy_actual]')
+    println("psil2_<pred_amps,pred_coefs,actual>")
+    display([psil2_pred_amps,psil2_pred_coefs,psil2_actual]')
     
 
 end
