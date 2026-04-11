@@ -336,8 +336,8 @@ function main(NF)
     dir_output = joinpath(dir_output_base, 
                                replace(param_string, "."=>"p"),
                               )
-    dir_output_data = joinpath(dir_output_pert, "runs")
-    dir_output_plots = joinpath(dir_output_pert, "plots")
+    dir_output_data = joinpath(dir_output, "runs")
+    dir_output_plots = joinpath(dir_output, "plots")
     mkpath.([dir_output_base,dir_output_data,dir_output_plots])
     # -------------------------------------- end Directories --------------
     
@@ -365,41 +365,38 @@ function main(NF)
     model.horizontal_diffusion.time_scale = Second(horz_diff_timescale)
     
     # -------------------- DNS ----------------------------------
-    path_prev_chunk = nothing
     current_time = init_time 
     current_conditions = RossbyHaurwitzWave(4, 7.848e-6, 7.848e-6, 1e-10)
     if todo["dns"]
-        for i_dns_chunk = 1:num_chunks_dns
-            mem = mems_dns[i_dns_chunk]
-            model = ShallowWaterModel(spectral_grid; 
-                                    initial_conditions = current_conditions,
-                                    coriolis = coriolis,
-                                    orography = orography,
-                                    time_stepping = Leapfrog(spectral_grid, start_with_euler=(i_dns_chunk==1)),
-                                    forcing = forcing,
-                                   )
-            model.horizontal_diffusion.time_scale = Second(0.5*3600)
-            configure_model_output!(model.output, dir_output_pert_data, mem)
-            sim = initialize!(model; time=current_time)
-            sim.prognostic_variables.div[:,:,1] .= 0
-            sim.prognostic_variables.pres[:,:,1] .= 0
-            n_init,m_init = 10,8
-            sim.prognostic_variables.vor[n+1,m+1,1] .= 20.0 * LENGTHSCALE/TIMESCALE
-            # ------ Modify the initial conditions -------
-            if true #i_dns_chunk == 1
-                pres_grid = transform(sim.prognostic_variables.pres[:,1], spectrans)
-                pres_scale = maximum(abs.(pres_grid))
-                pres_grid .*= (1 .+ pert_grid_unit.*pert_impulsive_mag_rel)
-                pres_spec = transform(pres_grid, spectrans)
-                sim.prognostic_variables.pres[:,1] .= pres_spec.data
-            end
-            # ------ run the simulation ----------
-            run!(sim, period=Day(durations_dns_chunks[i_dns_chunk]), output=true)
-            # -------------------------------------
-            path_prev_chunk = joinpath(dir_output_pert_data, @sprintf("mem_%04d",mem)) 
-            current_time = sim.prognostic_variables.clock.time
-            current_conditions = StartFromFile(; run_folder=path_prev_chunk, filename="restart.jld2")
+        model = ShallowWaterModel(spectral_grid; 
+                                initial_conditions = current_conditions,
+                                coriolis = coriolis,
+                                orography = orography,
+                                time_stepping = Leapfrog(spectral_grid, start_with_euler=(i_dns_chunk==1)),
+                                forcing = forcing,
+                               )
+        model.horizontal_diffusion.time_scale = Second(0.5*3600)
+        configure_model_output!(model.output, dir_output_data, 1)
+        sim = initialize!(model; time=current_time)
+        sim.prognostic_variables.div[:,:,1] .= 0
+        sim.prognostic_variables.pres[:,:,1] .= 0
+        n_init,m_init = 10,8
+        sim.prognostic_variables.vor[n+1,m+1,1] .= 20.0 * LENGTHSCALE/TIMESCALE
+        # ------ Modify the initial conditions -------
+        if true #i_dns_chunk == 1
+            pres_grid = transform(sim.prognostic_variables.pres[:,1], spectrans)
+            pres_scale = maximum(abs.(pres_grid))
+            pres_grid .*= (1 .+ pert_grid_unit.*pert_impulsive_mag_rel)
+            pres_spec = transform(pres_grid, spectrans)
+            sim.prognostic_variables.pres[:,1] .= pres_spec.data
         end
+        # ------ run the simulation ----------
+        run!(sim, period=Day(durations_dns_chunks[i_dns_chunk]), output=true)
+        # -------------------------------------
+        path_prev_chunk = joinpath(dir_output_data, @sprintf("mem_%04d",mem)) 
+        current_time = sim.prognostic_variables.clock.time
+        current_conditions = StartFromFile(; run_folder=path_prev_chunk, filename="restart.jld2")
+        
     end
     # -------------------------------------------------------------
     if todo["plot_dns_tser"]
