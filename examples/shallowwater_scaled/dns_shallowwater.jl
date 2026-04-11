@@ -94,12 +94,12 @@ function SpeedyWeather.initialize!(forcing::MyForcing, model::AbstractModel)
     return nothing
 end
 
-function get_L2_norm(F::LowerTriangularArray{NF}) where NF<:Number
-    N = size(F,2)
+function get_L2_norm(F::LowerTriangularArray{NF},layer::Integer) where NF<:Number
+    trunc = size(F[:,:,layer], 2, as=Matrix) - 1
     F_L2::NF = 0
-    for ell=0:N
-        for m=1:ell
-            F_L2 += (m==0 ? 1 : 2)*abs2(F[ell+1,m+1])
+    for ell=0:trunc
+        for m=0:ell
+            F_L2 += (m==0 ? 1 : 2)*abs2(F[ell+1,m+1,layer])
         end
     end
     F_L2 /= (4*pi)
@@ -118,8 +118,7 @@ function SpeedyWeather.forcing!(
     layer = 1 
     NF = model.spectral_grid.NF
     # Compute and print the energy and enstrophy
-    enstrophy_L2 = get_L2_norm(progn.vor[:,:,lf])
-    @show enstrophy_L2 
+    enstrophy_L2 = get_L2_norm(progn.vor[:,:,lf], layer)
     # Drag
     diagn.tendencies.vor_tend .-= progn.vor[:,:,lf] .* forcing.drag
     diagn.tendencies.div_tend .-= progn.div[:,:,lf] .* forcing.drag
@@ -311,7 +310,7 @@ function main(NF)
     LENGTHSCALE::NF = 6371e3
     # ------------ Adjustable parameters ----------------
     # Regarding physics
-    trunc = 21
+    trunc = 63
     drag::NF = 0.0
     energy_input::NF = 0.0
     wavenumber = div(trunc,4)
@@ -322,7 +321,7 @@ function main(NF)
     largediss = "off"
     smalldiss = "off"
     # Regarding ensemble
-    durations_dns = 30 * TIMESCALE 
+    duration_dns = 360 * TIMESCALE 
     init_time = DateTime(2020,1,1)
 
     # ------------------------------------ end Adjustable parameters ---
@@ -330,7 +329,7 @@ function main(NF)
     # ----------- Directories -----------
     dir_output_base = joinpath(
                                "/net/scratch/jfinkel/resemble/shallowwater",
-                               "2026-04-11/1"
+                               "2026-04-11/2"
                               )
     param_string = @sprintf("T%d_drag%.1e_hzd%.1e_lgdis%s_smdis%s_eps%.0e_mem%.1e_wave%dpm%d", trunc, drag, horz_diff_timescale, largediss, smalldiss, energy_input, decor_timescale, wavenumber, wavenumber_halfwidth, )
     dir_output = joinpath(dir_output_base, 
@@ -347,60 +346,40 @@ function main(NF)
     spectrans = SpectralTransform(spectral_grid)
     grid_disp = FullClenshawGrid(48) # for display purposes only 
     londs_disp,latds_disp = get_londlatds(grid_disp)
-    orography = NoOrography(spectral_grid) #EarthOrography(spectral_grid)
     forcing = MyForcing(drag, rngseed, largediss, smalldiss, wavenumber, wavenumber_halfwidth, decor_timescale, energy_input)
+    #coriolis = Coriolis(spectral_grid; f=(2 * 2pi/(24*3600)) .* sin.(get_lat(spectral_grid.grid)))
     # --------------------------------------- end Constant shared configurations ---------
 
     #
     # ------------------- Baseline model (for postprocessing, too) ---------
     #
-    planet = Earth(; radius=1.0, rotation=2pi/TIMESCALE, gravity=9.81/LENGTHSCALE*TIMESCALE^2, length_of_day=1.0)
     model = ShallowWaterModel(
                               spectral_grid; 
-                              planet = planet,
-                              orography = orography,
-                              initial_conditions = 
+                              planet = Earth(spectral_grid),
+                              orography = NoOrography(spectral_grid),
+                              initial_conditions = ZeroInitially(),
                               forcing = forcing,
                              )
     model.horizontal_diffusion.time_scale = Second(horz_diff_timescale)
+    configure_model_output!(model.output, dir_output_data, 1)
     
     # -------------------- DNS ----------------------------------
-    current_time = init_time 
-    current_conditions = RossbyHaurwitzWave(4, 7.848e-6, 7.848e-6, 1e-10)
     if todo["dns"]
-        model = ShallowWaterModel(spectral_grid; 
-                                initial_conditions = current_conditions,
-                                coriolis = coriolis,
-                                orography = orography,
-                                time_stepping = Leapfrog(spectral_grid, start_with_euler=(i_dns_chunk==1)),
-                                forcing = forcing,
-                               )
-        model.horizontal_diffusion.time_scale = Second(0.5*3600)
-        configure_model_output!(model.output, dir_output_data, 1)
-        sim = initialize!(model; time=current_time)
-        sim.prognostic_variables.div[:,:,1] .= 0
-        sim.prognostic_variables.pres[:,:,1] .= 0
-        n_init,m_init = 10,8
-        sim.prognostic_variables.vor[n+1,m+1,1] .= 20.0 * LENGTHSCALE/TIMESCALE
-        # ------ Modify the initial conditions -------
-        if true #i_dns_chunk == 1
-            pres_grid = transform(sim.prognostic_variables.pres[:,1], spectrans)
-            pres_scale = maximum(abs.(pres_grid))
-            pres_grid .*= (1 .+ pert_grid_unit.*pert_impulsive_mag_rel)
-            pres_spec = transform(pres_grid, spectrans)
-            sim.prognostic_variables.pres[:,1] .= pres_spec.data
+        sim = initialize!(model; time=init_time)
+        ns_init,ms_init = [10,11,12],[9,9,6]
+        for i_mode = 1:length(ns_init)
+            n_init,m_init = ns_init[i_mode],ms_init[i_mode]
+            for lf = 1:2
+                sim.prognostic_variables.vor[n_init+1,m_init+1,1,lf] = 1.0 * 1/TIMESCALE * exp((2pi*1im) * rand(Float32))
+            end
         end
         # ------ run the simulation ----------
-        run!(sim, period=Day(durations_dns_chunks[i_dns_chunk]), output=true)
+        run!(sim, period=Second(duration_dns), output=true)
         # -------------------------------------
-        path_prev_chunk = joinpath(dir_output_data, @sprintf("mem_%04d",mem)) 
-        current_time = sim.prognostic_variables.clock.time
-        current_conditions = StartFromFile(; run_folder=path_prev_chunk, filename="restart.jld2")
-        
     end
     # -------------------------------------------------------------
     if todo["plot_dns_tser"]
-        times, energies = nc.NCDataset(joinpath(dir_output_data, "output.nc"), "r") do ds
+        times, energies = nc.NCDataset(joinpath(dir_output_data, "mem_0001", "output.nc"), "r") do ds
             # TODO make this robust to ordering of dimensions 
             (
              (londim_u,latdim_u),
@@ -429,7 +408,7 @@ function main(NF)
         lout = fig[1,1] = GridLayout()
         ax = Axis(lout[1,1], xlabel="Time", ylabel="Mean energy", yscale=log10)
         lines!(ax, 1:length(times), energies; color=:black)
-        save(joinpath(dir_output_pert_plots,"dns_tser_energy.png"), fig)
+        save(joinpath(dir_output_plots,"dns_tser_energy.png"), fig)
     end
 
     if todo["plot_dns_anim"]
@@ -437,7 +416,7 @@ function main(NF)
         field_name = "vor"
         field_label = "ζ [𝑠⁻¹]"
         animate_field(
-                      joinpath(dir_output_data, "output.nc"),
+                      joinpath(dir_output_data, "mem_0001", "output.nc"),
                       field_name, 
                       field_label,
                       joinpath(dir_output_plots, @sprintf("dns_anim_%s.mp4", field_name)),
