@@ -1,3 +1,4 @@
+# Attempt to reproduce the results of Williams 1978
 using SpeedyWeather, RingGrids, SpeedyTransforms, UnicodePlots, LowerTriangularArrays
 import NCDatasets as nc
 using CairoMakie
@@ -94,20 +95,6 @@ function SpeedyWeather.initialize!(forcing::MyForcing, model::AbstractModel)
     return nothing
 end
 
-function get_L2_norm(F::LowerTriangularArray{NF},layer::Integer) where NF<:Number
-    trunc = size(F[:,:,layer], 2, as=Matrix) - 1
-    F_L2::NF = 0
-    for ell=0:trunc
-        for m=0:ell
-            F_L2 += (m==0 ? 1 : 2)*abs2(F[ell+1,m+1,layer])
-        end
-    end
-    F_L2 /= (4*pi)
-    return F_L2
-end
-
-        
-
 function SpeedyWeather.forcing!(
         diagn::DiagnosticVariables,
         progn::PrognosticVariables,
@@ -198,6 +185,20 @@ function SpeedyWeather.forcing!(
     end
 end
 # ----------------------------------------------------
+function get_L2_norm(F::LowerTriangularArray{NF},layer::Integer) where NF<:Number
+    trunc = size(F[:,:,layer], 2, as=Matrix) - 1
+    F_L2::NF = 0
+    for ell=0:trunc
+        for m=0:ell
+            F_L2 += (m==0 ? 1 : 2)*abs2(F[ell+1,m+1,layer])
+        end
+    end
+    F_L2 /= (4*pi)
+    return F_L2
+end
+
+        
+
 
 
 # Plotting functions
@@ -297,7 +298,7 @@ end
 
     
 
-function main(NF)
+function main(NF::DataType)
     #pert_wavenumber_mer, pert_wavenumber_zon = kpert, kpert
     todo = Dict{String,Bool}(
                              "dns" =>              1,
@@ -313,25 +314,25 @@ function main(NF)
     trunc = 63
     drag::NF = 0.0
     energy_input::NF = 0.0
-    wavenumber = div(trunc,4)
-    wavenumber_halfwidth = 2
+    forcing_wavenumber = 31
+    forcing_wavenumber_halfwidth = 2
     decor_timescale::NF = 0.0
     horz_diff_timescale::NF = 0.25 * TIMESCALE  
     rngseed = 387
     largediss = "off"
     smalldiss = "off"
     # Regarding ensemble
-    duration_dns = 360 * TIMESCALE 
+    duration_dns = 24 * TIMESCALE 
     init_time = DateTime(2020,1,1)
 
     # ------------------------------------ end Adjustable parameters ---
 
     # ----------- Directories -----------
     dir_output_base = joinpath(
-                               "/net/scratch/jfinkel/resemble/shallowwater",
-                               "2026-04-11/2"
+                               "/net/scratch/jfinkel/resemble/barotropic",
+                               "2026-04-12/1"
                               )
-    param_string = @sprintf("T%d_drag%.1e_hzd%.1e_lgdis%s_smdis%s_eps%.0e_mem%.1e_wave%dpm%d", trunc, drag, horz_diff_timescale, largediss, smalldiss, energy_input, decor_timescale, wavenumber, wavenumber_halfwidth, )
+    param_string = @sprintf("T%d_drag%.1e_hzd%.1e_lgdis%s_smdis%s_eps%.0e_mem%.1e_wave%dpm%d", trunc, drag, horz_diff_timescale, largediss, smalldiss, energy_input, decor_timescale, forcing_wavenumber, forcing_wavenumber_halfwidth, )
     dir_output = joinpath(dir_output_base, 
                                replace(param_string, "."=>"p"),
                               )
@@ -346,17 +347,16 @@ function main(NF)
     spectrans = SpectralTransform(spectral_grid)
     grid_disp = FullClenshawGrid(48) # for display purposes only 
     londs_disp,latds_disp = get_londlatds(grid_disp)
-    forcing = MyForcing(drag, rngseed, largediss, smalldiss, wavenumber, wavenumber_halfwidth, decor_timescale, energy_input)
+    forcing = MyForcing(drag, rngseed, largediss, smalldiss, forcing_wavenumber, forcing_wavenumber_halfwidth, decor_timescale, energy_input)
     #coriolis = Coriolis(spectral_grid; f=(2 * 2pi/(24*3600)) .* sin.(get_lat(spectral_grid.grid)))
     # --------------------------------------- end Constant shared configurations ---------
 
     #
     # ------------------- Baseline model (for postprocessing, too) ---------
     #
-    model = ShallowWaterModel(
-                              spectral_grid; 
+    model = BarotropicModel(;
+                              spectral_grid = spectral_grid, 
                               planet = Earth(spectral_grid),
-                              orography = NoOrography(spectral_grid),
                               initial_conditions = ZeroInitially(),
                               forcing = forcing,
                              )
@@ -366,11 +366,11 @@ function main(NF)
     # -------------------- DNS ----------------------------------
     if todo["dns"]
         sim = initialize!(model; time=init_time)
-        ns_init,ms_init = [10,11,12],[9,9,6]
-        for i_mode = 1:length(ns_init)
-            n_init,m_init = ns_init[i_mode],ms_init[i_mode]
-            for lf = 1:2
-                sim.prognostic_variables.vor[n_init+1,m_init+1,1,lf] = 1.0 * 1/TIMESCALE * exp((2pi*1im) * rand(Float32))
+        for n_init = 1:trunc
+            for m_init = 1:n_init
+                for lf = 1:2
+                    sim.prognostic_variables.vor[n_init+1,m_init+1,1,lf] = 0.01 * 1/TIMESCALE * exp((2pi*1im) * rand(Float32))
+                end
             end
         end
         # ------ run the simulation ----------
@@ -384,22 +384,21 @@ function main(NF)
             (
              (londim_u,latdim_u),
              (londim_v,latdim_v),
-             (londim_h,latdim_h),
+             (londim_vor,latdim_vor),
             ) = (
                  (
                   getdim(cname, ds[fname])
                   for cname=["lon","lat"]
                  )
-                 for fname=["u","v","eta"]
+                 for fname=["u","v","vor"]
                 )
             latds = Array(ds["lat"])
-            u,v,h = (Array(ds[fname]) for fname=("u","v","eta"))
+            u,v,vor = (Array(ds[fname]) for fname=("u","v","vor"))
             kinetic_energy_mean = (
                                    horizontal_mean(u.^2, latds, londim_u, latdim_u) .+ 
                                    horizontal_mean(v.^2, latds, londim_v, latdim_v)
                                   ) ./ 2
-            potential_energy_mean = horizontal_mean(h.^2, latds, londim_h, latdim_h) .* (model.planet.gravity/2)
-            energies = kinetic_energy_mean[:] .+ potential_energy_mean[:]
+            energies = kinetic_energy_mean[:] 
             times = Array(ds["time"])
             times,energies
         end
@@ -411,19 +410,23 @@ function main(NF)
         save(joinpath(dir_output_plots,"dns_tser_energy.png"), fig)
     end
 
+    # TODO plot spectrum 
+
     if todo["plot_dns_anim"]
         # Animate vorticity 
-        field_name = "vor"
-        field_label = "ζ [𝑠⁻¹]"
-        animate_field(
-                      joinpath(dir_output_data, "mem_0001", "output.nc"),
-                      field_name, 
-                      field_label,
-                      joinpath(dir_output_plots, @sprintf("dns_anim_%s.mp4", field_name)),
-                      ;
-                      is_positive=false,
-                      const_colorrange=false,
-                     )
+        for (field_name,field_label) in (
+                                         ("vor","ζ [𝑠⁻¹]"),
+                                        )
+            animate_field(
+                          joinpath(dir_output_data, "mem_0001", "output.nc"),
+                          field_name, 
+                          field_label,
+                          joinpath(dir_output_plots, @sprintf("dns_anim_%s.mp4", field_name)),
+                          ;
+                          is_positive=false,
+                          const_colorrange=false,
+                         )
+        end
     end
 end
 
