@@ -20,6 +20,10 @@ function load_ds_variables(var_names::Vector{String}, ds_filename::String)
     return var_values
 end
 
+function transform_gridded_data(f::Array, lons::Vector, lats::Vector, trunc::Integer)
+    grid = spectral_grid(trunc, nlayers=1)
+    
+
 function getdim(dim_name, dsvar)
     return findfirst(==(dim_name), NC.dimnames(dsvar))
 end

@@ -1,6 +1,70 @@
 using CairoMakie
 import NCDatasets as NC
+import SpeedyTransforms as ST
+import RingGrids as RG
+import LowerTriangularArrays as LTA
+import UnicodePlots as UP
 using Printf: @sprintf
+
+function read_transform_gridded_field(data_filename::String, field_name::String)
+    (; f, times, lons, lats
+    ) = (
+         NC.NCDatasets(data_filename, "r") do ds
+             time = Array(ds["time"])
+             lons = Array(ds["lon"])
+             lats = Array(ds["lat"])
+             f = Array(ds[field_name])
+             return (; time, lats, lons, f)
+         end
+        )
+    @show times[[1,end]]
+    @show lons[[1,end]]
+    @show lats[[1,end]]
+    @show size(f)
+end
+
+function test_read_transform_gridded_field()
+    NF = Float32
+    trunc = 5
+
+    # Construct a field from known spherical harmonics
+    F = LTA.zeros(NF, trunc+1, trunc+1)
+    
+    # Put onto a physical grid
+    NC.NCDataset("nctranstest.nc","c") do ds
+        Nlon,Nlat,Ntime = 192,96,30
+        lons = collect(NF, range(0,360,Nlon+1)[1:end-1])
+        lats = collect(NF, range(90,-90,Nlat+2)[2:end-1])
+        times = collect(NF, range(0,Ntime-1))
+
+        NC.defDim(ds,"lon",Nlon)
+        NC.defDim(ds,"lat",Nlat)
+        NC.defDim(ds,"time",Ntime)
+
+        NC.defVar(ds,"lon",NF,("lon",))
+        NC.defVar(ds,"lat",NF,("lat",))
+        NC.defVar(ds,"time",NF,("time",))
+
+        ds["lon"] .= lons
+        ds["lat"] .= lats
+        ds["time"] .= times
+
+        f = zeros(NF, (ds.dim["lon"],ds.dim["lat"],ds.dim["time"]))
+        for (i_t,t) in enumerate(times)
+            f[:,:,i_t] .= cosd.(4 .* lons .- (2 * 360/30)*t) .* sind.(lats)'
+        end
+        fire = NC.defVar(ds,"fire",NF,("lon","lat","time"))
+        fire .= f
+    end
+    (; lons, lats, fire) = NC.NCDataset("nctranstest.nc","r") do ds
+        lons = Array(ds["lon"])
+        lats = Array(ds["lat"])
+        fire = Array(ds["fire"])
+        (; lons, lats, fire)
+    end
+    return lons, lats, fire
+end
+
 
 function animate_field(
         data_filename::String, 
@@ -181,4 +245,4 @@ function plot_dns()
     
 end
 
-plot_dns()
+#`plot_dns()
