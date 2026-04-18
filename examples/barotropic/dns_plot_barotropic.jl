@@ -5,6 +5,7 @@ import RingGrids as RG
 import LowerTriangularArrays as LTA
 import UnicodePlots as UP
 using Printf: @sprintf
+using Infiltrator: @infiltrate
 
 function read_transform_gridded_field(data_filename::String, field_name::String)
     (; f, times, lons, lats
@@ -26,43 +27,78 @@ end
 function test_read_transform_gridded_field()
     NF = Float32
     trunc = 5
+    tmax = 10
+    times = collect(range(0,tmax,step=0.25))
+    Ntime = length(times)
 
     # Construct a field from known spherical harmonics
-    F = LTA.zeros(NF, trunc+1, trunc+1)
-    
-    # Put onto a physical grid
-    NC.NCDataset("nctranstest.nc","c") do ds
-        Nlon,Nlat,Ntime = 192,96,30
-        lons = collect(NF, range(0,360,Nlon+1)[1:end-1])
-        lats = collect(NF, range(90,-90,Nlat+2)[2:end-1])
-        times = collect(NF, range(0,Ntime-1))
+    ells = [3,5]
+    ms = [2,3]
+    omegas = Vector{NF}(2*pi ./ [tmax/2, tmax/3])
+    init_phases = Vector{NF}(2*pi .* [0.1,0.3])
+    Fellms_abs = Vector{NF}([3.0,5.0])
+    F_s = LTA.LowerTriangularArray(zeros(Complex{NF}, (trunc+1, trunc+1, Ntime)))
+    for i = 1:length(ells)
+        lhs = F_s[ells[i]+1,ms[i]+1,:]
+        rhs = Fellms_abs[i].*exp.(1im.*(omegas[i].*times .- init_phases[i]))
+        for i_t=1:Ntime
+            F_s[ells[i]+1,ms[i]+1,i_t] = Fellms_abs[i]*exp(1im*(omegas[i].*times[i_t] - init_phases[i]))
+        end
+    end
 
-        NC.defDim(ds,"lon",Nlon)
-        NC.defDim(ds,"lat",Nlat)
+    F_g1 = ST.transform(F_s)
+    g1 = F_g1.grid # can't figure out how to determine nlat_half manually 
+    spectrans_g1 = ST.SpectralTransform(g1)
+
+    # Put onto a different-resolution grid
+    g2 = RG.FullGaussianGrid(48)
+    lons_g2 = RG.get_lon(g2)
+    lats_g2 = RG.get_lat(g2)
+    londs_g2_vec,latds_g2_vec = RG.get_londlatds(g2)
+    Nlon_g2 = length(lons_g2)
+    Nlat_g2 = length(lats_g2)
+    F_g2 = zeros(NF, (Nlon_g2,Nlat_g2,Ntime))
+    for (i_t,t) in enumerate(times)
+        F_g2[:,:,i_t] .= reshape(RG.interpolate.(londs_g2_vec, latds_g2_vec, Ref(F_g1[:,i_t])), (Nlon_g2,Nlat_g2))
+    end
+
+    # Write to NetCDF
+    NC.NCDataset("nctranstest.nc","c") do ds
+        NC.defDim(ds,"lon",Nlon_g2)
+        NC.defDim(ds,"lat",Nlat_g2)
         NC.defDim(ds,"time",Ntime)
 
         NC.defVar(ds,"lon",NF,("lon",))
         NC.defVar(ds,"lat",NF,("lat",))
         NC.defVar(ds,"time",NF,("time",))
 
-        ds["lon"] .= lons
-        ds["lat"] .= lats
+        ds["lon"] .= lons_g2
+        ds["lat"] .= lats_g2
         ds["time"] .= times
 
-        f = zeros(NF, (ds.dim["lon"],ds.dim["lat"],ds.dim["time"]))
-        for (i_t,t) in enumerate(times)
-            f[:,:,i_t] .= cosd.(4 .* lons .- (2 * 360/30)*t) .* sind.(lats)'
-        end
         fire = NC.defVar(ds,"fire",NF,("lon","lat","time"))
-        fire .= f
+        fire .= F_g2
     end
-    (; lons, lats, fire) = NC.NCDataset("nctranstest.nc","r") do ds
+    (; lons, lats, times, fire) = NC.NCDataset("nctranstest.nc","r") do ds
         lons = Array(ds["lon"])
         lats = Array(ds["lat"])
+        times = Array(ds["times"])
         fire = Array(ds["fire"])
-        (; lons, lats, fire)
+        (; lons, lats, times, fire)
     end
-    return lons, lats, fire
+
+    g3 = RG.FullGaussianGrid(div(length(lats)+1, 2))
+    spectrans_g3 = ST.SpectralTransform(g3)
+    trunc_g3 = spectrans_g3.lmax - 1
+    F_s3 = LTA.LowerTriangularArray(zeros(Complex{NF},trunc_g3+1,trunc_g3+1,length(times)))
+    for i_t = 1:length(times)
+        F_s3[:,i_t] .= ST.transform(RG.Field(fire[:,:,i_t][:], g3))
+
+
+    # Take the spectrum again, by interpolating to a regular Gaussian Grid and then Fourier-transforming  
+
+
+    return (; lons, lats, fire)
 end
 
 
@@ -246,3 +282,4 @@ function plot_dns()
 end
 
 #`plot_dns()
+(; lons, lats, fire) = test_read_transform_gridded_field()
