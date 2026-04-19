@@ -7,21 +7,20 @@ import UnicodePlots as UP
 using Printf: @sprintf
 using Infiltrator: @infiltrate
 
+include("dns_config.jl")
+
 function read_transform_gridded_field(data_filename::String, field_name::String)
-    (; f, times, lons, lats
-    ) = (
-         NC.NCDatasets(data_filename, "r") do ds
-             time = Array(ds["time"])
-             lons = Array(ds["lon"])
-             lats = Array(ds["lat"])
-             f = Array(ds[field_name])
-             return (; time, lats, lons, f)
-         end
-        )
-    @show times[[1,end]]
-    @show lons[[1,end]]
-    @show lats[[1,end]]
-    @show size(f)
+    (; f, times, lons, lats) = NC.NCDatasets(data_filename, "r") do ds
+        times = Array(ds["time"])
+        lons = Array(ds["lon"])
+        lats = Array(ds["lat"])
+        f = Array(ds[field_name])
+        return (; times, lats, lons, f)
+    end
+    f_g = RG.FullGaussianField(reshape(f, (length(lons)*length(lats), length(times))))
+    f_s = ST.transform(f_g)
+    spectrans = ST.SpectralTransform(f_g.grid)
+    return (; f_g, f_s, times, lons, lats, spectrans)
 end
 
 function test_read_transform_gridded_field()
@@ -39,8 +38,6 @@ function test_read_transform_gridded_field()
     Fellms_abs = Vector{NF}([3.0,5.0])
     F_s = LTA.LowerTriangularArray(zeros(Complex{NF}, (trunc+1, trunc+1, Ntime)))
     for i = 1:length(ells)
-        lhs = F_s[ells[i]+1,ms[i]+1,:]
-        rhs = Fellms_abs[i].*exp.(1im.*(omegas[i].*times .- init_phases[i]))
         for i_t=1:Ntime
             F_s[ells[i]+1,ms[i]+1,i_t] = Fellms_abs[i]*exp(1im*(omegas[i].*times[i_t] - init_phases[i]))
         end
@@ -79,26 +76,35 @@ function test_read_transform_gridded_field()
         fire = NC.defVar(ds,"fire",NF,("lon","lat","time"))
         fire .= F_g2
     end
+
+
+    # read back to NetCDF
     (; lons, lats, times, fire) = NC.NCDataset("nctranstest.nc","r") do ds
         lons = Array(ds["lon"])
         lats = Array(ds["lat"])
-        times = Array(ds["times"])
+        times = Array(ds["time"])
         fire = Array(ds["fire"])
         (; lons, lats, times, fire)
     end
 
-    g3 = RG.FullGaussianGrid(div(length(lats)+1, 2))
-    spectrans_g3 = ST.SpectralTransform(g3)
-    trunc_g3 = spectrans_g3.lmax - 1
-    F_s3 = LTA.LowerTriangularArray(zeros(Complex{NF},trunc_g3+1,trunc_g3+1,length(times)))
-    for i_t = 1:length(times)
-        F_s3[:,i_t] .= ST.transform(RG.Field(fire[:,:,i_t][:], g3))
+    F_g3 = RG.FullGaussianField(reshape(fire, (length(lons)*length(lats), length(times))))
+    F_s3 = ST.transform(F_g3) 
 
+    #g3 = RG.FullGaussianGrid(div(length(lats)+1, 2))
+    #spectrans_g3 = ST.SpectralTransform(g3)
+    #trunc_g3 = spectrans_g3.spectrum.lmax - 1
 
-    # Take the spectrum again, by interpolating to a regular Gaussian Grid and then Fourier-transforming  
-
-
-    return (; lons, lats, fire)
+    #F_s3 = LTA.LowerTriangularArray(zeros(Complex{NF},trunc_g3+1,trunc_g3+1,length(times)))
+    #for i_t = 1:length(times)
+    #    F_s3_t = ST.transform(RG.Field(vec(fire[:,:,i_t]), g3))
+    #    for ell = 0:trunc_g3
+    #        for m = 0:ell
+    #            F_s3[ell+1,m+1,i_t] = F_s3_t[ell+1,m+1]
+    #        end
+    #    end
+    #end
+    #F_g3 = ST.transform(F_s3)
+    return (; lons, lats, fire, F_s3, F_g3)
 end
 
 
@@ -203,6 +209,7 @@ end
 function plot_dns()
 
     todo = Dict{String,Bool}(
+                             "plot_dns_spec" =>    1,
                              "plot_dns_tser" =>    1,
                              "plot_dns_anim" =>    1,
                             )
@@ -227,8 +234,22 @@ function plot_dns()
      dir_output_plots
     ) = get_dns_params()
 
+    output_file = joinpath(dir_output_data, "mem_0001", "output.nc")
+    if todo["plot_dns_spec"]
+        (; lons,lats,times,f_g,f_s,spectrans) = read_transform_gridded_data(output_file, "vor")
+        trunc = spectrans.lmax-1
+        fig = Figure(size=(100,100))
+        lout = fig[1,1] = GridLayout()
+        ax = Axis(lout[1,1], xlabel="ℓ", ylabel="𝑚", title="Mean spectrum from $(times[1])-$(times[end])")
+        f_s_abs2_mean = sum(abs2.(f_s; dims=2)) ./ length(times)
+        hm = heatmap!(ax, 0:trunc, 0:trunc, Matrix(f_s_abs2_mean); cmap=:amp)
+        cbar = Colorbar(lout[1,2])
+        save(joinpath(dir_output_plot, "spectrum.png"), fig)
+    end
+
+
     if todo["plot_dns_tser"]
-        times, energies = NC.NCDataset(joinpath(dir_output_data, "mem_0001", "output.nc"), "r") do ds
+        times, energies = NC.NCDataset(output_file, "r") do ds
             # TODO make this robust to ordering of dimensions 
             (
              (londim_u,latdim_u),
@@ -281,5 +302,5 @@ function plot_dns()
     
 end
 
-#`plot_dns()
-(; lons, lats, fire) = test_read_transform_gridded_field()
+plot_dns()
+#(; lons, lats, fire, F_s3, F_g3) = test_read_transform_gridded_field()
