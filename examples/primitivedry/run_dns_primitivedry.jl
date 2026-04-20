@@ -69,30 +69,6 @@ function SpeedyWeather.initialize!(forcing::MyForcing, model::AbstractModel)
     return nothing
 end
 
-function SpeedyWeather.forcing!(
-        diagn::DiagnosticVariables,
-        progn::PrognosticVariables,
-        forcing::MyForcing,
-        lf::Integer,
-        model::AbstractModel,
-    )
-    layer = 1 
-    NF = model.spectral_grid.NF
-    # Compute and print the energy and enstrophy
-    enstrophy_L2 = get_L2_norm(progn.vor[:,:,lf], layer)
-    # Drag
-    diagn.tendencies.vor_tend .= (diagn.tendencies.vor_tend .- forcing.drag .* progn.vor[:,:,1])./(1 + 2 * forcing.drag * model.time_stepping.Δt_sec)
-    # Forcing parameters 
-    rng = forcing.rngs[1]
-    memory_coef = exp(-model.time_stepping.Δt_sec / forcing.decor_timescale) # decor small, memory coef ~ exp(-inf) = 0
-    for (i_n,n) in enumerate(forcing.wavenumber .+ (-forcing.wavenumber_halfwidth:forcing.wavenumber_halfwidth))
-        for (i_m,m) in enumerate(0:n)
-            U = rand(rng, model.spectral_grid.NF)
-            forcing.fnms[i_n][i_m] = memory_coef * forcing.fnms[i_n][i_m] + sqrt(1-memory_coef^2) * exp(1im * 2pi * U) #* forcing.coefs[i_n] 
-            diagn.tendencies.vor_tend[n+1,m+1,layer] += forcing.strength * forcing.fnms[i_n][i_m]
-        end
-    end
-end
 # ----------------------------------------------------
 function get_L2_norm(F::LowerTriangularArray{NF},layer::Integer) where NF<:Number
     trunc = size(F[:,:,layer], 2, as=Matrix) - 1
@@ -119,6 +95,7 @@ function main()
      NF,
      trunc, 
      nlayers,
+     forcing_option,
      rngseed, 
      duration_dns,
      init_time,
@@ -130,24 +107,53 @@ function main()
     ) = get_dns_params()
     
     # ---------------- Constant shared configurations ------------------------------------
-    spectral_grid = SpectralGrid(trunc=trunc, nlayers=nlayers)
+    spectral_grid = SpectralGrid(trunc=trunc, nlayers=nlayers, Grid=FullGaussianGrid, dealiasing=3)
     spectrans = SpectralTransform(spectral_grid)
     # ------------------- Baseline model (for postprocessing, too) ---------
+    if forcing_option == "jetstream"
+        orography = EarthOrography(spectral_grid)
+        model = PrimitiveDryModel(
+                                  spectral_grid,
+                                  forcing = JetStreamForcing(spectral_grid),
+                                  physics = false,
+                                  orography = orography
+                                 )
+        # modify to make long-term stable
+        model.horizontal_diffusion.power = 4
+        model.horizontal_diffusion.time_scale = Second(14400/128)
+    elseif forcing_option == "heldsuarez"
+        orography = EarthOrography(spectral_grid)
+        model = PrimitiveDryModel(
+                                  spectral_grid,
+                                  forcing = HeldSuarez(spectral_grid),
+                                  drag = LinearDrag(spectral_grid),
+                                  physics = false,
+                                  orography = orography
+                                 )
+    elseif forcing_option == "jablonowski"
+        orography = ZonalRidge(spectral_grid)
+        initial_conditions = InitialConditions(
+                                               vordiv = ZonalWind(),
+                                               temp =JablonowskiTemperature(),
+                                               pres = ConstantPressure(),
+                                              )
+        model = PrimitiveDryModel(
+                                  spectral_grid,
+                                  ;
+                                  orography = orography,
+                                  initial_conditions = initial_conditions,
+                                  physics = false,
+                                 )
+    end
+    # ------------------------------------------------------
     #
-    model = PrimitiveDryModel(;
-                              spectral_grid, 
-                              forcing = HeldSuarez(spectral_grid),
-                              drag = LinearDrag(spectral_grid),
-                              physics = false,
-                              orography = EarthOrography(spectral_grid)
-                             )
     configure_model_output!(model.output, dir_output_data, 1)
     
     # -------------------- DNS ----------------------------------
     if todo["dns"]
         sim = initialize!(model; time=DateTime(init_time.year, init_time.month, init_time.day))
         # ------ run the simulation ----------
-        run!(sim, period=Day(duration_dns), output=true)
+        run!(sim, period=Day(duration_dns), output=false)
         # -------------------------------------
     end
     # -------------------------------------------------------------

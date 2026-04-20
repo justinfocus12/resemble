@@ -9,7 +9,7 @@ using Statistics: mean
 using Printf: @sprintf
 using Infiltrator: @infiltrate
 
-include("dns_config.jl")
+include("config_dns_primitivedry.jl")
 
 function getdim(dim_name, dsvar)
     return findfirst(==(dim_name), NC.dimnames(dsvar))
@@ -36,12 +36,16 @@ function select_multiple_dims(arr::AbstractArray, dims::Vector{Int64}, indices::
 end
 
 
-function read_transform_gridded_field(NF, data_filename::String, field_name::String)
+function read_transform_gridded_field(NF, data_filename::String, field_name::String; layer=nothing)
     (; f, times, lons, lats) = NC.NCDataset(data_filename, "r") do ds
         times = Array(ds["time"])
         lons = Array{NF}(ds["lon"])
         lats = Array{NF}(ds["lat"])
-        f = Array{NF}(ds[field_name])
+        if isnothing(layer)
+            f = Array{NF}(ds[field_name])
+        else
+            f = Array{NF}(ds[field_name][:,:,layer,:])
+        end
         return (; times, lats, lons, f)
     end
     f_g = RG.FullGaussianField(reshape(f, (length(lons)*length(lats), length(times))))
@@ -144,6 +148,7 @@ function animate_field(
         is_positive::Bool = false,
         const_colorrange::Bool = true, # falsify if decaying
         add_colorbar::Bool = true,
+        layer::Integer = 1,
     )
     (time_dim,lat_dim,layer_dim,F_xyzt,lats,lons,times,layers
     ) = (
@@ -155,17 +160,18 @@ function animate_field(
          end
         )
 
+    F_xyt = (isnothing(layer_dim) ? F_xyzt : selectdim(F_xyzt, layer_dim, layer:layer))
+
 
     lats = reverse(lats)
-    F_xyzt = reverse(F_xyzt; dims=lat_dim)
+    F_xyt = reverse(F_xyt; dims=lat_dim)
 
     axargs = ax_style_args()
     cmap_args = begin
-        F_layer1 = selectdim(F_xyzt, layer_dim, 1)
         if is_positive
-            Dict(:colormap=>:amp, :colorrange=>(0, maximum(F_layer1)))
+            Dict(:colormap=>:amp, :colorrange=>(0, maximum(F_xyt)))
         else
-            Dict(:colormap=>:coolwarm, :colorrange=>[-1,1].*maximum(abs.(F_layer1)))
+            Dict(:colormap=>:coolwarm, :colorrange=>[-1,1].*maximum(abs.(F_xyt)))
         end
     end
     if !const_colorrange
@@ -173,7 +179,11 @@ function animate_field(
     end
 
     function F_xy_snapshot(it::Int64)
-        F_xyz = select_multiple_dims(F_xyzt, [time_dim,layer_dim], [it, 1])
+        if isnothing(layer_dim) 
+            return selectdim(F_xyzt, time_dim, it) 
+        else
+            return select_multiple_dims(F_xyzt, [time_dim,layer_dim], [it, 1])
+        end
     end
 
 
@@ -242,16 +252,10 @@ function plot_dns()
                             )
 
     (;
-     NF, 
-     TIMESCALE, LENGTHSCALE, 
+     NF,
      trunc, 
-     drag, 
-     forcing_wavenumber, 
-     forcing_wavenumber_halfwidth, 
-     forcing_strength, 
-     forcing_decor_timescale, 
-     horz_diff_timescale, 
-     horz_diff_power,
+     nlayers,
+     forcing_option,
      rngseed, 
      duration_dns,
      init_time,
@@ -264,16 +268,19 @@ function plot_dns()
 
     output_file = joinpath(dir_output_data, "mem_0001", "output.nc")
     if todo["plot_dns_spec"]
-        (; lons,lats,times,f_g,f_s,spectrans) = read_transform_gridded_field(NF, output_file, "vor")
-        trunc = spectrans.spectrum.lmax-1
-        fig = Figure(size=(400,400))
-        lout = fig[1,1] = GridLayout()
-        ax = Axis(lout[1,1], xlabel="ℓ", ylabel="𝑚", title="Mean spectrum from $(times[1])-$(times[end])")
-        f_s_abs2_mean = LTA.LowerTriangularMatrix(vec(mean(abs2.(f_s.data); dims=2)), trunc+1, trunc+1)
-        @infiltrate
-        hm = heatmap!(ax, 0:trunc, 0:trunc, Matrix(f_s_abs2_mean); colormap=:amp)
-        cbar = Colorbar(lout[1,2])
-        save(joinpath(dir_output_plots, "spectrum.png"), fig)
+        for (field_name,field_label,layer) = (("vor","ζ",1),("mslp","𝑝ₛ",nothing))
+            (; lons,lats,times,f_g,f_s,spectrans) = read_transform_gridded_field(NF, output_file, field_name; layer=layer)
+            trunc = spectrans.spectrum.lmax-1
+            fig = Figure(size=(400,400))
+            lout = fig[1,1] = GridLayout()
+            itlims = [length(times)-10, length(times)]
+            ax = Axis(lout[1,1], xlabel="ℓ", ylabel="𝑚", title=@sprintf("Mean %s spectrum from %s to %s", field_label, Dates.format(times[itlims[1]], "yyyy-mm-dd"), Dates.format(times[itlims[2]], "yyyy-mm-dd")))
+            itlims = [length(times)-10, length(times)]
+            f_s_abs2_mean = (FF->(FF==0 ? NaN : FF)).(Matrix(LTA.LowerTriangularMatrix(vec(mean(abs2.(f_s[:,itlims[1]:itlims[2]].data); dims=2)), trunc+1, trunc+1)))
+            hm = heatmap!(ax, 0:trunc, 0:trunc, f_s_abs2_mean; colormap=:amp, colorscale=log10)
+            cbar = Colorbar(lout[1,2], hm)
+            save(joinpath(dir_output_plots, "dns_spectrum_$(field_name)_$(layer).png"), fig,)
+        end
     end
 
 
@@ -281,18 +288,20 @@ function plot_dns()
         times, energies = NC.NCDataset(output_file, "r") do ds
             # TODO make this robust to ordering of dimensions 
             (
-             (londim_u,latdim_u),
-             (londim_v,latdim_v),
-             (londim_vor,latdim_vor),
+             (londim_u,latdim_u,layerdim_u),
+             (londim_v,latdim_v,layerdim_v),
+             (londim_vor,latdim_vor,layerdim_vor),
             ) = (
                  (
                   getdim(cname, ds[fname])
-                  for cname=["lon","lat"]
+                  for cname=["lon","lat","layer"]
                  )
                  for fname=["u","v","vor"]
                 )
             latds = Array(ds["lat"])
-            u,v,vor = (Array(ds[fname]) for fname=("u","v","vor"))
+            layer = 1
+            u = Array(selectdim(ds["u"], layerdim_u, 1))
+            v = Array(selectdim(ds["v"], layerdim_v, 1))
             kinetic_energy_mean = (
                                    horizontal_mean(u.^2, latds, londim_u, latdim_u) .+ 
                                    horizontal_mean(v.^2, latds, londim_v, latdim_v)
@@ -313,9 +322,10 @@ function plot_dns()
 
     if todo["plot_dns_anim"]
         # Animate vorticity 
-        for (field_name,field_label) in (
-                                         ("vor","ζ [𝑠⁻¹]"),
-                                        )
+        for (field_name,field_label,layer) in (
+                                               ("vor","ζ [𝑠⁻¹]",1),
+                                               ("mslp","𝑝ₛ [Pa]",1),
+                                              )
             animate_field(
                           joinpath(dir_output_data, "mem_0001", "output.nc"),
                           field_name, 
@@ -325,6 +335,7 @@ function plot_dns()
                           is_positive=false,
                           const_colorrange=false,
                           add_colorbar=true,
+                          layer=layer,
                          )
         end
     end
