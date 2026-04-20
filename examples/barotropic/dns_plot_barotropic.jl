@@ -4,17 +4,44 @@ import SpeedyTransforms as ST
 import RingGrids as RG
 import LowerTriangularArrays as LTA
 import UnicodePlots as UP
+import Dates
+using Statistics: mean
 using Printf: @sprintf
 using Infiltrator: @infiltrate
 
 include("dns_config.jl")
 
-function read_transform_gridded_field(data_filename::String, field_name::String)
-    (; f, times, lons, lats) = NC.NCDatasets(data_filename, "r") do ds
+function getdim(dim_name, dsvar)
+    return findfirst(==(dim_name), NC.dimnames(dsvar))
+end
+function horizontal_mean(dsvar,latds,lon_dim,lat_dim)
+    Nlon,Nlat = size(dsvar)[[lon_dim,lat_dim]] #length.((dsvar["lon"],dsvar["lat"]))
+    shape = (d==lat_dim ? 1 : Nlat for d=1:ndims(dsvar))
+    shape = ones(Int64, ndims(dsvar))
+    shape[lat_dim] = Nlat
+    areas = reshape(cosd.(latds), tuple(shape...))
+    return sum(dsvar .* areas, dims=(lon_dim,lat_dim)) ./ (Nlon * sum(areas))
+end
+function ax_style_args()
+    return Dict(:titlefont=>:regular, :titlesize=>12, :xlabelsize=>10, :ylabelsize=>10, :xticklabelsize=>8, :yticklabelsize=>8)
+end
+
+
+function select_multiple_dims(arr::AbstractArray, dims::Vector{Int64}, indices::Vector{Int64})
+    order = sortperm(dims, rev=true)
+    for i = 1:length(indices)
+        arr = selectdim(arr, dims[order[i]], indices[order[i]])
+    end
+    return arr
+end
+
+
+function read_transform_gridded_field(NF, data_filename::String, field_name::String)
+    (; f, times, lons, lats) = NC.NCDataset(data_filename, "r") do ds
         times = Array(ds["time"])
-        lons = Array(ds["lon"])
-        lats = Array(ds["lat"])
-        f = Array(ds[field_name])
+        lons = Array{NF}(ds["lon"])
+        lats = Array{NF}(ds["lat"])
+        f = Array{NF}(ds[field_name])
         return (; times, lats, lons, f)
     end
     f_g = RG.FullGaussianField(reshape(f, (length(lons)*length(lats), length(times))))
@@ -23,7 +50,7 @@ function read_transform_gridded_field(data_filename::String, field_name::String)
     return (; f_g, f_s, times, lons, lats, spectrans)
 end
 
-function test_read_transform_gridded_field()
+function writing_reading_rithmetic_test()
     NF = Float32
     trunc = 5
     tmax = 10
@@ -215,6 +242,7 @@ function plot_dns()
                             )
 
     (;
+     NF, 
      TIMESCALE, LENGTHSCALE, 
      trunc, 
      drag, 
@@ -236,15 +264,18 @@ function plot_dns()
 
     output_file = joinpath(dir_output_data, "mem_0001", "output.nc")
     if todo["plot_dns_spec"]
-        (; lons,lats,times,f_g,f_s,spectrans) = read_transform_gridded_data(output_file, "vor")
-        trunc = spectrans.lmax-1
-        fig = Figure(size=(100,100))
+        (; lons,lats,times,f_g,f_s,spectrans) = read_transform_gridded_field(NF, output_file, "vor")
+        trunc = spectrans.spectrum.lmax-1
+        fig = Figure(size=(400,400))
         lout = fig[1,1] = GridLayout()
-        ax = Axis(lout[1,1], xlabel="ℓ", ylabel="𝑚", title="Mean spectrum from $(times[1])-$(times[end])")
-        f_s_abs2_mean = sum(abs2.(f_s; dims=2)) ./ length(times)
-        hm = heatmap!(ax, 0:trunc, 0:trunc, Matrix(f_s_abs2_mean); cmap=:amp)
-        cbar = Colorbar(lout[1,2])
-        save(joinpath(dir_output_plot, "spectrum.png"), fig)
+        itlims = [length(times)-10, length(times)]
+        ax = Axis(lout[1,1], xlabel="ℓ", ylabel="𝑚", title=@sprintf("Mean spectrum from %s to %s", Dates.format(times[itlims[1]], "yyyy-mm-dd"), Dates.format(times[itlims[2]], "yyyy-mm-dd")))
+        f_s_abs2_mean = (FF->(FF==0 ? NaN : FF)).(Matrix(LTA.LowerTriangularMatrix(vec(mean(abs2.(f_s[:,itlims[1]:itlims[2]].data); dims=2)), trunc+1, trunc+1)))
+        @infiltrate
+        hm = heatmap!(ax, 0:trunc, 0:trunc, f_s_abs2_mean; colormap=:amp, colorscale=log10)
+        #hm = heatmap!(ax, 0:trunc, 0:trunc, Matrix(f_s_abs2_mean); colormap=:amp, colorscale=log10)
+        cbar = Colorbar(lout[1,2], hm)
+        save(joinpath(dir_output_plots, "dns_spectrum.png"), fig)
     end
 
 
@@ -275,8 +306,8 @@ function plot_dns()
 
         fig = Figure()
         lout = fig[1,1] = GridLayout()
-        ax = Axis(lout[1,1], xlabel=@sprintf("Time [days since %s]", DateTime(times[1])), ylabel="Mean energy", yscale=log10)
-        lines!(ax, (times.-times[1])./Day(1), energies; color=:black)
+        ax = Axis(lout[1,1], xlabel=@sprintf("Time [days since %s]", Dates.DateTime(times[1])), ylabel="Mean energy", yscale=log10)
+        lines!(ax, (times.-times[1])./Dates.Day(1), energies; color=:black)
         save(joinpath(dir_output_plots,"dns_tser_energy.png"), fig)
     end
 
@@ -303,4 +334,4 @@ function plot_dns()
 end
 
 plot_dns()
-#(; lons, lats, fire, F_s3, F_g3) = test_read_transform_gridded_field()
+#(; lons, lats, fire, F_s3, F_g3) = reading_writing_rithmetic_test()

@@ -20,30 +20,6 @@ function load_ds_variables(var_names::Vector{String}, ds_filename::String)
     return var_values
 end
 
-function transform_gridded_data(f::Array, lons::Vector, lats::Vector, trunc::Integer)
-    grid = spectral_grid(trunc, nlayers=1)
-    
-
-function getdim(dim_name, dsvar)
-    return findfirst(==(dim_name), NC.dimnames(dsvar))
-end
-
-function horizontal_mean(dsvar,latds,lon_dim,lat_dim)
-    Nlon,Nlat = size(dsvar)[[lon_dim,lat_dim]] #length.((dsvar["lon"],dsvar["lat"]))
-    shape = (d==lat_dim ? 1 : Nlat for d=1:ndims(dsvar))
-    shape = ones(Int64, ndims(dsvar))
-    shape[lat_dim] = Nlat
-    areas = reshape(cosd.(latds), tuple(shape...))
-    return sum(dsvar .* areas, dims=(lon_dim,lat_dim)) ./ (Nlon * sum(areas))
-end
-
-function select_multiple_dims(arr::AbstractArray, dims::Vector{Int64}, indices::Vector{Int64})
-    order = sortperm(dims, rev=true)
-    for i = 1:length(indices)
-        arr = selectdim(arr, dims[order[i]], indices[order[i]])
-    end
-    return arr
-end
 
 function configure_model_output!(output::NetCDFOutput, dir_output_data::String, run_number::Int64)
     output.output_dt = Second(6 * 3600)
@@ -52,10 +28,6 @@ function configure_model_output!(output::NetCDFOutput, dir_output_data::String, 
     output.run_prefix = "mem"
     output.run_number = run_number
     return
-end
-
-function ax_style_args()
-    return Dict(:titlefont=>:regular, :titlesize=>12, :xlabelsize=>10, :ylabelsize=>10, :xticklabelsize=>8, :yticklabelsize=>8)
 end
 
 #---------------- Custom forcing ------------------------
@@ -144,6 +116,7 @@ function main()
                             )
 
     (;
+     NF,
      TIMESCALE, LENGTHSCALE, 
      trunc, 
      drag, 
@@ -186,11 +159,11 @@ function main()
     
     # -------------------- DNS ----------------------------------
     if todo["dns"]
-        sim = initialize!(model; time=init_time)
-        for n_init = 1:trunc
+        sim = initialize!(model; time=DateTime(init_time.year, init_time.month, init_time.day))
+        for n_init = 34:46
             for m_init = 1:n_init
                 for lf = 1:2
-                    sim.prognostic_variables.vor[n_init+1,m_init+1,1,lf] = 0.1 * 1/TIMESCALE * exp((2pi*1im) * rand(Float32))
+                    sim.prognostic_variables.vor[n_init+1,m_init+1,1,lf] = 0.5 * 1/TIMESCALE * exp((2pi*1im) * rand(Float32))
                 end
             end
         end

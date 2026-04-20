@@ -17,15 +17,15 @@ function get_dns_params()
     horz_diff_power::Integer = 8
     rngseed = 387
     # Regarding ensemble
-    duration_dns = 4*360
-    init_time = DateTime(2020,1,1)
+    duration_dns = 100
+    init_time = (; year=2020, month=1, day=1)
 
     # ------------------------------------ end Adjustable parameters ---
 
     # ----------- Directories -----------
     dir_output_base = joinpath(
                                "/net/scratch/jfinkel/resemble/barotropic",
-                               "2026-04-16/1"
+                               "2026-04-20/1"
                               )
     param_string = @sprintf("T%d_drag%.1e_difftsd%.1epow%d_forc%.1emem%.1e_wave%dpm%d", trunc, drag, horz_diff_timescale, horz_diff_power, forcing_strength, forcing_decor_timescale, forcing_wavenumber, forcing_wavenumber_halfwidth, )
     dir_output = joinpath(dir_output_base, 
@@ -36,6 +36,7 @@ function get_dns_params()
     mkpath.([dir_output_base,dir_output_data,dir_output_plots])
     # -------------------------------------- end Directories --------------
     return (;
+            NF,
             TIMESCALE, LENGTHSCALE, 
             trunc, 
             drag, 
