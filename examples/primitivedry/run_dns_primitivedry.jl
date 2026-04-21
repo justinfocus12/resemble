@@ -122,21 +122,16 @@ function main()
         model.horizontal_diffusion.power = 4
         model.horizontal_diffusion.time_scale = Second(14400/128)
     elseif forcing_option == "heldsuarez"
-        orography = EarthOrography(spectral_grid)
+        #orography = NoOrography() #EarthOrography(spectral_grid)
         model = PrimitiveDryModel(
                                   spectral_grid,
                                   forcing = HeldSuarez(spectral_grid),
-                                  drag = LinearDrag(spectral_grid),
                                   physics = false,
-                                  orography = orography
+                                  orography = NoOrography(spectral_grid),
                                  )
     elseif forcing_option == "jablonowski"
         orography = ZonalRidge(spectral_grid)
-        initial_conditions = InitialConditions(
-                                               vordiv = ZonalWind(),
-                                               temp =JablonowskiTemperature(),
-                                               pres = ConstantPressure(),
-                                              )
+        initial_conditions = InitialConditions(spectral_grid, PrimitiveDry) 
         model = PrimitiveDryModel(
                                   spectral_grid,
                                   ;
@@ -153,7 +148,7 @@ function main()
     if todo["dns"]
         sim = initialize!(model; time=DateTime(init_time.year, init_time.month, init_time.day))
         # ------ run the simulation ----------
-        run!(sim, period=Day(duration_dns), output=false)
+        run!(sim, period=Day(duration_dns), output=true)
         # -------------------------------------
     end
     # -------------------------------------------------------------
