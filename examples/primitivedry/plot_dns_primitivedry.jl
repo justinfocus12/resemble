@@ -247,7 +247,7 @@ function plot_dns()
 
     todo = Dict{String,Bool}(
                              "plot_dns_spec" =>    0,
-                             "plot_dns_tser" =>    0,
+                             "plot_dns_tser" =>    1,
                              "plot_dns_anim" =>    1,
                              "plot_dns_zmzw" =>    1, # zonal-mean zonal wind 
                             )
@@ -291,7 +291,6 @@ function plot_dns()
             timedim = getdim("time",ds["u"])
             sigmadim = getdim("layer",ds["u"])
             times = ds["time"][:]
-            @infiltrate
             itmin = searchsortedfirst((times.-times[1])./Dates.Day(1), 200, lt = <=)
             u = selectdim(Array{NF}(ds["u"]), timedim, itmin:length(times))
             sigma = Array{NF}(ds["layer"])
