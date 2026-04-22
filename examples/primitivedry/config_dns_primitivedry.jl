@@ -8,8 +8,8 @@ function get_dns_params()
     trunc = 21
     nlayers = 10
     rngseed = 387
-    diffusion_timescale = 100 # days
-    drag_timescale = 100000 # days
+    diffusion_timescale = 0.1 * 10 # days
+    drag_timescale =      4.0 * 10 # days
     # Regarding ensemble
     duration_dns = 4*360
     init_time = (; year=2020, month=1, day=1)

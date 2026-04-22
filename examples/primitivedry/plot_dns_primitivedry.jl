@@ -189,9 +189,9 @@ function animate_field(
 
     it = Observable(1)
     F_xy = @lift(F_xy_snapshot($it))
-    title = @lift(@sprintf("%s at 𝑡=%d", field_label, $it))
+    title = @lift(@sprintf("%s at 𝑡=%.2f", field_label, (times[$it]-times[1])/Dates.Day(1)))
 
-    fig = Figure(size=(400,300))
+    fig = Figure(size=(500,350))
     lout = fig[1,1] = GridLayout()
     ax = Axis(lout[1,1]; xlabel="lon", ylabel="lat", title=title, axargs...)
     hm = heatmap!(ax, lons, lats, F_xy; cmap_args...)
@@ -247,7 +247,7 @@ function plot_dns()
 
     todo = Dict{String,Bool}(
                              "plot_dns_spec" =>    0,
-                             "plot_dns_tser" =>    1,
+                             "plot_dns_tser" =>    0,
                              "plot_dns_anim" =>    1,
                              "plot_dns_zmzw" =>    1, # zonal-mean zonal wind 
                             )
@@ -286,17 +286,25 @@ function plot_dns()
 
     if todo["plot_dns_zmzw"]
         (; sigma, lat, sigmadim, latdim, ubar) = NC.NCDataset(output_file, "r") do ds
-            sigma = Array{NF}(ds["sigma"])
-            londim_u = getdim("lon",ds["u"])
-            latdim_u = getdim("lat",ds["u"])
-            timedim_u = getdim("time",ds["u"])
-            u = Array{NF}(ds["u"])
-            ubar = select_multiple_dims(mean(u; dims=[timedim_u,londim_u]), [londim_u, timedim_u], [1,1])
+            londim = getdim("lon",ds["u"])
+            latdim = getdim("lat",ds["u"])
+            timedim = getdim("time",ds["u"])
+            sigmadim = getdim("layer",ds["u"])
+            times = ds["time"][:]
+            @infiltrate
+            itmin = searchsortedfirst((times.-times[1])./Dates.Day(1), 200, lt = <=)
+            u = selectdim(Array{NF}(ds["u"]), timedim, itmin:length(times))
+            sigma = Array{NF}(ds["layer"])
+            lat = Array{NF}(ds["lat"])
+            ubar = select_multiple_dims(mean(u; dims=[timedim,londim]), [londim, timedim], [1,1])
             (; sigma, lat, sigmadim, latdim, ubar)
         end
-        fig = Figure(size=(400,400))
+        fig = Figure(size=(300,150))
         lout = fig[1,1] = GridLayout()
-        ax = Axis(lout[1,1], xlabel="lat", ylabel="σ")
+        ax = Axis(lout[1,1], xlabel="lat", ylabel="𝑝/𝑝ₛ", yreversed=true)
+        hm = heatmap!(ax, lat, sigma, ubar; colormap=:coolwarm)
+        cb = Colorbar(lout[1,2], hm)
+        save(joinpath(dir_output_plots, "zmzw.png"), fig)
     end
 
 
