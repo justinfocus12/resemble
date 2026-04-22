@@ -96,6 +96,8 @@ function main()
      trunc, 
      nlayers,
      forcing_option,
+     diffusion_timescale,
+     drag_timescale,
      rngseed, 
      duration_dns,
      init_time,
@@ -122,12 +124,17 @@ function main()
         model.horizontal_diffusion.power = 4
         model.horizontal_diffusion.time_scale = Second(14400/128)
     elseif forcing_option == "heldsuarez"
-        #orography = NoOrography() #EarthOrography(spectral_grid)
+        orography = NoOrography(spectral_grid) #EarthOrography(spectral_grid)
+        planet = Earth(NF; daily_cycle=false, axial_tilt=0, seasonal_cycle=false, )
+        horizontal_diffusion = HyperDiffusion(spectral_grid; time_scale=Day(diffusion_timescale), time_scale_div=Day(diffusion_timescale), power=4)
         model = PrimitiveDryModel(
                                   spectral_grid,
                                   forcing = HeldSuarez(spectral_grid),
+                                  drag = LinearDrag(spectral_grid, time_scale=Day(drag_timescale)),
                                   physics = false,
-                                  orography = NoOrography(spectral_grid),
+                                  planet = planet, 
+                                  orography = orography,
+                                  horizontal_diffusion = horizontal_diffusion,
                                  )
     elseif forcing_option == "jablonowski"
         orography = ZonalRidge(spectral_grid)

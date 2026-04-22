@@ -246,9 +246,10 @@ end
 function plot_dns()
 
     todo = Dict{String,Bool}(
-                             "plot_dns_spec" =>    1,
+                             "plot_dns_spec" =>    0,
                              "plot_dns_tser" =>    1,
                              "plot_dns_anim" =>    1,
+                             "plot_dns_zmzw" =>    1, # zonal-mean zonal wind 
                             )
 
     (;
@@ -283,9 +284,24 @@ function plot_dns()
         end
     end
 
+    if todo["plot_dns_zmzw"]
+        (; sigma, lat, sigmadim, latdim, ubar) = NC.NCDataset(output_file, "r") do ds
+            sigma = Array{NF}(ds["sigma"])
+            londim_u = getdim("lon",ds["u"])
+            latdim_u = getdim("lat",ds["u"])
+            timedim_u = getdim("time",ds["u"])
+            u = Array{NF}(ds["u"])
+            ubar = select_multiple_dims(mean(u; dims=[timedim_u,londim_u]), [londim_u, timedim_u], [1,1])
+            (; sigma, lat, sigmadim, latdim, ubar)
+        end
+        fig = Figure(size=(400,400))
+        lout = fig[1,1] = GridLayout()
+        ax = Axis(lout[1,1], xlabel="lat", ylabel="σ")
+    end
+
 
     if todo["plot_dns_tser"]
-        times, energies = NC.NCDataset(output_file, "r") do ds
+        times, energy_horzmean, energy_midlat_midlev = NC.NCDataset(output_file, "r") do ds
             # TODO make this robust to ordering of dimensions 
             (
              (londim_u,latdim_u,layerdim_u),
@@ -299,22 +315,31 @@ function plot_dns()
                  for fname=["u","v","vor"]
                 )
             latds = Array(ds["lat"])
-            layer = 1
-            u = Array(selectdim(ds["u"], layerdim_u, 1))
-            v = Array(selectdim(ds["v"], layerdim_v, 1))
+            layer = nlayers
+            u = Array(selectdim(ds["u"], layerdim_u, layer))
+            v = Array(selectdim(ds["v"], layerdim_v, layer))
             kinetic_energy_mean = (
                                    horizontal_mean(u.^2, latds, londim_u, latdim_u) .+ 
                                    horizontal_mean(v.^2, latds, londim_v, latdim_v)
                                   ) ./ 2
-            energies = kinetic_energy_mean[:] 
+            energy_horzmean = kinetic_energy_mean[:] 
+            # Select a point at which to measure 
+            layer = nlayers
+            i_lon_mid = argmin(abs.(ds["lon"] .- 180))
+            i_lat_mid = argmin(abs.(ds["lat"] .- 45))
+            u_mid = select_multiple_dims(ds["u"], [londim_u,latdim_u,layerdim_u], [i_lon_mid,i_lat_mid,layer])[:]
+            v_mid = select_multiple_dims(ds["v"], [londim_v,latdim_v,layerdim_v], [i_lon_mid,i_lat_mid,layer])[:]
+
+            energy_midlat_midlev = (u_mid.^2 .+ v_mid.^2)./2
             times = Array(ds["time"])
-            times,energies
+            times,energy_horzmean,energy_midlat_midlev
         end
 
         fig = Figure()
         lout = fig[1,1] = GridLayout()
         ax = Axis(lout[1,1], xlabel=@sprintf("Time [days since %s]", Dates.DateTime(times[1])), ylabel="Mean energy", yscale=log10)
-        lines!(ax, (times.-times[1])./Dates.Day(1), energies; color=:black)
+        lines!(ax, (times.-times[1])./Dates.Day(1), energy_horzmean; color=:black, label="Mean")
+        lines!(ax, (times.-times[1])./Dates.Day(1), energy_midlat_midlev; color=:dodgerblue, label="Point")
         save(joinpath(dir_output_plots,"dns_tser_energy.png"), fig)
     end
 
@@ -323,8 +348,8 @@ function plot_dns()
     if todo["plot_dns_anim"]
         # Animate vorticity 
         for (field_name,field_label,layer) in (
-                                               ("vor","ζ [𝑠⁻¹]",1),
-                                               ("mslp","𝑝ₛ [Pa]",1),
+                                               ("vor","ζ [𝑠⁻¹]",nlayers),
+                                               ("mslp","𝑝ₛ [Pa]",nlayers),
                                               )
             animate_field(
                           joinpath(dir_output_data, "mem_0001", "output.nc"),
