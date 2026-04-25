@@ -248,7 +248,7 @@ function plot_dns()
     todo = Dict{String,Bool}(
                              "plot_dns_spec" =>    0,
                              "plot_dns_tser" =>    1,
-                             "plot_dns_anim" =>    1,
+                             "plot_dns_anim" =>    0,
                              "plot_dns_zmzw" =>    1, # zonal-mean zonal wind 
                             )
 
@@ -258,7 +258,8 @@ function plot_dns()
      nlayers,
      forcing_option,
      rngseed, 
-     duration_dns,
+     chunk_duration_dns,
+     num_chunks_dns,
      init_time,
      dir_output_base,
      param_string, 
@@ -267,31 +268,65 @@ function plot_dns()
      dir_output_plots
     ) = get_dns_params()
 
-    output_file = joinpath(dir_output_data, "mem_0001", "output.nc")
-    if todo["plot_dns_spec"]
-        for (field_name,field_label,layer) = (("vor","ζ",1),("mslp","𝑝ₛ",nothing))
-            (; lons,lats,times,f_g,f_s,spectrans) = read_transform_gridded_field(NF, output_file, field_name; layer=layer)
-            trunc = spectrans.spectrum.lmax-1
-            fig = Figure(size=(400,400))
-            lout = fig[1,1] = GridLayout()
-            itlims = [length(times)-10, length(times)]
-            ax = Axis(lout[1,1], xlabel="ℓ", ylabel="𝑚", title=@sprintf("Mean %s spectrum from %s to %s", field_label, Dates.format(times[itlims[1]], "yyyy-mm-dd"), Dates.format(times[itlims[2]], "yyyy-mm-dd")))
-            itlims = [length(times)-10, length(times)]
-            f_s_abs2_mean = (FF->(FF==0 ? NaN : FF)).(Matrix(LTA.LowerTriangularMatrix(vec(mean(abs2.(f_s[:,itlims[1]:itlims[2]].data); dims=2)), trunc+1, trunc+1)))
-            hm = heatmap!(ax, 0:trunc, 0:trunc, f_s_abs2_mean; colormap=:amp, colorscale=log10)
-            cbar = Colorbar(lout[1,2], hm)
-            save(joinpath(dir_output_plots, "dns_spectrum_$(field_name)_$(layer).png"), fig,)
-        end
-    end
+    output_files = [joinpath(dir_output_data, @sprintf("mem_%04d",i_mem), "output.nc") for i_mem=1:num_chunks_dns]
+    if todo["plot_dns_tser"]
 
+        times,energy_horzmean,energy_midlat_midlev = [zeros(NF,0) for _=1:3]
+        for i_mem = 1:num_chunks_dns
+            times_mem, energy_horzmean_mem, energy_midlat_midlev_mem = NC.NCDataset(output_files[i_mem], "r") do ds
+                # TODO make this robust to ordering of dimensions 
+                (
+                 (londim_u,latdim_u,layerdim_u),
+                 (londim_v,latdim_v,layerdim_v),
+                 (londim_vor,latdim_vor,layerdim_vor),
+                ) = (
+                     (
+                      getdim(cname, ds[fname])
+                      for cname=["lon","lat","layer"]
+                     )
+                     for fname=["u","v","vor"]
+                    )
+                latds = Array(ds["lat"])
+                layer = nlayers
+                u = Array(selectdim(ds["u"], layerdim_u, layer))
+                v = Array(selectdim(ds["v"], layerdim_v, layer))
+                kinetic_energy_mean = (
+                                       horizontal_mean(u.^2, latds, londim_u, latdim_u) .+ 
+                                       horizontal_mean(v.^2, latds, londim_v, latdim_v)
+                                      ) ./ 2
+                energy_horzmean_mem = kinetic_energy_mean[:] 
+                # Select a point at which to measure 
+                layer = nlayers
+                i_lon_mid = argmin(abs.(ds["lon"] .- 180))
+                i_lat_mid = argmin(abs.(ds["lat"] .- 45))
+                u_mid = select_multiple_dims(ds["u"], [londim_u,latdim_u,layerdim_u], [i_lon_mid,i_lat_mid,layer])[:]
+                v_mid = select_multiple_dims(ds["v"], [londim_v,latdim_v,layerdim_v], [i_lon_mid,i_lat_mid,layer])[:]
+
+                energy_midlat_midlev_mem = (u_mid.^2 .+ v_mid.^2)./2
+                times_mem = Array(ds["time"])
+                times_mem,energy_horzmean_mem,energy_midlat_midlev_mem
+            end
+            times = vcat(times, times_mem)
+            energy_horzmean = vcat(energy_horzmean, energy_horzmean_mem)
+            energy_midlat_midlev = vcat(energy_midlat_midlev, energy_midlat_midlev_mem)
+        end
+
+        fig = Figure()
+        lout = fig[1,1] = GridLayout()
+        ax = Axis(lout[1,1], xlabel=@sprintf("Time [days since %s]", Dates.DateTime(times[1])), ylabel="Mean energy", yscale=log10)
+        lines!(ax, (times.-times[1])./Dates.Day(1), energy_horzmean; color=:black, label="Mean")
+        lines!(ax, (times.-times[1])./Dates.Day(1), energy_midlat_midlev; color=:dodgerblue, label="Point")
+        save(joinpath(dir_output_plots,"dns_tser_energy.png"), fig)
+        println("\nplotted dns energy timeseries\n")
+    end
     if todo["plot_dns_zmzw"]
-        (; sigma, lat, sigmadim, latdim, ubar) = NC.NCDataset(output_file, "r") do ds
+        (; sigma, lat, sigmadim, latdim, ubar) = NC.NCDataset(output_files[num_chunks_dns], "r") do ds
             londim = getdim("lon",ds["u"])
             latdim = getdim("lat",ds["u"])
             timedim = getdim("time",ds["u"])
             sigmadim = getdim("layer",ds["u"])
             times = ds["time"][:]
-            itmin = searchsortedfirst((times.-times[1])./Dates.Day(1), 200, lt = <=)
+            itmin = 1 #searchsortedfirst((times.-times[1])./Dates.Day(1), 200, lt = <=)
             u = selectdim(Array{NF}(ds["u"]), timedim, itmin:length(times))
             sigma = Array{NF}(ds["layer"])
             lat = Array{NF}(ds["lat"])
@@ -304,51 +339,26 @@ function plot_dns()
         hm = heatmap!(ax, lat, sigma, ubar; colormap=:coolwarm)
         cb = Colorbar(lout[1,2], hm)
         save(joinpath(dir_output_plots, "zmzw.png"), fig)
-    end
+   end
 
-
-    if todo["plot_dns_tser"]
-        times, energy_horzmean, energy_midlat_midlev = NC.NCDataset(output_file, "r") do ds
-            # TODO make this robust to ordering of dimensions 
-            (
-             (londim_u,latdim_u,layerdim_u),
-             (londim_v,latdim_v,layerdim_v),
-             (londim_vor,latdim_vor,layerdim_vor),
-            ) = (
-                 (
-                  getdim(cname, ds[fname])
-                  for cname=["lon","lat","layer"]
-                 )
-                 for fname=["u","v","vor"]
-                )
-            latds = Array(ds["lat"])
-            layer = nlayers
-            u = Array(selectdim(ds["u"], layerdim_u, layer))
-            v = Array(selectdim(ds["v"], layerdim_v, layer))
-            kinetic_energy_mean = (
-                                   horizontal_mean(u.^2, latds, londim_u, latdim_u) .+ 
-                                   horizontal_mean(v.^2, latds, londim_v, latdim_v)
-                                  ) ./ 2
-            energy_horzmean = kinetic_energy_mean[:] 
-            # Select a point at which to measure 
-            layer = nlayers
-            i_lon_mid = argmin(abs.(ds["lon"] .- 180))
-            i_lat_mid = argmin(abs.(ds["lat"] .- 45))
-            u_mid = select_multiple_dims(ds["u"], [londim_u,latdim_u,layerdim_u], [i_lon_mid,i_lat_mid,layer])[:]
-            v_mid = select_multiple_dims(ds["v"], [londim_v,latdim_v,layerdim_v], [i_lon_mid,i_lat_mid,layer])[:]
-
-            energy_midlat_midlev = (u_mid.^2 .+ v_mid.^2)./2
-            times = Array(ds["time"])
-            times,energy_horzmean,energy_midlat_midlev
+    if todo["plot_dns_spec"]
+        for (field_name,field_label,layer) = (("vor","ζ",1),("mslp","𝑝ₛ",nothing))
+            (; lons,lats,times,f_g,f_s,spectrans) = read_transform_gridded_field(NF, output_files[end], field_name; layer=layer)
+            trunc = spectrans.spectrum.lmax-1
+            fig = Figure(size=(400,400))
+            lout = fig[1,1] = GridLayout()
+            itlims = [length(times)-10, length(times)]
+            ax = Axis(lout[1,1], xlabel="ℓ", ylabel="𝑚", title=@sprintf("Mean %s spectrum from %s to %s", field_label, Dates.format(times[itlims[1]], "yyyy-mm-dd"), Dates.format(times[itlims[2]], "yyyy-mm-dd")))
+            itlims = [length(times)-10, length(times)]
+            f_s_abs2_mean = (FF->(FF==0 ? NaN : FF)).(Matrix(LTA.LowerTriangularMatrix(vec(mean(abs2.(f_s[:,itlims[1]:itlims[2]].data); dims=2)), trunc+1, trunc+1)))
+            hm = heatmap!(ax, 0:trunc, 0:trunc, f_s_abs2_mean; colormap=:amp, colorscale=log10)
+            cbar = Colorbar(lout[1,2], hm)
+            save(joinpath(dir_output_plots, "dns_spectrum_$(field_name)_$(layer).png"), fig,)
         end
-
-        fig = Figure()
-        lout = fig[1,1] = GridLayout()
-        ax = Axis(lout[1,1], xlabel=@sprintf("Time [days since %s]", Dates.DateTime(times[1])), ylabel="Mean energy", yscale=log10)
-        lines!(ax, (times.-times[1])./Dates.Day(1), energy_horzmean; color=:black, label="Mean")
-        lines!(ax, (times.-times[1])./Dates.Day(1), energy_midlat_midlev; color=:dodgerblue, label="Point")
-        save(joinpath(dir_output_plots,"dns_tser_energy.png"), fig)
+        println("\nplotted dns energy spectrum\n")
     end
+
+
 
     # TODO plot spectrum 
 
@@ -359,7 +369,7 @@ function plot_dns()
                                                ("mslp","𝑝ₛ [Pa]",nlayers),
                                               )
             animate_field(
-                          joinpath(dir_output_data, "mem_0001", "output.nc"),
+                          output_files[end],
                           field_name, 
                           field_label,
                           joinpath(dir_output_plots, @sprintf("dns_anim_%s.mp4", field_name)),
@@ -369,6 +379,7 @@ function plot_dns()
                           add_colorbar=true,
                           layer=layer,
                          )
+            println("animated $(field_label)")
         end
     end
     

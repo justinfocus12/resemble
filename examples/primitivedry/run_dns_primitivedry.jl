@@ -21,13 +21,28 @@ function load_ds_variables(var_names::Vector{String}, ds_filename::String)
 end
 
 
-function configure_model_output!(output::NetCDFOutput, dir_output_data::String, run_number::Int64)
-    output.output_dt = Second(6 * 3600)
-    output.overwrite = true
-    output.path = dir_output_data
-    output.run_prefix = "mem"
-    output.run_number = run_number
-    return
+function configure_model(spectral_grid, model_const_kwargs::NamedTuple, init_time::NamedTuple, dir_output_data::String, chunk_duration_dns::Integer)
+    num_previous_members = length(readdir(dir_output_data))
+    if num_previous_members == 0
+        model = PrimitiveDryModel(
+                                  spectral_grid; 
+                                  model_const_kwargs...
+                                 )
+    else
+        model = PrimitiveDryModel(
+                                  spectral_grid; 
+                                  model_const_kwargs..., 
+                                  initial_conditions=StartFromFile(; run_folder=joinpath(dir_output_data,@sprintf("mem_%04d", num_previous_members)), filename="restart.jld2")
+                                 )
+    end
+    model.output.output_dt = Second(6 * 3600)
+    model.output.overwrite = true
+    model.output.path = dir_output_data
+    model.output.run_prefix = "mem"
+    model.output.run_number = num_previous_members + 1
+    sim = initialize!(model; time=DateTime(init_time.year, init_time.month, init_time.day) + Day(num_previous_members*chunk_duration_dns))
+    # set initial conditions if they exist
+    return model,sim
 end
 
 #---------------- Custom forcing ------------------------
@@ -99,7 +114,8 @@ function main()
      diffusion_timescale,
      drag_timescale,
      rngseed, 
-     duration_dns,
+     chunk_duration_dns,
+     num_chunks_dns,
      init_time,
      dir_output_base,
      param_string, 
@@ -127,15 +143,23 @@ function main()
         orography = NoOrography(spectral_grid) #EarthOrography(spectral_grid)
         planet = Earth(NF; daily_cycle=false, axial_tilt=0, seasonal_cycle=false, )
         horizontal_diffusion = HyperDiffusion(spectral_grid; time_scale=Day(diffusion_timescale), time_scale_div=Day(diffusion_timescale), power=4)
-        model = PrimitiveDryModel(
-                                  spectral_grid,
-                                  forcing = HeldSuarez(spectral_grid),
-                                  drag = LinearDrag(spectral_grid, time_scale=Day(drag_timescale)),
-                                  physics = false,
-                                  planet = planet, 
-                                  orography = orography,
-                                  horizontal_diffusion = horizontal_diffusion,
-                                 )
+        model_const_kwargs = (;
+                              forcing = HeldSuarez(spectral_grid),
+                              drag = LinearDrag(spectral_grid, time_scale=Day(drag_timescale)),
+                              physics = false,
+                              planet = planet, 
+                              orography = orography,
+                              horizontal_diffusion = horizontal_diffusion,
+                             )
+        sim_kwargs = (; time=DateTime(init_time.year, init_time.month, init_time.day))
+                                 # spectral_grid,
+                                 # forcing = HeldSuarez(spectral_grid),
+                                 # drag = LinearDrag(spectral_grid, time_scale=Day(drag_timescale)),
+                                 # physics = false,
+                                 # planet = planet, 
+                                 # orography = orography,
+                                 # horizontal_diffusion = horizontal_diffusion,
+                                 #)
     elseif forcing_option == "jablonowski"
         orography = ZonalRidge(spectral_grid)
         initial_conditions = InitialConditions(spectral_grid, PrimitiveDry) 
@@ -148,15 +172,19 @@ function main()
                                  )
     end
     # ------------------------------------------------------
-    #
-    configure_model_output!(model.output, dir_output_data, 1)
     
     # -------------------- DNS ----------------------------------
     if todo["dns"]
-        sim = initialize!(model; time=DateTime(init_time.year, init_time.month, init_time.day))
-        # ------ run the simulation ----------
-        run!(sim, period=Day(duration_dns), output=true)
-        # -------------------------------------
+
+        run_another = true
+        while run_another
+            model,sim = configure_model(spectral_grid, model_const_kwargs, init_time, dir_output_data, chunk_duration_dns)
+            run_another = (model.output.run_number <= num_chunks_dns)
+            # ------ run the simulation ----------
+            run_another && run!(sim, period=Day(chunk_duration_dns), output=true)
+            # TODO wrte out a handy auxiliary metadata file that would allow  
+            GC.gc()
+        end
     end
     # -------------------------------------------------------------
 end

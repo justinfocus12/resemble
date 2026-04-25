@@ -1,0 +1,21 @@
+
+T63:
+  L20:
+    unstable:
+      diff = 0.05
+      drag = 1.0
+    boring:
+    justright: 
+    TBD:
+
+T21:
+  L10:
+    unstable:
+    boring:
+    justright: 
+    TBD:
+      diff = 0.1
+      drag = 1.0
+
+
+
