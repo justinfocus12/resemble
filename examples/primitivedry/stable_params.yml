@@ -2,7 +2,7 @@
 T63:
   L20:
     unstable:
-      diff = 0.05
+      diff = 0.1
       drag = 1.0
     boring:
     justright: 
@@ -12,10 +12,11 @@ T21:
   L10:
     unstable:
     boring:
-    justright: 
-    TBD:
+    long-term stable: 
       diff = 0.1
       drag = 1.0
+      days to equilibration = 1.5e4 
+
 
 
 

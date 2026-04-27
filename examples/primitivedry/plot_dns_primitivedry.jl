@@ -272,8 +272,9 @@ function plot_dns()
     if todo["plot_dns_tser"]
 
         times,energy_horzmean,energy_midlat_midlev = [zeros(NF,0) for _=1:3]
+        sigma_midlev = zero(NF)
         for i_mem = 1:num_chunks_dns
-            times_mem, energy_horzmean_mem, energy_midlat_midlev_mem = NC.NCDataset(output_files[i_mem], "r") do ds
+            times_mem, energy_horzmean_mem, energy_midlat_midlev_mem, sigma_midlev = NC.NCDataset(output_files[i_mem], "r") do ds
                 # TODO make this robust to ordering of dimensions 
                 (
                  (londim_u,latdim_u,layerdim_u),
@@ -287,7 +288,7 @@ function plot_dns()
                      for fname=["u","v","vor"]
                     )
                 latds = Array(ds["lat"])
-                layer = nlayers
+                layer = div(nlayers,2)
                 u = Array(selectdim(ds["u"], layerdim_u, layer))
                 v = Array(selectdim(ds["v"], layerdim_v, layer))
                 kinetic_energy_mean = (
@@ -296,7 +297,7 @@ function plot_dns()
                                       ) ./ 2
                 energy_horzmean_mem = kinetic_energy_mean[:] 
                 # Select a point at which to measure 
-                layer = nlayers
+                sigma_midlev = ds["layer"][layer]
                 i_lon_mid = argmin(abs.(ds["lon"] .- 180))
                 i_lat_mid = argmin(abs.(ds["lat"] .- 45))
                 u_mid = select_multiple_dims(ds["u"], [londim_u,latdim_u,layerdim_u], [i_lon_mid,i_lat_mid,layer])[:]
@@ -304,7 +305,7 @@ function plot_dns()
 
                 energy_midlat_midlev_mem = (u_mid.^2 .+ v_mid.^2)./2
                 times_mem = Array(ds["time"])
-                times_mem,energy_horzmean_mem,energy_midlat_midlev_mem
+                times_mem,energy_horzmean_mem,energy_midlat_midlev_mem,sigma_midlev
             end
             times = vcat(times, times_mem)
             energy_horzmean = vcat(energy_horzmean, energy_horzmean_mem)
@@ -314,8 +315,9 @@ function plot_dns()
         fig = Figure()
         lout = fig[1,1] = GridLayout()
         ax = Axis(lout[1,1], xlabel=@sprintf("Time [days since %s]", Dates.DateTime(times[1])), ylabel="Mean energy", yscale=log10)
-        lines!(ax, (times.-times[1])./Dates.Day(1), energy_horzmean; color=:black, label="Mean")
-        lines!(ax, (times.-times[1])./Dates.Day(1), energy_midlat_midlev; color=:dodgerblue, label="Point")
+        lines!(ax, (times.-times[1])./Dates.Day(1), energy_horzmean; color=:black, label="Horizontal mean")
+        lines!(ax, (times.-times[1])./Dates.Day(1), energy_midlat_midlev; color=:dodgerblue, label="45ᵒN, 180ᵒE")
+        axislegend(ax, title=@sprintf("σ = %.2f", sigma_midlev))
         save(joinpath(dir_output_plots,"dns_tser_energy.png"), fig)
         println("\nplotted dns energy timeseries\n")
     end
@@ -365,8 +367,8 @@ function plot_dns()
     if todo["plot_dns_anim"]
         # Animate vorticity 
         for (field_name,field_label,layer) in (
-                                               ("vor","ζ [𝑠⁻¹]",nlayers),
-                                               ("mslp","𝑝ₛ [Pa]",nlayers),
+                                               ("vor","ζ [𝑠⁻¹]",div(nlayers,2)),
+                                               ("mslp","𝑝ₛ [Pa]",div(nlayers,2)),
                                               )
             animate_field(
                           output_files[end],

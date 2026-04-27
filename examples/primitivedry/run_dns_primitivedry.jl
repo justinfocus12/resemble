@@ -23,23 +23,27 @@ end
 
 function configure_model(spectral_grid, model_const_kwargs::NamedTuple, init_time::NamedTuple, dir_output_data::String, chunk_duration_dns::Integer)
     num_previous_members = length(readdir(dir_output_data))
+    time_stepping = Leapfrog(spectral_grid; Δt_at_T31=Second(1200))
     if num_previous_members == 0
         model = PrimitiveDryModel(
                                   spectral_grid; 
+                                  time_stepping=time_stepping,
                                   model_const_kwargs...
                                  )
     else
         model = PrimitiveDryModel(
                                   spectral_grid; 
+                                  time_stepping=time_stepping,
                                   model_const_kwargs..., 
                                   initial_conditions=StartFromFile(; run_folder=joinpath(dir_output_data,@sprintf("mem_%04d", num_previous_members)), filename="restart.jld2")
                                  )
     end
-    model.output.output_dt = Second(6 * 3600)
+    model.output.output_dt = Day(1) #Second(6 * 3600)
     model.output.overwrite = true
     model.output.path = dir_output_data
     model.output.run_prefix = "mem"
     model.output.run_number = num_previous_members + 1
+    set!(model.time_stepping, Δt=Minute(10))
     sim = initialize!(model; time=DateTime(init_time.year, init_time.month, init_time.day) + Day(num_previous_members*chunk_duration_dns))
     # set initial conditions if they exist
     return model,sim
@@ -180,6 +184,7 @@ function main()
         while run_another
             model,sim = configure_model(spectral_grid, model_const_kwargs, init_time, dir_output_data, chunk_duration_dns)
             run_another = (model.output.run_number <= num_chunks_dns)
+            @infiltrate
             # ------ run the simulation ----------
             run_another && run!(sim, period=Day(chunk_duration_dns), output=true)
             # TODO wrte out a handy auxiliary metadata file that would allow  
