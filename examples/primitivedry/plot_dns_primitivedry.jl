@@ -144,6 +144,7 @@ function animate_field(
         field_name::String,
         field_label::String, 
         video_filename::String,
+        init_time::Dates.DateTime,
         ;
         is_positive::Bool = false,
         const_colorrange::Bool = true, # falsify if decaying
@@ -159,6 +160,7 @@ function animate_field(
              time_dim,lat_dim,layer_dim,F_xyzt,lats,lons,times,layers 
          end
         )
+    @show layer_dim
 
     F_xyt = (isnothing(layer_dim) ? F_xyzt : selectdim(F_xyzt, layer_dim, layer:layer))
 
@@ -169,7 +171,7 @@ function animate_field(
     axargs = ax_style_args()
     cmap_args = begin
         if is_positive
-            Dict(:colormap=>:amp, :colorrange=>(0, maximum(F_xyt)))
+            Dict(:colormap=>:amp, :colorrange=>(minimum(F_xyt), maximum(F_xyt)))
         else
             Dict(:colormap=>:coolwarm, :colorrange=>[-1,1].*maximum(abs.(F_xyt)))
         end
@@ -178,25 +180,27 @@ function animate_field(
         delete!(cmap_args, :colorrange)
     end
 
+
     function F_xy_snapshot(it::Int64)
         if isnothing(layer_dim) 
-            return selectdim(F_xyzt, time_dim, it) 
+            return selectdim(F_xyt, time_dim, it) 
         else
-            return select_multiple_dims(F_xyzt, [time_dim,layer_dim], [it, 1])
+            return select_multiple_dims(F_xyt, [time_dim,layer_dim], [it, 1])
         end
     end
 
+    sigma_label_suffix = isnothing(layer_dim) ? "" : @sprintf("(σ = %.2f)", layer/length(layers))
 
     it = Observable(1)
     F_xy = @lift(F_xy_snapshot($it))
-    title = @lift(@sprintf("%s at 𝑡=%.2f", field_label, (times[$it]-times[1])/Dates.Day(1)))
+    title = @lift(@sprintf("%s at 𝑡=%.2f %s", field_label, (times[$it]-init_time)/Dates.Day(1), sigma_label_suffix, ))
 
     fig = Figure(size=(500,350))
     lout = fig[1,1] = GridLayout()
     ax = Axis(lout[1,1]; xlabel="lon", ylabel="lat", title=title, axargs...)
     hm = heatmap!(ax, lons, lats, F_xy; cmap_args...)
     if add_colorbar
-        Colorbar(lout[1,2], hm, ticklabelsvisible=false)
+        Colorbar(lout[1,2], hm, ticklabelsvisible=true)
         colsize!(lout, 1, Relative(0.9))
     end
 
@@ -247,9 +251,9 @@ function plot_dns()
 
     todo = Dict{String,Bool}(
                              "plot_dns_spec" =>    0,
-                             "plot_dns_tser" =>    1,
-                             "plot_dns_anim" =>    0,
-                             "plot_dns_zmzw" =>    1, # zonal-mean zonal wind 
+                             "plot_dns_tser" =>    0,
+                             "plot_dns_anim" =>    1,
+                             "plot_dns_zmzw" =>    0, # zonal-mean zonal wind 
                             )
 
     (;
@@ -288,7 +292,7 @@ function plot_dns()
                      for fname=["u","v","vor"]
                     )
                 latds = Array(ds["lat"])
-                layer = div(nlayers,2)
+                layer = 1 #div(nlayers,2)
                 u = Array(selectdim(ds["u"], layerdim_u, layer))
                 v = Array(selectdim(ds["v"], layerdim_v, layer))
                 kinetic_energy_mean = (
@@ -312,12 +316,13 @@ function plot_dns()
             energy_midlat_midlev = vcat(energy_midlat_midlev, energy_midlat_midlev_mem)
         end
 
-        fig = Figure()
+        fig = Figure(size=(600,300))
         lout = fig[1,1] = GridLayout()
-        ax = Axis(lout[1,1], xlabel=@sprintf("Time [days since %s]", Dates.DateTime(times[1])), ylabel="Mean energy", yscale=log10)
+        ax = Axis(lout[1,1], xlabel=@sprintf("Time [days since %s]", Dates.DateTime(times[1])), ylabel="Mean energy", yscale=log10, xgridvisible=false, ygridvisible=false)
         lines!(ax, (times.-times[1])./Dates.Day(1), energy_horzmean; color=:black, label="Horizontal mean")
-        lines!(ax, (times.-times[1])./Dates.Day(1), energy_midlat_midlev; color=:dodgerblue, label="45ᵒN, 180ᵒE")
-        axislegend(ax, title=@sprintf("σ = %.2f", sigma_midlev))
+        lines!(ax, (times.-times[1])./Dates.Day(1), energy_midlat_midlev; color=:dodgerblue, label=@sprintf("45ᵒN, 180ᵒE"))
+        Legend(lout[1,2], ax, @sprintf("σ = %.2f", sigma_midlev); framevisible=false)
+        colsize!(lout, 1, Relative(4/5))
         save(joinpath(dir_output_plots,"dns_tser_energy.png"), fig)
         println("\nplotted dns energy timeseries\n")
     end
@@ -337,7 +342,7 @@ function plot_dns()
         end
         fig = Figure(size=(300,150))
         lout = fig[1,1] = GridLayout()
-        ax = Axis(lout[1,1], xlabel="lat", ylabel="𝑝/𝑝ₛ", yreversed=true)
+        ax = Axis(lout[1,1], xlabel="lat", ylabel="𝑝/𝑝ₛ", title="𝑢̄", yreversed=true)
         hm = heatmap!(ax, lat, sigma, ubar; colormap=:coolwarm)
         cb = Colorbar(lout[1,2], hm)
         save(joinpath(dir_output_plots, "zmzw.png"), fig)
@@ -366,18 +371,21 @@ function plot_dns()
 
     if todo["plot_dns_anim"]
         # Animate vorticity 
-        for (field_name,field_label,layer) in (
-                                               ("vor","ζ [𝑠⁻¹]",div(nlayers,2)),
-                                               ("mslp","𝑝ₛ [Pa]",div(nlayers,2)),
+        for (field_name,field_label,layer,is_positive) in (
+                                               ("temp","𝑇ₛ [ᵒC]",nlayers,true),
+                                               ("mslp","𝑝ₛ [hPa]",1,true),
+                                               ("u","𝑢 [𝑚/𝑠]",div(nlayers,2),false),
+                                               ("vor","ζ [𝑠⁻¹]",div(nlayers,2),false),
                                               )
             animate_field(
                           output_files[end],
                           field_name, 
                           field_label,
-                          joinpath(dir_output_plots, @sprintf("dns_anim_%s.mp4", field_name)),
+                          joinpath(dir_output_plots, @sprintf("dns_anim_%s_layer%d.mp4", field_name,layer)),
+                          Dates.DateTime(init_time.year, init_time.month, init_time.day),
                           ;
-                          is_positive=false,
-                          const_colorrange=false,
+                          is_positive=is_positive,
+                          const_colorrange=true,
                           add_colorbar=true,
                           layer=layer,
                          )

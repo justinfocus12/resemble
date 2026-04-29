@@ -23,7 +23,7 @@ end
 
 function configure_model(spectral_grid, model_const_kwargs::NamedTuple, init_time::NamedTuple, dir_output_data::String, chunk_duration_dns::Integer)
     num_previous_members = length(readdir(dir_output_data))
-    time_stepping = Leapfrog(spectral_grid; Δt_at_T31=Second(1200))
+    time_stepping = Leapfrog(spectral_grid; Δt_at_T31=Second(2400))
     if num_previous_members == 0
         model = PrimitiveDryModel(
                                   spectral_grid; 
@@ -38,7 +38,7 @@ function configure_model(spectral_grid, model_const_kwargs::NamedTuple, init_tim
                                   initial_conditions=StartFromFile(; run_folder=joinpath(dir_output_data,@sprintf("mem_%04d", num_previous_members)), filename="restart.jld2")
                                  )
     end
-    model.output.output_dt = Day(1) #Second(6 * 3600)
+    model.output.output_dt = Second(24 * 3600)
     model.output.overwrite = true
     model.output.path = dir_output_data
     model.output.run_prefix = "mem"
@@ -137,7 +137,7 @@ function main()
         model = PrimitiveDryModel(
                                   spectral_grid,
                                   forcing = JetStreamForcing(spectral_grid),
-                                  physics = false,
+                                  dynamic_only = true,
                                   orography = orography
                                  )
         # modify to make long-term stable
@@ -150,7 +150,7 @@ function main()
         model_const_kwargs = (;
                               forcing = HeldSuarez(spectral_grid),
                               drag = LinearDrag(spectral_grid, time_scale=Day(drag_timescale)),
-                              physics = false,
+                              dynamics_only = true,
                               planet = planet, 
                               orography = orography,
                               horizontal_diffusion = horizontal_diffusion,
@@ -184,7 +184,6 @@ function main()
         while run_another
             model,sim = configure_model(spectral_grid, model_const_kwargs, init_time, dir_output_data, chunk_duration_dns)
             run_another = (model.output.run_number <= num_chunks_dns)
-            @infiltrate
             # ------ run the simulation ----------
             run_another && run!(sim, period=Day(chunk_duration_dns), output=true)
             # TODO wrte out a handy auxiliary metadata file that would allow  

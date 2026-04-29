@@ -4,7 +4,11 @@ T63:
     unstable:
       diff = 0.1
       drag = 1.0
+      dt = 1200 sec
     boring:
+      diff = 0.01
+      drag = 1.0
+      dt = 1200 sec
     justright: 
     TBD:
 
