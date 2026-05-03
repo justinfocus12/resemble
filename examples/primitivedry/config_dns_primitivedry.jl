@@ -4,7 +4,6 @@ function get_dns_params()
     NF = Float32
     # ------------ Adjustable parameters ----------------
     # Regarding physics; below are non-dimensionalized
-    forcing_option = "heldsuarez" # options are heldsuarez, jablonowski
     trunc = 63
     nlayers = 20
     rngseed = 387
@@ -12,7 +11,7 @@ function get_dns_params()
     drag_timescale =      1.0 # days (100,1000)
     # Regarding ensemble
     chunk_duration_dns = 200
-    num_chunks_dns = 10
+    num_chunks_dns = 13
     init_time = (; year=2020, month=1, day=1)
 
     # ------------------------------------ end Adjustable parameters ---
@@ -20,7 +19,7 @@ function get_dns_params()
     # ----------- Directories -----------
     dir_output_base = joinpath(
                                "/net/scratch/jfinkel/resemble/primitivedry",
-                               "2026-04-27/1/$(forcing_option)"
+                               "2026-05-01/divlessdiff/heldsuarez"
                               )
     param_string = @sprintf("T%dL%d_diff%.0e_drag%.0e", trunc,nlayers,diffusion_timescale,drag_timescale)
     dir_output = joinpath(
@@ -35,15 +34,14 @@ function get_dns_params()
             NF,
             trunc, 
             nlayers,
-            forcing_option,
             diffusion_timescale,
             drag_timescale,
             rngseed, 
             chunk_duration_dns,
             num_chunks_dns,
             init_time,
-            dir_output_base,
             param_string, 
+            dir_output_base,
             dir_output,
             dir_output_data,
             dir_output_plots

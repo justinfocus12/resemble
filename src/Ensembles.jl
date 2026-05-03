@@ -4,9 +4,11 @@ import Graphs
 
 struct EnsembleMember
     # TODO decide whether metadaata should be part of each node, or stored separately as a list as an attribute of the Ensemble class
+    
 
 mutable struct Ensemble 
-    famtree::Graphs.SimpleDiGraphs{EnsembleMember}
+    familytree::Graphs.SimpleDiGraphs{EnsembleMember}
+
 
 
 

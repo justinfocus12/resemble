@@ -252,21 +252,20 @@ function plot_dns()
     todo = Dict{String,Bool}(
                              "plot_dns_spec" =>    0,
                              "plot_dns_tser" =>    0,
-                             "plot_dns_anim" =>    1,
-                             "plot_dns_zmzw" =>    0, # zonal-mean zonal wind 
+                             "plot_dns_anim" =>    0,
+                             "plot_dns_zmstats" => 1, # zonal-mean zonal wind 
                             )
 
     (;
      NF,
      trunc, 
      nlayers,
-     forcing_option,
      rngseed, 
      chunk_duration_dns,
      num_chunks_dns,
      init_time,
-     dir_output_base,
      param_string, 
+     dir_output_base,
      dir_output,
      dir_output_data,
      dir_output_plots
@@ -326,26 +325,61 @@ function plot_dns()
         save(joinpath(dir_output_plots,"dns_tser_energy.png"), fig)
         println("\nplotted dns energy timeseries\n")
     end
-    if todo["plot_dns_zmzw"]
-        (; sigma, lat, sigmadim, latdim, ubar) = NC.NCDataset(output_files[num_chunks_dns], "r") do ds
-            londim = getdim("lon",ds["u"])
-            latdim = getdim("lat",ds["u"])
-            timedim = getdim("time",ds["u"])
-            sigmadim = getdim("layer",ds["u"])
-            times = ds["time"][:]
-            itmin = 1 #searchsortedfirst((times.-times[1])./Dates.Day(1), 200, lt = <=)
-            u = selectdim(Array{NF}(ds["u"]), timedim, itmin:length(times))
-            sigma = Array{NF}(ds["layer"])
-            lat = Array{NF}(ds["lat"])
-            ubar = select_multiple_dims(mean(u; dims=[timedim,londim]), [londim, timedim], [1,1])
-            (; sigma, lat, sigmadim, latdim, ubar)
+    if todo["plot_dns_zmstats"]
+        function get_zmstats(i_chunk_dns)
+            return NC.NCDataset(output_files[i_chunk_dns], "r") do ds
+                londim = getdim("lon",ds["u"])
+                latdim = getdim("lat",ds["u"])
+                timedim = getdim("time",ds["u"])
+                sigmadim = getdim("layer",ds["u"])
+                times = ds["time"][:]
+                itmin = 1 #searchsortedfirst((times.-times[1])./Dates.Day(1), 200, lt = <=)
+                Ntime = length(times) - itmin + 1
+                u = selectdim(Array{NF}(ds["u"]), timedim, itmin:length(times))
+                T = selectdim(Array{NF}(ds["temp"]), timedim, itmin:length(times))
+                sigma = Array{NF}(ds["layer"])
+                lat = Array{NF}(ds["lat"])
+                ubar = select_multiple_dims(mean(u; dims=[timedim,londim]), [londim, timedim], [1,1])
+                u2bar = select_multiple_dims(mean(u.^2; dims=[timedim,londim]), [londim, timedim], [1,1])
+                Tbar = select_multiple_dims(mean(T; dims=[timedim,londim]), [londim, timedim], [1,1])
+                T2bar = select_multiple_dims(mean(T.^2; dims=[timedim,londim]), [londim, timedim], [1,1])
+                (; Ntime, sigma, lat, sigmadim, latdim, ubar, Tbar, u2bar, T2bar)
+            end
         end
-        fig = Figure(size=(300,150))
-        lout = fig[1,1] = GridLayout()
-        ax = Axis(lout[1,1], xlabel="lat", ylabel="𝑝/𝑝ₛ", title="𝑢̄", yreversed=true)
-        hm = heatmap!(ax, lat, sigma, ubar; colormap=:coolwarm)
-        cb = Colorbar(lout[1,2], hm)
-        save(joinpath(dir_output_plots, "zmzw.png"), fig)
+        zmstats = get_zmstats.(2:num_chunks_dns)
+        (; sigma, lat, sigmadim, latdim) = zmstats[1]
+        ubars,Tbars,u2bars,T2bars = ((getfield(zmstat,fieldsymb) 
+                                      for zmstat=zmstats) 
+                                     for fieldsymb=(:ubar,:Tbar,:u2bar,:T2bar))
+        Ntimes = (zmstat.Ntime for zmstat=zmstats)
+        timefracs = Ntimes ./ sum(Ntimes)
+        ubar = sum(ubars .* timefracs)
+        Tbar = sum(Tbars .* timefracs)
+        u2bar = sum(u2bars .* timefracs)
+        T2bar = sum(T2bars .* timefracs)
+        uvar = u2bar .- ubar.^2
+        Tvar = T2bar .- Tbar.^2
+
+        for (fbar, label, abbrv, is_pos) = (
+                                            (ubar, "[𝑢]", "ubar", false),
+                                            (Tbar, "[𝑇]", "Tbar", true),
+                                            (uvar, "[𝑢'²]", "uvar", true),
+                                            (Tvar, "[𝑇'²]", "Tvar", true),
+                                           )
+            fig = Figure(size=(400,200))
+            lout = fig[1,1] = GridLayout()
+            ax = Axis(lout[1,1], xlabel="lat", ylabel="𝑝/𝑝ₛ", title=label, yreversed=true)
+            hm = heatmap!(ax, lat, sigma, fbar; colormap=:coolwarm)
+            if is_pos
+                co = contour!(ax, lat, sigma, fbar; color=:black, levels=collect(range(minimum(fbar), maximum(fbar); length=6)[1:end-1]), linestyle=:solid)
+            else
+                co_neg = contour!(ax, lat, sigma, fbar; color=:black, levels=collect(range(minimum(fbar), 0; length=6)[1:end-1]), linestyle=(:dash,:dense))
+                co_pos = contour!(ax, lat, sigma, fbar; color=:black, levels=collect(range(0, maximum(fbar); length=6)[2:end]), linestyle=:solid)
+            end
+            # TODO add contour
+            cb = Colorbar(lout[1,2], hm)
+            save(joinpath(dir_output_plots, "$(abbrv).png"), fig)
+        end
    end
 
     if todo["plot_dns_spec"]
