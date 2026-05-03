@@ -7,18 +7,8 @@ using Printf: @sprintf
 import Random
 using Infiltrator: @infiltrate
 
-include("config_dns_primitivedry.jl")
-
-function load_ds_variables(var_names::Vector{String}, ds_filename::String)
-    var_values = NC.NCDataset(ds_filename, "r") do ds
-        vs = Dict{String,Array}()
-        for var_name = var_names
-            vs[var_name] = Array(ds[var_name])
-        end
-        vs
-    end
-    return var_values
-end
+include("configs_primitivedry.jl")
+include("iofuns.jl")
 
 
 function configure_model(spectral_grid, model_const_kwargs::NamedTuple, init_time::NamedTuple, dir_output_data::String, chunk_duration_dns::Integer)
@@ -64,8 +54,6 @@ end
 
 
 
-# Plotting functions
-#
 
 function main()
     #pert_wavenumber_mer, pert_wavenumber_zon = kpert, kpert
@@ -80,6 +68,8 @@ function main()
      nlayers,
      diffusion_timescale,
      drag_timescale,
+    ) = get_sim_params()
+    (;
      rngseed, 
      chunk_duration_dns,
      num_chunks_dns,
@@ -97,7 +87,7 @@ function main()
     # ------------------- Baseline model (for postprocessing, too) ---------
     orography = NoOrography(spectral_grid) #EarthOrography(spectral_grid)
     planet = Earth(NF; daily_cycle=false, axial_tilt=0, seasonal_cycle=false, )
-    horizontal_diffusion = HyperDiffusion(spectral_grid; time_scale=Day(diffusion_timescale), time_scale_div=Day(diffusion_timescale/4), power=4)
+    horizontal_diffusion = HyperDiffusion(spectral_grid; time_scale=Day(diffusion_timescale), time_scale_div=Day(diffusion_timescale), power=4)
     model_const_kwargs = (;
                           forcing = HeldSuarez(spectral_grid),
                           drag = LinearDrag(spectral_grid, time_scale=Day(drag_timescale)),

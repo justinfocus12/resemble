@@ -9,7 +9,7 @@ using Statistics: mean
 using Printf: @sprintf
 using Infiltrator: @infiltrate
 
-include("config_dns_primitivedry.jl")
+include("configs_primitivedry.jl")
 
 function getdim(dim_name, dsvar)
     return findfirst(==(dim_name), NC.dimnames(dsvar))
@@ -260,6 +260,8 @@ function plot_dns()
      NF,
      trunc, 
      nlayers,
+    ) = get_sim_params()
+    (;
      rngseed, 
      chunk_duration_dns,
      num_chunks_dns,
@@ -360,22 +362,18 @@ function plot_dns()
         uvar = u2bar .- ubar.^2
         Tvar = T2bar .- Tbar.^2
 
+
         for (fbar, label, abbrv, is_pos) = (
                                             (ubar, "[𝑢]", "ubar", false),
                                             (Tbar, "[𝑇]", "Tbar", true),
                                             (uvar, "[𝑢'²]", "uvar", true),
                                             (Tvar, "[𝑇'²]", "Tvar", true),
                                            )
-            fig = Figure(size=(400,200))
+            fig = Figure(size=(400,400))
             lout = fig[1,1] = GridLayout()
             ax = Axis(lout[1,1], xlabel="lat", ylabel="𝑝/𝑝ₛ", title=label, yreversed=true)
             hm = heatmap!(ax, lat, sigma, fbar; colormap=:coolwarm)
-            if is_pos
-                co = contour!(ax, lat, sigma, fbar; color=:black, levels=collect(range(minimum(fbar), maximum(fbar); length=6)[1:end-1]), linestyle=:solid)
-            else
-                co_neg = contour!(ax, lat, sigma, fbar; color=:black, levels=collect(range(minimum(fbar), 0; length=6)[1:end-1]), linestyle=(:dash,:dense))
-                co_pos = contour!(ax, lat, sigma, fbar; color=:black, levels=collect(range(0, maximum(fbar); length=6)[2:end]), linestyle=:solid)
-            end
+            co = contour!(ax, lat, sigma, fbar; color=:black, levels=collect(range(minimum(fbar), maximum(fbar); length=12)), labels=true, linestyle=:solid)
             # TODO add contour
             cb = Colorbar(lout[1,2], hm)
             save(joinpath(dir_output_plots, "$(abbrv).png"), fig)
