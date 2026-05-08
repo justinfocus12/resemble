@@ -251,8 +251,8 @@ function plot_dns()
 
     todo = Dict{String,Bool}(
                              "plot_dns_spec" =>    0,
-                             "plot_dns_tser" =>    0,
-                             "plot_dns_anim" =>    0,
+                             "plot_dns_tser" =>    1,
+                             "plot_dns_anim" =>    1,
                              "plot_dns_zmstats" => 1, # zonal-mean zonal wind 
                             )
 
@@ -362,18 +362,25 @@ function plot_dns()
         uvar = u2bar .- ubar.^2
         Tvar = T2bar .- Tbar.^2
 
+        # To reproduce Figs. 1 and 2 of HS94, need to manually set the limits
+        levels_Tbar = collect(range(200, 310; step=20)) .- 273.15
+        levels_ubar = collect(range(-16,  24; step=8))
+        levels_Tvar = collect(range(5, 40; step=10))
+        levels_uvar = collect(range(2, 20; step=4))
 
-        for (fbar, label, abbrv, is_pos) = (
-                                            (ubar, "[𝑢]", "ubar", false),
-                                            (Tbar, "[𝑇]", "Tbar", true),
-                                            (uvar, "[𝑢'²]", "uvar", true),
-                                            (Tvar, "[𝑇'²]", "Tvar", true),
+
+        for (fbar, label, abbrv, levels) = (
+                                            (ubar, "[𝑢]", "ubar", levels_ubar),
+                                            (Tbar, "[𝑇]", "Tbar", levels_Tbar),
+                                            (uvar, "[𝑢'²]", "uvar", levels_uvar),
+                                            (Tvar, "[𝑇'²]", "Tvar", levels_Tvar),
                                            )
-            fig = Figure(size=(400,400))
+            println("About to plot $(label)")
+            fig = Figure(size=(500,300))
             lout = fig[1,1] = GridLayout()
             ax = Axis(lout[1,1], xlabel="lat", ylabel="𝑝/𝑝ₛ", title=label, yreversed=true)
             hm = heatmap!(ax, lat, sigma, fbar; colormap=:coolwarm)
-            co = contour!(ax, lat, sigma, fbar; color=:black, levels=collect(range(minimum(fbar), maximum(fbar); length=12)), labels=true, linestyle=:solid)
+            co = contour!(ax, lat, sigma, fbar; color=:black, levels=levels, labels=true, linestyle=:solid)
             # TODO add contour
             cb = Colorbar(lout[1,2], hm)
             save(joinpath(dir_output_plots, "$(abbrv).png"), fig)

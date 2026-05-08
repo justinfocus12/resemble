@@ -4,6 +4,7 @@ using SpeedyWeather, RingGrids, SpeedyTransforms, UnicodePlots, LowerTriangularA
 import NCDatasets as NC
 using JLD2: jldopen
 using Printf: @sprintf
+using Statistics: mean
 import Random
 using Infiltrator: @infiltrate
 

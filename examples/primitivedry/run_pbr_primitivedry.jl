@@ -23,10 +23,12 @@ struct ImpulsivePerturbationPlusHeldSuarez{NF} <: SpeedyWeather.AbstractForcing
     num_perts_finished::Ref{Integer}
 end
 
-function define_ipphs_onebranch(spectral_grid, wavenumber_total, wavenumber_zonal, sigma_level, rngseed, init_cond_file)
+function construct_ipphs_onebranch(spectral_grid, wavenumber_total, wavenumber_zonal, sigma_level, rngseed, init_cond_file)
     # simplest version: of a perturbation to drive a single branch off of a single whorl  
-    # TODO 
-    # consider instead of an rngseed, a QMC approach in the one dimension of phase, that considers how many siblings there are so far 
+    held_suarez_forcing = HeldSuarez(spectral_grid)
+    rng = Ref(Random.MersenneTwister(rngseed))
+    whorl_time = jldopen(init_cond_file, "r") do icf
+        return icf["variables.prognostic"].clock.time
 end
 
 function SpeedyWeather.initialize!(

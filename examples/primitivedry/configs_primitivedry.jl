@@ -3,8 +3,8 @@ using Printf: @sprintf
 function get_sim_params()
     # Both physical and constant-across-simulations parameters
     NF = Float32
-    trunc = 63
-    nlayers = 20
+    trunc = 21
+    nlayers = 10
     diffusion_timescale = 0.1 # days (0.1, 1)
     drag_timescale =      1.0 # days (100,1000)
     return (;
@@ -14,12 +14,20 @@ function get_sim_params()
             diffusion_timescale,
             drag_timescale
            )
+end
 
 function get_dns_params()
+    (;
+     NF,
+     trunc,
+     nlayers,
+     diffusion_timescale,
+     drag_timescale
+    ) = get_sim_params()
     # Regarding ensemble
     rngseed = 387
     chunk_duration_dns = 200
-    num_chunks_dns = 13
+    num_chunks_dns = 3
     init_time = (; year=2020, month=1, day=1)
 
     # ------------------------------------ end Adjustable parameters ---
@@ -27,7 +35,7 @@ function get_dns_params()
     # ----------- Directories -----------
     dir_output_base = joinpath(
                                "/net/scratch/jfinkel/resemble/primitivedry",
-                               "2026-05-01/1/heldsuarez"
+                               "2026-05-06/2/heldsuarez"
                               )
     param_string = @sprintf("T%dL%d_diff%.0e_drag%.0e", trunc,nlayers,diffusion_timescale,drag_timescale)
     dir_output = joinpath(
@@ -84,4 +92,5 @@ function get_pbr_params()
             dir_output_data,
             dir_output_plots
            )
+end
 
