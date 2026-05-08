@@ -48,16 +48,17 @@ function main()
                             )
 
     NF = Float32
-    trunc = 63
+    trunc = 31
     nlayers = 20
-    diffusion_timescale = 0.1 # days (0.1, 1)
+    diffusion_vor_timescale = 0.1 # days (0.1, 1)
+    diffusion_div_timescale = 0.025
     drag_timescale =      1.0 # days (100,1000)
     rngseed = 387
     chunk_duration_dns = 200
-    num_chunks_dns = 12
+    num_chunks_dns = 11
     init_time = (; year=2020, month=1, day=1)
     dir_output_base = joinpath("/net/scratch/jfinkel/resemble/primitivedry","2026-05-07/1/heldsuarez")
-    param_string = @sprintf("T%dL%d_diff%.0e_drag%.0e", trunc,nlayers,diffusion_timescale,drag_timescale)
+    param_string = @sprintf("T%dL%d_diffvor%.0e_diffdiv%.0e_drag%.0e", trunc,nlayers,diffusion_vor_timescale,diffusion_div_timescale,drag_timescale)
     dir_output = joinpath(
                           dir_output_base, 
                           replace(param_string, "."=>"p"),
@@ -74,7 +75,7 @@ function main()
                           dynamics_only = true,
                           planet = Earth(NF; daily_cycle=false, axial_tilt=0, seasonal_cycle=false, ),
                           orography = NoOrography(spectral_grid),
-                          horizontal_diffusion = HyperDiffusion(spectral_grid; time_scale=Day(diffusion_timescale), time_scale_div=Day(diffusion_timescale), power=4, power_stratosphere=4),
+                          horizontal_diffusion = HyperDiffusion(spectral_grid; time_scale=Day(diffusion_vor_timescale), time_scale_div=Day(diffusion_div_timescale), power=4, power_stratosphere=4),
                          )
     sim_kwargs = (; time=DateTime(init_time.year, init_time.month, init_time.day))
     # ------------------------------------------------------
