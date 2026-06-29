@@ -26,8 +26,8 @@ function get_dns_params()
     ) = get_sim_params()
     # Regarding ensemble
     rngseed = 387
-    chunk_duration_dns = 200
-    num_chunks_dns = 3
+    chunk_duration_dns_days = 360
+    num_chunks_dns = 7
     init_time = (; year=2020, month=1, day=1)
 
     # ------------------------------------ end Adjustable parameters ---
@@ -35,7 +35,7 @@ function get_dns_params()
     # ----------- Directories -----------
     dir_output_base = joinpath(
                                "/net/scratch/jfinkel/resemble/primitivedry",
-                               "2026-05-06/2/heldsuarez"
+                               "2026-06-26/1/heldsuarez"
                               )
     param_string = @sprintf("T%dL%d_diff%.0e_drag%.0e", trunc,nlayers,diffusion_timescale,drag_timescale)
     dir_output = joinpath(
@@ -46,17 +46,12 @@ function get_dns_params()
     dir_output_plots = joinpath(dir_output, "plots")
     mkpath.([dir_output_base,dir_output_data,dir_output_plots])
     # -------------------------------------- end Directories --------------
-    return (;
-            rngseed, 
-            chunk_duration_dns,
-            num_chunks_dns,
-            init_time,
-            param_string, 
-            dir_output_base,
-            dir_output,
-            dir_output_data,
-            dir_output_plots
-           )
+    return EnsembleDNS(
+                       init_year, init_month, init_day, 0,
+                       map(s->joinpath(dir_output_base, s), ("","runs","plot"))...,
+                       Random.MersenneTwister(rngseed), 
+                       0, 4*chunk_dration_dns_days
+                      )
 end
 
 function get_pbr_params()

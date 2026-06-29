@@ -3,6 +3,7 @@
 using SpeedyWeather, RingGrids, SpeedyTransforms, UnicodePlots, LowerTriangularArrays
 import NCDatasets as NC
 using JLD2: jldopen
+import Graphs
 using Printf: @sprintf
 using Statistics: mean
 import Random
@@ -11,11 +12,73 @@ using Infiltrator: @infiltrate
 include("configs_primitivedry.jl")
 include("iofuns.jl")
 
+# Essentially we're running two of what will become "Ensemble" instances here
 
-function configure_model(spectral_grid, model_const_kwargs::NamedTuple, init_time::NamedTuple, dir_output_data::String, chunk_duration_dns::Integer)
-    num_previous_members = length(readdir(dir_output_data))
+# --------- Tentatively will go in a higher-level generic class method ----
+abstract struct AbstractPerturbation end # can be a random-number generator, a deterministic function of time, a sequence of times and kicks, ... it's up to the dynamical system how to implement it. 
+abstract struct AbstractMemberFDIC end # forcing, d___? and initial condition 
+
+struct EnsembleMember{TT<:Integer}
+    # TT is the time type 
+    init_time::TT
+    duration::unsigned(TT)
+    dirout::String
+    fdic::AbstractMemberFDIC 
+end
+
+struct Ensemble{TT<:Integer}
+    memlist::Vector{EnsembleMember{TT}}
+    famtree::Graphs.DiGraph
+end
+function Nmem(ens::Ensemble); return length(ens.memlist); end
+
+
+struct DSParams{TT<:Integer}
+    init_time::TT
+    chunk_duration::Ref{unsigned(TT)} # units in quarter-days. total length of trajectory wll be duration+1
+end
+# ------------------------------------------------------------------------
+
+struct HeldSuarezParams
+    # physical settings for the model. No Speedy types here, but rather keys that specify 
+    trunc::Unsigned  # T21 
+    drag_timescale_days::Real  # in the same units as the fun
+    diffusion_timescale_days::Real 
+    diffusion_timescale_div_days::Real
+    horizontal_diffusion_power::Integer
+
+    # Time unit that multiplies timestamps in the DS 
+    output_dt::Second 
+    # time origin with respect to which the DSParams init_time is measured 
+    origin_year::Integer
+    origin_month::Integer
+    origin_day::Integer
+end
+
+
+
+function extend_DS!(ens::Ensemble)
+    # If no members yet, warm-start 
     time_stepping = Leapfrog(spectral_grid; Δt_at_T31=Second(2400))
-    if num_previous_members == 0
+    if Nmem(ens) == 0
+        model = PrimitiveDryModel(
+                                  spectral_grid; 
+                                  time_stepping=time_stepping,
+                                  model_const_kwargs...
+                                 )
+    else
+        model = PrimitiveDryModel(
+                                  spectral_grid; 
+                                  time_stepping=time_stepping,
+                                  model_const_kwargs..., 
+                                  initial_conditions=StartFromFile(; run_folder=joinpath(dir_output_data,@sprintf("mem_%04d", num_previous_members)), filename="restart.jld2")
+                                 )
+
+
+
+function configure_runchunk_DS(ens::EnsembleDS,)
+    time_stepping = Leapfrog(spectral_grid; Δt_at_T31=Second(2400))
+    if ens.Nmem == 0
         model = PrimitiveDryModel(
                                   spectral_grid; 
                                   time_stepping=time_stepping,
@@ -35,7 +98,12 @@ function configure_model(spectral_grid, model_const_kwargs::NamedTuple, init_tim
     model.output.run_prefix = "mem"
     model.output.run_number = num_previous_members + 1
     #set!(model.time_stepping, Δt=Minute(10))
-    sim = initialize!(model; time=DateTime(init_time.year, init_time.month, init_time.day) + Day(num_previous_members*chunk_duration_dns))
+end
+
+
+
+function configure_model(spectral_grid, model_const_kwargs::NamedTuple, init_time::NamedTuple, dir_output_data::String, chunk_duration_DS::Integer)
+    sim = initialize!(model; time=DateTime(init_time.year, init_time.month, init_time.day) + Day(num_previous_members*chunk_duration_DS))
     return model,sim
 end
 
@@ -59,7 +127,7 @@ end
 function main()
     #pert_wavenumber_mer, pert_wavenumber_zon = kpert, kpert
     todo = Dict{String,Bool}(
-                             "dns" =>              1,
+                             "DS" =>              1,
                              "branch" =>           0,
                             )
 
@@ -72,15 +140,15 @@ function main()
     ) = get_sim_params()
     (;
      rngseed, 
-     chunk_duration_dns,
-     num_chunks_dns,
+     chunk_duration_DS,
+     num_chunks_DS,
      init_time,
      param_string, 
      dir_output_base,
      dir_output,
      dir_output_data,
      dir_output_plots
-    ) = get_dns_params()
+    ) = get_DS_params()
     
     # ---------------- Constant shared configurations ------------------------------------
     spectral_grid = SpectralGrid(trunc=trunc, nlayers=nlayers, Grid=FullGaussianGrid, dealiasing=3)
@@ -100,15 +168,14 @@ function main()
     sim_kwargs = (; time=DateTime(init_time.year, init_time.month, init_time.day))
     # ------------------------------------------------------
     
-    # -------------------- DNS ----------------------------------
-    if todo["dns"]
-
+    # -------------------- DS ----------------------------------
+    if todo["DS"]
         run_another = true
         while run_another
-            model,sim = configure_model(spectral_grid, model_const_kwargs, init_time, dir_output_data, chunk_duration_dns)
-            run_another = (model.output.run_number <= num_chunks_dns)
+            model,sim = configure_model(spectral_grid, model_const_kwargs, init_time, dir_output_data, chunk_duration_DS)
+            run_another = (model.output.run_number <= num_chunks_DS)
             # ------ run the simulation ----------
-            run_another && run!(sim, period=Day(chunk_duration_dns), output=true)
+            run_another && run!(sim, period=Day(chunk_duration_DS), output=true)
             # TODO wrte out a handy auxiliary metadata file that would allow  
             GC.gc()
         end
@@ -117,9 +184,8 @@ function main()
     #
     # ------------------- Branching -----------------------------
     if todo["branch"]
-
     end
 end
 
 
-main()
+#main()

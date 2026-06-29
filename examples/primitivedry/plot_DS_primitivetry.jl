@@ -250,7 +250,7 @@ end
 function plot_dns()
 
     todo = Dict{String,Bool}(
-                             "plot_dns_spec" =>    0,
+                             "plot_dns_spec" =>    1,
                              "plot_dns_tser" =>    1,
                              "plot_dns_anim" =>    1,
                              "plot_dns_zmstats" => 1, # zonal-mean zonal wind 
