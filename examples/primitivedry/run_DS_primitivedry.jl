@@ -14,9 +14,14 @@ include("iofuns.jl")
 
 # Essentially we're running two of what will become "Ensemble" instances here
 
-# --------- Tentatively will go in a higher-level generic class method ----
-abstract struct AbstractPerturbation end # can be a random-number generator, a deterministic function of time, a sequence of times and kicks, ... it's up to the dynamical system how to implement it. 
-abstract struct AbstractMemberFDIC end # forcing, d___? and initial condition 
+# --------- To go in a higher-level generic class method ----
+abstract struct AbstractAlgoParams end
+abstract struct AbstractMemberFDIC end # forcing, duration, and initial condition
+abstract struct AbstractScorecard end # performance
+
+function get_timespan(fdic::AbstractMemberFDIC)
+    return error("Every subtype of AbstractMemberFDIC needs a function get_timespan to return Duration and Initial Conditions. This rule applies to fdic, which is of type $(typeof(fdic)).")
+end
 
 struct EnsembleMember{TT<:Integer}
     # TT is the time type 
@@ -32,12 +37,25 @@ struct Ensemble{TT<:Integer}
 end
 function Nmem(ens::Ensemble); return length(ens.memlist); end
 
+function extend_ensemble!(ens::Ensemble, scores::AbstractScorecard, algpar::AbstractAlgoParams)
+    return error("Every subtype of Ensemble needs a function extend_ensemble!")
+end
 
-struct DSParams{TT<:Integer}
+# ------- for the DS "algorithm" ----------------
+
+struct DSParams{TT<:Integer} <: AbstractAlgoParams
     init_time::TT
     chunk_duration::Ref{unsigned(TT)} # units in quarter-days. total length of trajectory wll be duration+1
 end
-# ------------------------------------------------------------------------
+
+struct DSScorecard <: AbstractScorecard
+    # some notion of statistical convergence for the long simulation, or the number of blocks, or something that dictates how much it should be extended
+end
+
+
+
+# -------- For the Held-Suarez SpeedyWeather model -----------
+
 
 struct HeldSuarezParams
     # physical settings for the model. No Speedy types here, but rather keys that specify 
@@ -55,6 +73,9 @@ struct HeldSuarezParams
     origin_day::Integer
 end
 
+function extend_ensemble!(ens::Ensemble, scores::dspar::DSParams{TT}) where TT<:Integer
+    time_origin 
+end
 
 
 function extend_DS!(ens::Ensemble)
