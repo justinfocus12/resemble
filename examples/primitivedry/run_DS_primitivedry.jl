@@ -35,7 +35,7 @@ struct Ensemble{TT<:Integer}
     memlist::Vector{EnsembleMember{TT}}
     famtree::Graphs.DiGraph
 end
-function Nmem(ens::Ensemble); return length(ens.memlist); end
+function size(ens::Ensemble); return length(ens.memlist); end # overloads the size method
 
 function extend_ensemble!(ens::Ensemble, scores::AbstractScorecard, algpar::AbstractAlgoParams)
     return error("Every subtype of Ensemble needs a function extend_ensemble!")
@@ -48,40 +48,43 @@ struct DSParams{TT<:Integer} <: AbstractAlgoParams
     chunk_duration::Ref{unsigned(TT)} # units in quarter-days. total length of trajectory wll be duration+1
 end
 
-struct DSScorecard <: AbstractScorecard
+# -------- For the joint combination of (Held-Suarez & DS)
+
+mutable struct HeldSuarezDSScorecard <: AbstractScorecard
     # some notion of statistical convergence for the long simulation, or the number of blocks, or something that dictates how much it should be extended
+    Nmem::Unsigned
 end
-
-
 
 # -------- For the Held-Suarez SpeedyWeather model -----------
 
 
-struct HeldSuarezParams
+Base.@kwdef struct HeldSuarezParams{NF} where NF<:Real
     # physical settings for the model. No Speedy types here, but rather keys that specify 
-    trunc::Unsigned  # T21 
-    drag_timescale_days::Real  # in the same units as the fun
-    diffusion_timescale_days::Real 
-    diffusion_timescale_div_days::Real
-    horizontal_diffusion_power::Integer
+    trunc::Unsigned = 21 # total wavenumber in spherical harmonics 
+    nlayers::Unsigned = 10
+    drag_timescale_days::NF = 0.1  # in the same units as the fun
+    diffusion_timescale_days::NF = 1.0
+    diffusion_timescale_div_days::NF = 1.0
+    horizontal_diffusion_power::Integer = 4
 
     # Time unit that multiplies timestamps in the DS 
-    output_dt::Second 
+    output_dt_seconds::Integer = 6 * 3600
+    # Time unit for stepping
+    dt_at_T31_seconds::Integer = 2400
     # time origin with respect to which the DSParams init_time is measured 
-    origin_year::Integer
-    origin_month::Integer
-    origin_day::Integer
+    origin_year::Integer = 2012
+    origin_month::Integer = 12
+    origin_day::Integer = 21
 end
+function NFof(hspar::HeldSuarezParams{NF}) where NF; return NF; end
 
-function extend_ensemble!(ens::Ensemble, scores::dspar::DSParams{TT}) where TT<:Integer
-    time_origin 
-end
-
-
-function extend_DS!(ens::Ensemble)
+function extend_ensemble!(ens::Ensemble, scores::HeldSuarezDSScorecard, hspar::HeldSuarezParams, dspar::DSParams{TT}) where TT<:Integer
     # If no members yet, warm-start 
-    time_stepping = Leapfrog(spectral_grid; Δt_at_T31=Second(2400))
-    if Nmem(ens) == 0
+    time_stepping = Leapfrog(spectral_grid; Δt_at_T31=Second(hspar.dt_at_T31_seconds))
+    spectral_grid = SpectralGrid(trunc=hspar.trunc, nlayers=hspar.nlayers, Grid=FullGaussianGrid, dealiasing=3)
+    spectrans = SpectralTransform(spectral_grid)
+    orography = NoOrography(spectral_grid)
+    if size(ens) == 0
         model = PrimitiveDryModel(
                                   spectral_grid; 
                                   time_stepping=time_stepping,
@@ -94,6 +97,9 @@ function extend_DS!(ens::Ensemble)
                                   model_const_kwargs..., 
                                   initial_conditions=StartFromFile(; run_folder=joinpath(dir_output_data,@sprintf("mem_%04d", num_previous_members)), filename="restart.jld2")
                                  )
+    end
+
+    model.output.output_dt = Second(24 * 3600)
 
 
 
