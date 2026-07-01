@@ -16,8 +16,9 @@ include("iofuns.jl")
 
 # --------- To go in a higher-level generic class method ----
 abstract struct AbstractAlgoParams end
-abstract struct AbstractMemberFDIC end # forcing, duration, and initial condition
+abstract struct AbstractMemberFDIC end # forcing, directories, and initial condition
 abstract struct AbstractScorecard end # performance
+abstract struct AbstractPhysicsParams end # the underlying simulation 
 
 function get_timespan(fdic::AbstractMemberFDIC)
     return error("Every subtype of AbstractMemberFDIC needs a function get_timespan to return Duration and Initial Conditions. This rule applies to fdic, which is of type $(typeof(fdic)).")
@@ -26,18 +27,24 @@ end
 struct EnsembleMember{TT<:Integer}
     # TT is the time type 
     init_time::TT
-    duration::unsigned(TT)
-    dirout::String
+    duration::TT
     fdic::AbstractMemberFDIC 
 end
 
 struct Ensemble{TT<:Integer}
+    rootdir::String
     memlist::Vector{EnsembleMember{TT}}
     famtree::Graphs.DiGraph
+    function Ensemble(::Type{TT}, rootdir::String) where TT<:Integer
+        memlist = Vector{EnsembleMember{TT}}([])
+        famtree = Graphs.SimpleDiGraph(0)
+        return new{TT}(rootdir, memlist, famtree)
+    end
 end
+
 function size(ens::Ensemble); return length(ens.memlist); end # overloads the size method
 
-function extend_ensemble!(ens::Ensemble, scores::AbstractScorecard, algpar::AbstractAlgoParams)
+function extend_ensemble!(ens::Ensemble, scores::AbstractScorecard, algpar::AbstractAlgoParams, physpar::AbstractPhysicsParams)
     return error("Every subtype of Ensemble needs a function extend_ensemble!")
 end
 
@@ -55,10 +62,18 @@ mutable struct HeldSuarezDSScorecard <: AbstractScorecard
     Nmem::Unsigned
 end
 
+struct HeldSuarezFDIC{NF<:Real} <: AbstractMemberFDIC
+    init_cond_file::Union{Nothing,String} # filename to restart from or 
+    pert::NF # TODO make this more sophisticated
+    run_folder::String
+    term_cond_file::String
+end
+
+
 # -------- For the Held-Suarez SpeedyWeather model -----------
 
 
-Base.@kwdef struct HeldSuarezParams{NF} where NF<:Real
+Base.@kwdef struct HeldSuarezParams{NF} where {NF<:Real} <: AbstractPhysicsParams 
     # physical settings for the model. No Speedy types here, but rather keys that specify 
     trunc::Unsigned = 21 # total wavenumber in spherical harmonics 
     nlayers::Unsigned = 10
@@ -68,7 +83,7 @@ Base.@kwdef struct HeldSuarezParams{NF} where NF<:Real
     horizontal_diffusion_power::Integer = 4
 
     # Time unit that multiplies timestamps in the DS 
-    output_dt_seconds::Integer = 6 * 3600
+    dt_output_seconds::Integer = 6 * 3600
     # Time unit for stepping
     dt_at_T31_seconds::Integer = 2400
     # time origin with respect to which the DSParams init_time is measured 
@@ -77,62 +92,71 @@ Base.@kwdef struct HeldSuarezParams{NF} where NF<:Real
     origin_day::Integer = 21
 end
 function NFof(hspar::HeldSuarezParams{NF}) where NF; return NF; end
+function time_origin(hspar::HeldSuarezParams)
+    return DateTime(hspar.origin_year, hspar.origin_month, hspar.origin_day)
+end
 
-function extend_ensemble!(ens::Ensemble, scores::HeldSuarezDSScorecard, hspar::HeldSuarezParams, dspar::DSParams{TT}) where TT<:Integer
-    # If no members yet, warm-start 
-    time_stepping = Leapfrog(spectral_grid; Δt_at_T31=Second(hspar.dt_at_T31_seconds))
+function extend_ensemble!(ens::Ensemble, scores::HeldSuarezDSScorecard, dspar::DSParams{TT}, hspar::HeldSuarezParams{NF}) where {TT<:Integer,NF<:Real}
+    # Collect the arguments the remain unchanged 
     spectral_grid = SpectralGrid(trunc=hspar.trunc, nlayers=hspar.nlayers, Grid=FullGaussianGrid, dealiasing=3)
     spectrans = SpectralTransform(spectral_grid)
+    planet = Earth(NF; daily_cycle=false, axial_tilt=0, seasonal_cycle=false, )
     orography = NoOrography(spectral_grid)
-    if size(ens) == 0
-        model = PrimitiveDryModel(
-                                  spectral_grid; 
-                                  time_stepping=time_stepping,
-                                  model_const_kwargs...
-                                 )
+    time_stepping = Leapfrog(spectral_grid; Δt_at_T31=Second(hspar.dt_at_T31_seconds))
+    model_const_kwargs = (; 
+                          forcing=HeldSuarez(spectral_grid), 
+                          dynamics_only=true,
+                          planet=planet,
+                          time_stepping=time_stepping, 
+                          orography=orography, 
+                          drag=LinearDrag(
+                                          spectral_grid;
+                                          time_scale=Day(hspar.drag_timescale_days), 
+                                         ),
+                          horizontal_diffusion=HyperDiffusion(
+                                                              spectral_grid;
+                                                              time_scale=Day(hspar.diffusion_timescale_days), 
+                                                              time_scale_div=Day(hspar.diffusion_timescale_div_days),
+                                                              power=hspar.horizontal_diffusion_power,
+                                                              power_stratosphere=hspar.horizontal_diffusion_power,
+                                                             ),
+                         )
+    # If no members yet, warm-start 
+    Nmem = size(ens)
+    run_folder = joinpath(rootdir,"runs",@sprintf("mem_%d", Nmem+1))
+    term_cond_file = "restart.jld2"
+    pert = NF(0.0)
+    fdic = HeldSuarezFDIC{NF}(Nmem==0 ? nothing : ens.memlist[Nmem].fdic.term_cond_file,
+                              pert, run_folder, term_cond_file)
+
+    if Nmem == 0
+        fdic = HeldSuarezFDIC{NF}(nothing,pert,run_folder,restart_filename)
+        kwargs = (; time_stepping=time_stepping, model_const_kwargs...)
+        model = PrimitiveDryModel(spectral_grid; kwargs...)
     else
+        fdic = HeldSuarezFDIC((; run_folder=ens.memlist[Nmem].fdic.dirout, 
         model = PrimitiveDryModel(
                                   spectral_grid; 
                                   time_stepping=time_stepping,
                                   model_const_kwargs..., 
-                                  initial_conditions=StartFromFile(; run_folder=joinpath(dir_output_data,@sprintf("mem_%04d", num_previous_members)), filename="restart.jld2")
+                                  initial_conditions=StartFromFile(; run_folder=ens.memlist[Nmem].dirout, filename="restart.jld2")
                                  )
     end
-
-    model.output.output_dt = Second(24 * 3600)
-
-
-
-function configure_runchunk_DS(ens::EnsembleDS,)
-    time_stepping = Leapfrog(spectral_grid; Δt_at_T31=Second(2400))
-    if ens.Nmem == 0
-        model = PrimitiveDryModel(
-                                  spectral_grid; 
-                                  time_stepping=time_stepping,
-                                  model_const_kwargs...
-                                 )
-    else
-        model = PrimitiveDryModel(
-                                  spectral_grid; 
-                                  time_stepping=time_stepping,
-                                  model_const_kwargs..., 
-                                  initial_conditions=StartFromFile(; run_folder=joinpath(dir_output_data,@sprintf("mem_%04d", num_previous_members)), filename="restart.jld2")
-                                 )
-    end
-    model.output.output_dt = Second(24 * 3600)
+    model.output.output_dt = Second(hspar.dt_output_seconds)
     model.output.overwrite = true
-    model.output.path = dir_output_data
+    model.output.path = ens.dirout
     model.output.run_prefix = "mem"
-    model.output.run_number = num_previous_members + 1
-    #set!(model.time_stepping, Δt=Minute(10))
+    model.output.run_number = size(ens) + 1
+    init_time = dspar.init_time + (Nmem == 0 ? 0 : ens.memlist[Nmem].init_time+ens.memlist[Nmem].duration) 
+    sim = initialize!(model; time=time_origin(hspar) + model.output.output_dt * init_time)
+    run!(sim, period=model.output.output_dt*dspar.chunk_duration[], output=true)
+    newmem = EnsembleMember(init_time, dspar.chunk_duration[], dirout, fdic)
+    push!(ens.memlist, newmem)
 end
 
 
 
-function configure_model(spectral_grid, model_const_kwargs::NamedTuple, init_time::NamedTuple, dir_output_data::String, chunk_duration_DS::Integer)
-    sim = initialize!(model; time=DateTime(init_time.year, init_time.month, init_time.day) + Day(num_previous_members*chunk_duration_DS))
-    return model,sim
-end
+
 
 
 # ----------------------------------------------------
@@ -154,58 +178,22 @@ end
 function main()
     #pert_wavenumber_mer, pert_wavenumber_zon = kpert, kpert
     todo = Dict{String,Bool}(
-                             "DS" =>              1,
-                             "branch" =>           0,
+                             "DS" =>              0,
+                             "branch" =>          0,
                             )
 
-    (;
-     NF,
-     trunc, 
-     nlayers,
-     diffusion_timescale,
-     drag_timescale,
-    ) = get_sim_params()
-    (;
-     rngseed, 
-     chunk_duration_DS,
-     num_chunks_DS,
-     init_time,
-     param_string, 
-     dir_output_base,
-     dir_output,
-     dir_output_data,
-     dir_output_plots
-    ) = get_DS_params()
-    
-    # ---------------- Constant shared configurations ------------------------------------
-    spectral_grid = SpectralGrid(trunc=trunc, nlayers=nlayers, Grid=FullGaussianGrid, dealiasing=3)
-    spectrans = SpectralTransform(spectral_grid)
-    # ------------------- Baseline model (for postprocessing, too) ---------
-    orography = NoOrography(spectral_grid) #EarthOrography(spectral_grid)
-    planet = Earth(NF; daily_cycle=false, axial_tilt=0, seasonal_cycle=false, )
-    horizontal_diffusion = HyperDiffusion(spectral_grid; time_scale=Day(diffusion_timescale), time_scale_div=Day(diffusion_timescale), power=4)
-    model_const_kwargs = (;
-                          forcing = HeldSuarez(spectral_grid),
-                          drag = LinearDrag(spectral_grid, time_scale=Day(drag_timescale)),
-                          dynamics_only = true,
-                          planet = planet, 
-                          orography = orography,
-                          horizontal_diffusion = horizontal_diffusion,
-                         )
-    sim_kwargs = (; time=DateTime(init_time.year, init_time.month, init_time.day))
-    # ------------------------------------------------------
-    
+    rootdir = joinpath("/net/scratch/jfinkel/resemble/primitivedry","2026-07-01","1")
+    mkpath(rootdir)
+    NF = Float32
+    TT = Int64
+    hspar = HeldSuarezParams{NF}(dir)
+    ens = Ensemble(TT, rootdir)
+    scores = HeldSuarezDSScorecard(Int64(0))
+    dspar = DSParams{TT}(2*4, 20*4) # start 2 days after the time origin, and run each chunk for 20 days 
+
     # -------------------- DS ----------------------------------
     if todo["DS"]
-        run_another = true
-        while run_another
-            model,sim = configure_model(spectral_grid, model_const_kwargs, init_time, dir_output_data, chunk_duration_DS)
-            run_another = (model.output.run_number <= num_chunks_DS)
-            # ------ run the simulation ----------
-            run_another && run!(sim, period=Day(chunk_duration_DS), output=true)
-            # TODO wrte out a handy auxiliary metadata file that would allow  
-            GC.gc()
-        end
+        extend_ensemble!(ens, scores, dspar, hspar)
     end
     # -------------------------------------------------------------
     #
