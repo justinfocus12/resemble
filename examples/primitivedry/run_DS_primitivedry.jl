@@ -42,6 +42,12 @@ struct Ensemble{TT<:Integer}
     end
 end
 
+function write_ensemble(ens::Ensemble, rootdir::String)
+    jldopen(joinpath(rootdir, "ensemble.jld2"), "w") do f
+        f["ens"] = ens # TODO maybe serialize 
+    end
+end
+
 function size(ens::Ensemble); return length(ens.memlist); end # overloads the size method
 
 function extend_ensemble!(ens::Ensemble, scores::AbstractScorecard, algpar::AbstractAlgoParams, physpar::AbstractPhysicsParams)
@@ -61,6 +67,11 @@ mutable struct HeldSuarezDSScorecard <: AbstractScorecard
     # some notion of statistical convergence for the long simulation, or the number of blocks, or something that dictates how much it should be extended
     Nmem::Unsigned
 end
+function write_scorecard(scores::AbstractScorecard, rootdir::String)
+    jldopen(joinpath(rootdir, "scorecard.jld2"), "w") do f
+        f["scores"] = scores # TODO maybe serialize 
+    end
+end
 
 struct HeldSuarezFDIC{NF<:Real} <: AbstractMemberFDIC
     init_cond_file::Union{Nothing,String} # filename to restart from or 
@@ -75,12 +86,12 @@ end
 
 Base.@kwdef struct HeldSuarezParams{NF<:Real} <: AbstractPhysicsParams 
     # physical settings for the model. No Speedy types here, but rather keys that specify 
-    trunc::Integer = 21 # total wavenumber in spherical harmonics 
-    nlayers::Integer = 10
-    drag_timescale_days::NF = 0.1  # in the same units as the fun
-    diffusion_timescale_days::NF = 1.0
-    diffusion_timescale_div_days::NF = 1.0
-    horizontal_diffusion_power::Integer = 4
+    trunc::Integer = 31 # total wavenumber in spherical harmonics 
+    nlayers::Integer = 8
+    drag_timescale_days::NF = 1.0  # in the same units as the fun
+    diffusion_timescale_days::NF = 1.0/6
+    diffusion_timescale_div_days::NF = 1.0/24
+    horizontal_diffusion_power::NF = 4.0
 
     # Time unit that multiplies timestamps in the DS 
     dt_output_seconds::Integer = 6 * 3600
@@ -122,27 +133,33 @@ function extend_ensemble!(ens::Ensemble, scores::HeldSuarezDSScorecard, dspar::D
                                                              ),
                          )
     # If no members yet, warm-start 
+    taproot = s->joinpath(ens.rootdir, s)
     Nmem = size(ens)
-    run_folder = joinpath(ens.rootdir,"runs",@sprintf("mem_%d", Nmem+1))
-    term_cond_file = "restart.jld2"
+    run_folder = "runs"
+    term_cond_file = joinpath("runs",@sprintf("mem_%04d", Nmem+1),"restart.jld2")
     pert = NF(0.0)
-    fdic = HeldSuarezFDIC{NF}(Nmem==0 ? nothing : ens.memlist[Nmem].fdic.term_cond_file,
-                              pert, run_folder, term_cond_file)
-    icargs = (Nmem==0 ? (;) : (; initial_conditions=StartFromFile(; run_folder=fdic.run_folder, filename=fdic.term_cond_file)))
+    fdic = HeldSuarezFDIC{NF}(Nmem==0 ? nothing : taproot(ens.memlist[Nmem].fdic.term_cond_file)),
+    icargs = (Nmem==0 ? (;) : (; initial_conditions=StartFromFile(; run_folder=taproot(fdic.run_folder), filename=fdic.term_cond_file)))
 
     model = PrimitiveDryModel(spectral_grid; model_const_kwargs..., icargs...)
 
-    @infiltrate
     model.output.interval = Second(hspar.dt_output_seconds)
     model.output.overwrite = true
     model.output.path = ens.rootdir
     model.output.run_prefix = "mem"
     model.output.run_number = Nmem + 1
     init_time = dspar.init_time + (Nmem == 0 ? 0 : ens.memlist[Nmem].init_time+ens.memlist[Nmem].duration) 
-    sim = initialize!(model; time=time_origin(hspar) + model.output.output_dt * init_time)
-    run!(sim, period=model.output.output_dt*dspar.chunk_duration[], output=true)
+    sim = initialize!(model; time=time_origin(hspar) + model.output.interval * init_time)
+    run!(sim, period=model.output.interval*dspar.chunk_duration[], output=true)
+
+    # Update all the databases 
     newmem = EnsembleMember(init_time, dspar.chunk_duration[], fdic)
     push!(ens.memlist, newmem)
+    Graphs.add_vertex!(ens.famtree)
+    Graphs.add_edge!(ens.famtree, Nmem, Nmem+1)
+
+    write_ensemble(ens, ens.rootdir)
+    write_scorecard(scores, ens.rootdir)
 end
 
 
@@ -173,7 +190,7 @@ function main()
                              "branch" =>          0,
                             )
 
-    rootdir = joinpath("/net/scratch/jfinkel/resemble/primitivedry","2026-07-01","1")
+    rootdir = joinpath("/net/scratch/jfinkel/resemble/primitivedry","2026-07-01","1","DS")
     mkpath(rootdir)
     NF = Float32
     TT = Int64
@@ -182,9 +199,13 @@ function main()
     scores = HeldSuarezDSScorecard(Int64(0))
     dspar = DSParams{TT}(2*4, 20*4) # start 2 days after the time origin, and run each chunk for 20 days 
 
+
+
     # -------------------- DS ----------------------------------
     if todo["DS"]
-        extend_ensemble!(ens, scores, dspar, hspar)
+        while size(ens) < 3
+            extend_ensemble!(ens, scores, dspar, hspar)
+        end
     end
     # -------------------------------------------------------------
     #
