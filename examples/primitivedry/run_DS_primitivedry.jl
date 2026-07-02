@@ -15,10 +15,10 @@ include("iofuns.jl")
 # Essentially we're running two of what will become "Ensemble" instances here
 
 # --------- To go in a higher-level generic class method ----
-abstract struct AbstractAlgoParams end
-abstract struct AbstractMemberFDIC end # forcing, directories, and initial condition
-abstract struct AbstractScorecard end # performance
-abstract struct AbstractPhysicsParams end # the underlying simulation 
+abstract type AbstractAlgoParams end
+abstract type AbstractMemberFDIC end # forcing, directories, and initial condition
+abstract type AbstractScorecard end # performance
+abstract type AbstractPhysicsParams end # the underlying simulation 
 
 function get_timespan(fdic::AbstractMemberFDIC)
     return error("Every subtype of AbstractMemberFDIC needs a function get_timespan to return Duration and Initial Conditions. This rule applies to fdic, which is of type $(typeof(fdic)).")
@@ -52,7 +52,7 @@ end
 
 struct DSParams{TT<:Integer} <: AbstractAlgoParams
     init_time::TT
-    chunk_duration::Ref{unsigned(TT)} # units in quarter-days. total length of trajectory wll be duration+1
+    chunk_duration::Ref{TT} # units in quarter-days. total length of trajectory wll be duration+1
 end
 
 # -------- For the joint combination of (Held-Suarez & DS)
@@ -73,10 +73,10 @@ end
 # -------- For the Held-Suarez SpeedyWeather model -----------
 
 
-Base.@kwdef struct HeldSuarezParams{NF} where {NF<:Real} <: AbstractPhysicsParams 
+Base.@kwdef struct HeldSuarezParams{NF<:Real} <: AbstractPhysicsParams 
     # physical settings for the model. No Speedy types here, but rather keys that specify 
-    trunc::Unsigned = 21 # total wavenumber in spherical harmonics 
-    nlayers::Unsigned = 10
+    trunc::Integer = 21 # total wavenumber in spherical harmonics 
+    nlayers::Integer = 10
     drag_timescale_days::NF = 0.1  # in the same units as the fun
     diffusion_timescale_days::NF = 1.0
     diffusion_timescale_div_days::NF = 1.0
@@ -123,34 +123,25 @@ function extend_ensemble!(ens::Ensemble, scores::HeldSuarezDSScorecard, dspar::D
                          )
     # If no members yet, warm-start 
     Nmem = size(ens)
-    run_folder = joinpath(rootdir,"runs",@sprintf("mem_%d", Nmem+1))
+    run_folder = joinpath(ens.rootdir,"runs",@sprintf("mem_%d", Nmem+1))
     term_cond_file = "restart.jld2"
     pert = NF(0.0)
     fdic = HeldSuarezFDIC{NF}(Nmem==0 ? nothing : ens.memlist[Nmem].fdic.term_cond_file,
                               pert, run_folder, term_cond_file)
+    icargs = (Nmem==0 ? (;) : (; initial_conditions=StartFromFile(; run_folder=fdic.run_folder, filename=fdic.term_cond_file)))
 
-    if Nmem == 0
-        fdic = HeldSuarezFDIC{NF}(nothing,pert,run_folder,restart_filename)
-        kwargs = (; time_stepping=time_stepping, model_const_kwargs...)
-        model = PrimitiveDryModel(spectral_grid; kwargs...)
-    else
-        fdic = HeldSuarezFDIC((; run_folder=ens.memlist[Nmem].fdic.dirout, 
-        model = PrimitiveDryModel(
-                                  spectral_grid; 
-                                  time_stepping=time_stepping,
-                                  model_const_kwargs..., 
-                                  initial_conditions=StartFromFile(; run_folder=ens.memlist[Nmem].dirout, filename="restart.jld2")
-                                 )
-    end
-    model.output.output_dt = Second(hspar.dt_output_seconds)
+    model = PrimitiveDryModel(spectral_grid; model_const_kwargs..., icargs...)
+
+    @infiltrate
+    model.output.interval = Second(hspar.dt_output_seconds)
     model.output.overwrite = true
-    model.output.path = ens.dirout
+    model.output.path = ens.rootdir
     model.output.run_prefix = "mem"
-    model.output.run_number = size(ens) + 1
+    model.output.run_number = Nmem + 1
     init_time = dspar.init_time + (Nmem == 0 ? 0 : ens.memlist[Nmem].init_time+ens.memlist[Nmem].duration) 
     sim = initialize!(model; time=time_origin(hspar) + model.output.output_dt * init_time)
     run!(sim, period=model.output.output_dt*dspar.chunk_duration[], output=true)
-    newmem = EnsembleMember(init_time, dspar.chunk_duration[], dirout, fdic)
+    newmem = EnsembleMember(init_time, dspar.chunk_duration[], fdic)
     push!(ens.memlist, newmem)
 end
 
@@ -178,7 +169,7 @@ end
 function main()
     #pert_wavenumber_mer, pert_wavenumber_zon = kpert, kpert
     todo = Dict{String,Bool}(
-                             "DS" =>              0,
+                             "DS" =>              1,
                              "branch" =>          0,
                             )
 
@@ -186,7 +177,7 @@ function main()
     mkpath(rootdir)
     NF = Float32
     TT = Int64
-    hspar = HeldSuarezParams{NF}(dir)
+    hspar = HeldSuarezParams{NF}()
     ens = Ensemble(TT, rootdir)
     scores = HeldSuarezDSScorecard(Int64(0))
     dspar = DSParams{TT}(2*4, 20*4) # start 2 days after the time origin, and run each chunk for 20 days 
