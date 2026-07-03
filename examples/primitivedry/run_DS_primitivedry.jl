@@ -41,6 +41,16 @@ struct Ensemble{TT<:Integer}
     end
 end
 
+function read_ensemble_scores(rootdir::String)
+    ens = jldopen(joinpath(rootdir, "ensemble.jld2"), "r") do f
+        return f["ens"] # TODO maybe serialize 
+    end
+    scores = jldopen(joinpath(rootdir, "scorecard.jld2"), "r") do f
+        return f["scores"] # TODO maybe serialize 
+    end
+    return ens, scores
+end
+
 function write_ensemble(ens::Ensemble, rootdir::String)
     jldopen(joinpath(rootdir, "ensemble.jld2"), "w") do f
         f["ens"] = ens # TODO maybe serialize 
@@ -83,7 +93,7 @@ struct HeldSuarezFDIC{NF<:Real} <: AbstractMemberFDIC
     history_filename::String
 end
 function get_run_filepath(fdic::HeldSuarezFDIC)
-    return joinpath(fdic.output_dirpath, @sprintf("%s%s%d", fdic.run_prefix, fdic.id, fdic.run_number))
+    return joinpath(fdic.output_dirpath, @sprintf("%s%s_%d", fdic.run_prefix, fdic.id, fdic.run_number))
 end
 function netcdf_output_args(fdic::HeldSuarezFDIC)
     return (;
@@ -154,7 +164,7 @@ function extend_ensemble!(ens::Ensemble, scores::HeldSuarezDSScorecard, dspar::D
     taproot = s->joinpath(ens.rootdir, s)
     Nmem = size(ens)
     # all filenames should be relative to the ens.rootdir path 
-    init_cond_filepath = Nmem==0 ? nothing : joinpath(get_run_filepath(ens.memlist[Nmem].fdic), "restart.jld2")
+    init_cond_filepath = Nmem==0 ? nothing : get_run_filepath(ens.memlist[Nmem].fdic)
     fdic = HeldSuarezFDIC{NF}(
                               init_cond_filepath,
                               taproot("traj"),
@@ -164,7 +174,7 @@ function extend_ensemble!(ens::Ensemble, scores::HeldSuarezDSScorecard, dspar::D
                               NF(0), 
                               "history.nc",
                              )
-    icargs = Nmem==0 ? (;) : (; initial_conditions=StartFromFile(; run_folder=joinpath(get_run_filepath(ens.memlist[Nmem].fdic), "restart.jld2")))
+    icargs = Nmem==0 ? (;) : (; initial_conditions=StartFromFile(; run_folder=get_run_filepath(ens.memlist[Nmem].fdic)))
 
     model = PrimitiveDryModel(spectral_grid; model_const_kwargs..., icargs...)
 
@@ -217,20 +227,26 @@ function main()
                              "branch" =>          0,
                             )
 
+    overwrite = false 
+
     rootdir = joinpath("/net/scratch/jfinkel/resemble/primitivedry","2026-07-03","1","DS")
     mkpath(rootdir)
     NF = Float32
     TT = Int64
     hspar = HeldSuarezParams{NF}()
-    ens = Ensemble(TT, rootdir)
-    scores = HeldSuarezDSScorecard(Int64(0))
+    if isfile(joinpath(rootdir, "ensemble.jld2")) && (!overwrite)
+        ens,scores = read_ensemble_scores(rootdir)
+    else
+        ens = Ensemble(TT, rootdir)
+        scores = HeldSuarezDSScorecard(Int64(0))
+    end
     dspar = DSParams{TT}(2*4, 20*4) # start 2 days after the time origin, and run each chunk for 20 days 
 
 
 
     # -------------------- DS ----------------------------------
     if todo["DS"]
-        while size(ens) < 3
+        while size(ens) < 12
             extend_ensemble!(ens, scores, dspar, hspar)
         end
     end
