@@ -1,4 +1,3 @@
-
 # Attempt to reproduce the results of Williams 1978
 using SpeedyWeather, RingGrids, SpeedyTransforms, UnicodePlots, LowerTriangularArrays
 import NCDatasets as NC
@@ -74,11 +73,30 @@ function write_scorecard(scores::AbstractScorecard, rootdir::String)
 end
 
 struct HeldSuarezFDIC{NF<:Real} <: AbstractMemberFDIC
-    init_cond_file::Union{Nothing,String} # filename to restart from or 
+    # For files, "<file,dir>path" means with respect to ens.root. "<file,dir>" is just the bare filename 
+    init_cond_filepath::Union{Nothing,String} # filename to restart from or 
+    output_dirpath::String # also contains other ensemble members
+    run_prefix::String
+    id::String
+    run_number::Int64
     pert::NF # TODO make this more sophisticated
-    run_folder::String
-    term_cond_file::String
+    history_filename::String
 end
+function get_run_filepath(fdic::HeldSuarezFDIC)
+    return joinpath(fdic.output_dirpath, @sprintf("%s%s%d", fdic.run_prefix, fdic.id, fdic.run_number))
+end
+function netcdf_output_args(fdic::HeldSuarezFDIC)
+    return (;
+            output = true,
+            path = fdic.output_dirpath, 
+            run_prefix = fdic.run_prefix,
+            id = fdic.id,
+            run_number = fdic.run_number,
+            run_digits = 1 + floor(Int, log10(fdic.run_number))
+           )
+end
+
+            
 
 
 # -------- For the Held-Suarez SpeedyWeather model -----------
@@ -135,22 +153,31 @@ function extend_ensemble!(ens::Ensemble, scores::HeldSuarezDSScorecard, dspar::D
     # If no members yet, warm-start 
     taproot = s->joinpath(ens.rootdir, s)
     Nmem = size(ens)
-    run_folder = "runs"
-    term_cond_file = joinpath("runs",@sprintf("mem_%04d", Nmem+1),"restart.jld2")
-    pert = NF(0.0)
-    fdic = HeldSuarezFDIC{NF}(Nmem==0 ? nothing : taproot(ens.memlist[Nmem].fdic.term_cond_file)),
-    icargs = (Nmem==0 ? (;) : (; initial_conditions=StartFromFile(; run_folder=taproot(fdic.run_folder), filename=fdic.term_cond_file)))
+    # all filenames should be relative to the ens.rootdir path 
+    init_cond_filepath = Nmem==0 ? nothing : joinpath(get_run_filepath(ens.memlist[Nmem].fdic), "restart.jld2")
+    fdic = HeldSuarezFDIC{NF}(
+                              init_cond_filepath,
+                              taproot("traj"),
+                              "mem",
+                              "",
+                              Nmem+1,
+                              NF(0), 
+                              "history.nc",
+                             )
+    icargs = Nmem==0 ? (;) : (; initial_conditions=StartFromFile(; run_folder=joinpath(get_run_filepath(ens.memlist[Nmem].fdic), "restart.jld2")))
 
     model = PrimitiveDryModel(spectral_grid; model_const_kwargs..., icargs...)
 
     model.output.interval = Second(hspar.dt_output_seconds)
     model.output.overwrite = true
-    model.output.path = ens.rootdir
-    model.output.run_prefix = "mem"
-    model.output.run_number = Nmem + 1
+    model.output.path = fdic.output_dirpath
+    model.output.run_prefix = fdic.run_prefix
+    model.output.run_number = fdic.run_number
+    model.output.run_digits = 1 + floor(Int, log10(fdic.run_number))
     init_time = dspar.init_time + (Nmem == 0 ? 0 : ens.memlist[Nmem].init_time+ens.memlist[Nmem].duration) 
+    mkpath(fdic.output_dirpath)
     sim = initialize!(model; time=time_origin(hspar) + model.output.interval * init_time)
-    run!(sim, period=model.output.interval*dspar.chunk_duration[], output=true)
+    run!(sim; period=model.output.interval*dspar.chunk_duration[], output=true)
 
     # Update all the databases 
     newmem = EnsembleMember(init_time, dspar.chunk_duration[], fdic)
@@ -190,7 +217,7 @@ function main()
                              "branch" =>          0,
                             )
 
-    rootdir = joinpath("/net/scratch/jfinkel/resemble/primitivedry","2026-07-01","1","DS")
+    rootdir = joinpath("/net/scratch/jfinkel/resemble/primitivedry","2026-07-03","1","DS")
     mkpath(rootdir)
     NF = Float32
     TT = Int64
