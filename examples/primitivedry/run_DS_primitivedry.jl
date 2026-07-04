@@ -57,7 +57,7 @@ function write_ensemble(ens::Ensemble, rootdir::String)
     end
 end
 
-function size(ens::Ensemble); return length(ens.memlist); end # overloads the size method
+function ensssize(ens::Ensemble); return length(ens.memlist); end # overloads the size method
 
 function extend_ensemble!(ens::Ensemble, scores::AbstractScorecard, algpar::AbstractAlgoParams, physpar::AbstractPhysicsParams)
     return error("Every subtype of Ensemble needs a function extend_ensemble!")
@@ -135,6 +135,43 @@ function time_origin(hspar::HeldSuarezParams)
     return DateTime(hspar.origin_year, hspar.origin_month, hspar.origin_day)
 end
 
+function slice(ds::NC.NCDataset, vblname::String, dimsel::Dict{String,<:Integer}; dimorderout::Union{Nothing,Vector{String}}=nothing)
+    idx = [1:ds.dim[dimname] for dimname=dimnames(ds[vblname])]
+    for (dimname,dimval) in dimsel
+        i_dim = findfirst(==(dimname), dimnames(ds[vblname]))
+        idx[i_dim] = dimval:dimval
+    end
+    dssliced = ds[vblname][idx...]
+    if !isnothing(dimorderout)
+        # permute the dimensions to match the requested shape 
+        perm = collect(1:length(idx))
+        for (i_dim,dimname) in enumerate(dimorderout)
+            perm[i_dim] = findfirst(==(dimname), dimnames(ds[vblname]))
+        end
+        dssliced = permutedims(dssliced, perm)
+    end
+    return dssliced
+end
+    
+
+
+
+function plot_surftemp_map(historyfile::String)
+    surftemp,lons,lats = nc.NCDataset(historyfile,"r") do ds
+        surftemp = slice(ds, "temp", Dict("layer"=>i_layer,"time"=>1); dimorderout=("lon","lat"))
+        lons = ds["lon"][:]
+        lats = ds["lats"][:]
+        return surftemp,lons,lats
+    end
+    fig = Figure(size=(400,300))
+    lout = fig[1,1] = GridLayout()
+    ax = Axis(lout[1,1], xlabel="Longitude", ylabel="Latitude", title="Surface temperature")
+    heatmap!(lout, lons, lats, surftemp; cmap=:coolwarm)
+end
+
+
+
+
 function extend_ensemble!(ens::Ensemble, scores::HeldSuarezDSScorecard, dspar::DSParams{TT}, hspar::HeldSuarezParams{NF}) where {TT<:Integer,NF<:Real}
     # Collect the arguments the remain unchanged 
     spectral_grid = SpectralGrid(trunc=hspar.trunc, nlayers=hspar.nlayers, Grid=FullGaussianGrid, dealiasing=3)
@@ -162,7 +199,7 @@ function extend_ensemble!(ens::Ensemble, scores::HeldSuarezDSScorecard, dspar::D
                          )
     # If no members yet, warm-start 
     taproot = s->joinpath(ens.rootdir, s)
-    Nmem = size(ens)
+    Nmem = enssize(ens)
     # all filenames should be relative to the ens.rootdir path 
     init_cond_filepath = Nmem==0 ? nothing : get_run_filepath(ens.memlist[Nmem].fdic)
     fdic = HeldSuarezFDIC{NF}(
@@ -194,6 +231,7 @@ function extend_ensemble!(ens::Ensemble, scores::HeldSuarezDSScorecard, dspar::D
     push!(ens.memlist, newmem)
     Graphs.add_vertex!(ens.famtree)
     Graphs.add_edge!(ens.famtree, Nmem, Nmem+1)
+    scores.Nmem += 1
 
     write_ensemble(ens, ens.rootdir)
     write_scorecard(scores, ens.rootdir)
@@ -246,7 +284,7 @@ function main()
 
     # -------------------- DS ----------------------------------
     if todo["DS"]
-        while size(ens) < 12
+        while enssize(ens) < 12
             extend_ensemble!(ens, scores, dspar, hspar)
         end
     end
