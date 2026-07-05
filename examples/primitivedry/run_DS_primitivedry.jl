@@ -7,6 +7,7 @@ using Printf: @sprintf
 using Statistics: mean
 import Random
 using Infiltrator: @infiltrate
+using CairoMakie
 
 include("configs_primitivedry.jl")
 include("iofuns.jl")
@@ -57,7 +58,7 @@ function write_ensemble(ens::Ensemble, rootdir::String)
     end
 end
 
-function ensssize(ens::Ensemble); return length(ens.memlist); end # overloads the size method
+function enssize(ens::Ensemble); return length(ens.memlist); end # overloads the size method
 
 function extend_ensemble!(ens::Ensemble, scores::AbstractScorecard, algpar::AbstractAlgoParams, physpar::AbstractPhysicsParams)
     return error("Every subtype of Ensemble needs a function extend_ensemble!")
@@ -136,9 +137,10 @@ function time_origin(hspar::HeldSuarezParams)
 end
 
 function slice(ds::NC.NCDataset, vblname::String, dimsel::Dict{String,<:Integer}; dimorderout::Union{Nothing,Vector{String}}=nothing)
-    idx = [1:ds.dim[dimname] for dimname=dimnames(ds[vblname])]
+    # TOOD drop singleton dimensions optionally 
+    idx = [1:ds.dim[dimname] for dimname=NC.dimnames(ds[vblname])]
     for (dimname,dimval) in dimsel
-        i_dim = findfirst(==(dimname), dimnames(ds[vblname]))
+        i_dim = findfirst(==(dimname), NC.dimnames(ds[vblname]))
         idx[i_dim] = dimval:dimval
     end
     dssliced = ds[vblname][idx...]
@@ -146,7 +148,7 @@ function slice(ds::NC.NCDataset, vblname::String, dimsel::Dict{String,<:Integer}
         # permute the dimensions to match the requested shape 
         perm = collect(1:length(idx))
         for (i_dim,dimname) in enumerate(dimorderout)
-            perm[i_dim] = findfirst(==(dimname), dimnames(ds[vblname]))
+            perm[i_dim] = findfirst(==(dimname), NC.dimnames(ds[vblname]))
         end
         dssliced = permutedims(dssliced, perm)
     end
@@ -156,17 +158,19 @@ end
 
 
 
-function plot_surftemp_map(historyfile::String)
-    surftemp,lons,lats = nc.NCDataset(historyfile,"r") do ds
-        surftemp = slice(ds, "temp", Dict("layer"=>i_layer,"time"=>1); dimorderout=("lon","lat"))
+function plot_surftemp_map(historyfile::String, imgfile::String)
+    surftemp,lons,lats = NC.NCDataset(historyfile,"r") do ds
+        i_layer = ds.dim["layer"] # very last layer 
+        surftemp = slice(ds, "temp", Dict("layer"=>i_layer,"time"=>1); dimorderout=["lon","lat"])
         lons = ds["lon"][:]
-        lats = ds["lats"][:]
+        lats = ds["lat"][:]
         return surftemp,lons,lats
     end
     fig = Figure(size=(400,300))
     lout = fig[1,1] = GridLayout()
     ax = Axis(lout[1,1], xlabel="Longitude", ylabel="Latitude", title="Surface temperature")
-    heatmap!(lout, lons, lats, surftemp; cmap=:coolwarm)
+    heatmap!(ax, lons, lats, surftemp; cmap=:coolwarm)
+    save(imgfile, fig)
 end
 
 
@@ -261,7 +265,8 @@ end
 function main()
     #pert_wavenumber_mer, pert_wavenumber_zon = kpert, kpert
     todo = Dict{String,Bool}(
-                             "DS" =>              1,
+                             "DS_run" =>          0,
+                             "DS_plot" =>         1,
                              "branch" =>          0,
                             )
 
@@ -269,6 +274,7 @@ function main()
 
     rootdir = joinpath("/net/scratch/jfinkel/resemble/primitivedry","2026-07-03","1","DS")
     mkpath(rootdir)
+    plotdir = joinpath(rootdir,"plot")
     NF = Float32
     TT = Int64
     hspar = HeldSuarezParams{NF}()
@@ -283,10 +289,16 @@ function main()
 
 
     # -------------------- DS ----------------------------------
-    if todo["DS"]
+    if todo["DS_run"]
         while enssize(ens) < 12
             extend_ensemble!(ens, scores, dspar, hspar)
         end
+    end
+    if todo["DS_plot"]
+        Nmem = enssize(ens)
+        mem = ens.memlist[Nmem]
+        history_file = joinpath(get_run_filepath(mem.fdic), "output.nc")
+        plot_surftemp_map(history_file, joinpath(plotdir,@sprintf("surftemp_mem%d", Nmem)))
     end
     # -------------------------------------------------------------
     #
