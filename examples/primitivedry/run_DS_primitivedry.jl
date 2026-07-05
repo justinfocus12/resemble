@@ -136,21 +136,38 @@ function time_origin(hspar::HeldSuarezParams)
     return DateTime(hspar.origin_year, hspar.origin_month, hspar.origin_day)
 end
 
-function slice(ds::NC.NCDataset, vblname::String, dimsel::Dict{String,<:Integer}; dimorderout::Union{Nothing,Vector{String}}=nothing)
-    # TOOD drop singleton dimensions optionally 
-    idx = [1:ds.dim[dimname] for dimname=NC.dimnames(ds[vblname])]
+function slice(
+        ds::NC.NCDataset, 
+        vblname::String, 
+        dimsel::Dict{String,<:Integer},
+        ; 
+        dimsout::Union{Nothing,Vector{String}}=nothing,
+        dropdims::Bool=false,
+    )
+    dimsin = NC.dimnames(ds[vblname])
+    @assert isnothing(dimsout) || length(dimsout)==length(dimsin)-length(dimsel)*dropdims
+    # TODO drop singleton dimensions optionally 
+    perm = collect(1:length(dimsin))
+    # TODO 
+    if isnothing(dimsout)
+        dimsout = dimsin
+    else
+        for (i_dim,dimname) in enumerate(dimsout)
+            perm[i_dim] = findfirst(==(dimname), dimsin)
+        end
+    end
+    idx = [1:ds.dim[dimname] for dimname=dimsin]
     for (dimname,dimval) in dimsel
-        i_dim = findfirst(==(dimname), NC.dimnames(ds[vblname]))
+        i_dim = findfirst(==(dimname), dimsin)
         idx[i_dim] = dimval:dimval
     end
-    dssliced = ds[vblname][idx...]
-    if !isnothing(dimorderout)
-        # permute the dimensions to match the requested shape 
-        perm = collect(1:length(idx))
-        for (i_dim,dimname) in enumerate(dimorderout)
-            perm[i_dim] = findfirst(==(dimname), NC.dimnames(ds[vblname]))
+    dssliced = permutedims(ds[vblname][idx...], perm)
+    if dropdims
+        idx = Vector{Union{Int64,UnitRange{Int64}}}([1:ds.dim[dimname] for dimname=dimsout])
+        for dimname in dimsel
+            idx[findfirst(==(dimname), dimsout)] = 1
         end
-        dssliced = permutedims(dssliced, perm)
+        dssliced = dssliced[idx...]
     end
     return dssliced
 end
