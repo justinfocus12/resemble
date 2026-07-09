@@ -146,28 +146,20 @@ function slice(
     )
     dimsin = NC.dimnames(ds[vblname])
     @assert isnothing(dimsout) || length(dimsout)==length(dimsin)-length(dimsel)*dropdims
-    # TODO drop singleton dimensions optionally 
-    perm = collect(1:length(dimsin))
-    # TODO 
-    if isnothing(dimsout)
-        dimsout = dimsin
-    else
-        for (i_dim,dimname) in enumerate(dimsout)
-            perm[i_dim] = findfirst(==(dimname), dimsin)
-        end
-    end
-    idx = [1:ds.dim[dimname] for dimname=dimsin]
+    idx = Vector{Union{Int64,UnitRange{Int64}}}([1:ds.dim[dimname] for dimname=dimsin])
     for (dimname,dimval) in dimsel
         i_dim = findfirst(==(dimname), dimsin)
-        idx[i_dim] = dimval:dimval
+        idx[i_dim] = dropdims ? dimval : dimval:dimval
     end
-    dssliced = permutedims(ds[vblname][idx...], perm)
-    if dropdims
-        idx = Vector{Union{Int64,UnitRange{Int64}}}([1:ds.dim[dimname] for dimname=dimsout])
-        for dimname in dimsel
-            idx[findfirst(==(dimname), dimsout)] = 1
+    dssliced = ds[vblname][idx...]
+    dimssliced = dropdims ? setdiff(dimsin, keys(dimsel)) : dimsin 
+    # permute  dimensions if necessary 
+    if !isnothing(dimsout)
+        perm = collect(1:ndims(dssliced))
+        for (i_dim,dimname) in enumerate(dimsout)
+            perm[i_dim] = findfirst(==(dimname), dimssliced)
         end
-        dssliced = dssliced[idx...]
+        dssliced = permutedims(dssliced, perm)
     end
     return dssliced
 end
@@ -178,7 +170,7 @@ end
 function plot_surftemp_map(historyfile::String, imgfile::String)
     surftemp,lons,lats = NC.NCDataset(historyfile,"r") do ds
         i_layer = ds.dim["layer"] # very last layer 
-        surftemp = slice(ds, "temp", Dict("layer"=>i_layer,"time"=>1); dimorderout=["lon","lat"])
+        surftemp = slice(ds, "temp", Dict("layer"=>i_layer,"time"=>1); dimsout=["lon","lat"], dropdims=true)
         lons = ds["lon"][:]
         lats = ds["lat"][:]
         return surftemp,lons,lats
@@ -186,7 +178,8 @@ function plot_surftemp_map(historyfile::String, imgfile::String)
     fig = Figure(size=(400,300))
     lout = fig[1,1] = GridLayout()
     ax = Axis(lout[1,1], xlabel="Longitude", ylabel="Latitude", title="Surface temperature")
-    heatmap!(ax, lons, lats, surftemp; cmap=:coolwarm)
+    heatmap!(ax, lons, lats, surftemp; colormap=:coolwarm)
+    @infiltrate
     save(imgfile, fig)
 end
 
@@ -283,7 +276,7 @@ function main()
     #pert_wavenumber_mer, pert_wavenumber_zon = kpert, kpert
     todo = Dict{String,Bool}(
                              "DS_run" =>          0,
-                             "DS_plot" =>         1,
+                             "DS_plot" =>         1, # TODO more slices of the DS 
                              "branch" =>          0,
                             )
 
@@ -292,6 +285,7 @@ function main()
     rootdir = joinpath("/net/scratch/jfinkel/resemble/primitivedry","2026-07-03","1","DS")
     mkpath(rootdir)
     plotdir = joinpath(rootdir,"plot")
+    mkpath(plotdir)
     NF = Float32
     TT = Int64
     hspar = HeldSuarezParams{NF}()
@@ -315,7 +309,7 @@ function main()
         Nmem = enssize(ens)
         mem = ens.memlist[Nmem]
         history_file = joinpath(get_run_filepath(mem.fdic), "output.nc")
-        plot_surftemp_map(history_file, joinpath(plotdir,@sprintf("surftemp_mem%d", Nmem)))
+        plot_surftemp_map(history_file, joinpath(plotdir,@sprintf("surftemp_mem%d.png", Nmem)))
     end
     # -------------------------------------------------------------
     #

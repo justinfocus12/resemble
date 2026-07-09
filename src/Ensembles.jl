@@ -1,15 +1,60 @@
-module Ensembles
+module ModAlgEns
 
+using JLD2: jldopen
 import Graphs
-
-struct EnsembleMember
-    # TODO decide whether metadaata should be part of each node, or stored separately as a list as an attribute of the Ensemble class
-    
-
-mutable struct Ensemble 
-    familytree::Graphs.SimpleDiGraphs{EnsembleMember}
+using Printf: @sprintf
+import Random
+using Infiltrator: @infiltrate
 
 
+abstract type AbstractAlgoParams end
+abstract type AbstractMemberFDIC end # forcing, directories, and initial condition
+abstract type AbstractScorecard end # performance
+abstract type AbstractPhysicsParams end # the underlying simulation 
+
+function get_timespan(fdic::AbstractMemberFDIC)
+    return error("Every subtype of AbstractMemberFDIC needs a function get_timespan to return Duration and Initial Conditions. This rule applies to fdic, which is of type $(typeof(fdic)).")
+end
+
+struct EnsembleMember{TT<:Integer}
+    # TT is the time type 
+    init_time::TT
+    duration::TT
+    fdic::AbstractMemberFDIC 
+end
+
+struct Ensemble{TT<:Integer}
+    rootdir::String
+    memlist::Vector{EnsembleMember{TT}}
+    famtree::Graphs.DiGraph
+    function Ensemble(::Type{TT}, rootdir::String) where TT<:Integer
+        memlist = Vector{EnsembleMember{TT}}([])
+        famtree = Graphs.SimpleDiGraph(0)
+        return new{TT}(rootdir, memlist, famtree)
+    end
+end
+
+function read_ensemble_scores(rootdir::String)
+    ens = jldopen(joinpath(rootdir, "ensemble.jld2"), "r") do f
+        return f["ens"] # TODO maybe serialize 
+    end
+    scores = jldopen(joinpath(rootdir, "scorecard.jld2"), "r") do f
+        return f["scores"] # TODO maybe serialize 
+    end
+    return ens, scores
+end
+
+function write_ensemble(ens::Ensemble, rootdir::String)
+    jldopen(joinpath(rootdir, "ensemble.jld2"), "w") do f
+        f["ens"] = ens # TODO maybe serialize 
+    end
+end
+
+function enssize(ens::Ensemble); return length(ens.memlist); end # overloads the size method
+
+function extend_ensemble!(ens::Ensemble, scores::AbstractScorecard, algpar::AbstractAlgoParams, physpar::AbstractPhysicsParams)
+    return error("Every subtype of Ensemble needs a function extend_ensemble!")
+end
 
 
-end # module Ensemble
+end # module ModAlgEns
