@@ -64,6 +64,9 @@ function extend_ensemble!(ens::Ensemble, scores::AbstractScorecard, algpar::Abst
     return error("Every subtype of Ensemble needs a function extend_ensemble!")
 end
 
+# ------ For convenience ---------
+const Ornt{T}=Union{T,Nothing}
+
 # ------- for the DS "algorithm" ----------------
 
 struct DSParams{TT<:Integer} <: AbstractAlgoParams
@@ -136,6 +139,18 @@ function time_origin(hspar::HeldSuarezParams)
     return DateTime(hspar.origin_year, hspar.origin_month, hspar.origin_day)
 end
 
+function slice_timeseries(NF::Type{<:Real}, dsfiles::Vector{String}, vblname::String, dimsel::Dict{String,<:Integer})
+    Vsegs = Vector{Vector{NF}}([])
+    for i = 1:length(dsfiles)
+        newslice = slice(dsfiles[i], vblname, dimsel; dimsout=["time"],dropdims=true)
+        if i>1; @assert Vsegs[i-1][end]==newslice[1]; end
+        push!(Vsegs, newslice[2:end])
+    end
+    Vconcat = reduce(vcat, Vsegs)
+    return Vconcat 
+end
+
+
 function slice(
         ds::NC.NCDataset, 
         vblname::String, 
@@ -167,7 +182,9 @@ end
 
 
 
-function plot_surftemp_map(historyfile::String, imgfile::String)
+function plot_surftemp_map(historyfile::String, imgfile::String; ax_kwargs::Ornt{NamedTuple}=nothing, hm_kwargs::Ornt{NamedTuple}=nothing)
+    if isnothing(ax_kwargs); ax_kwargs = (;); end
+    if isnothing(hm_kwargs); hm_kwargs = (;); end
     surftemp,lons,lats = NC.NCDataset(historyfile,"r") do ds
         i_layer = ds.dim["layer"] # very last layer 
         surftemp = slice(ds, "temp", Dict("layer"=>i_layer,"time"=>1); dimsout=["lon","lat"], dropdims=true)
@@ -177,11 +194,11 @@ function plot_surftemp_map(historyfile::String, imgfile::String)
     end
     fig = Figure(size=(400,300))
     lout = fig[1,1] = GridLayout()
-    ax = Axis(lout[1,1], xlabel="Longitude", ylabel="Latitude", title="Surface temperature")
-    heatmap!(ax, lons, lats, surftemp; colormap=:coolwarm)
-    @infiltrate
+    ax = Axis(lout[1,1], xlabel="Longitude", ylabel="Latitude", title="Surface temperature"; ax_kwargs...)
+    heatmap!(ax, lons, lats, surftemp; colormap=:coolwarm, hm_kwargs...)
     save(imgfile, fig)
 end
+
 
 
 
