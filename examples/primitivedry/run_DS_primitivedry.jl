@@ -82,7 +82,7 @@ Base.@kwdef struct HeldSuarezParams{NF<:Real} <: AbstractPhysicsParams
     # Time unit that multiplies timestamps in the DS 
     dt_output_seconds::Integer = 6 * 3600
     # Time unit for stepping
-    dt_at_T31_seconds::Integer = 2400
+    dt_at_T31_seconds::Integer = 300
     # time origin with respect to which the DSParams init_time is measured 
     origin_year::Integer = 2012
     origin_month::Integer = 12
@@ -92,12 +92,12 @@ function NFof(hspar::HeldSuarezParams{NF}) where NF; return NF; end
 function time_origin(hspar::HeldSuarezParams)
     return DateTime(hspar.origin_year, hspar.origin_month, hspar.origin_day)
 end
-function held_suarez_model_setup(hspar::HeldSuarezParams{NF}) where NF<:Real
+function held_suarez_model_setup(hspar::HeldSuarezParams{NF}, start_with_euler::Bool) where NF<:Real
     spectral_grid = SpectralGrid(trunc=hspar.trunc, nlayers=hspar.nlayers, Grid=FullGaussianGrid, dealiasing=3)
     spectrans = SpectralTransform(spectral_grid)
     planet = Earth(NF; daily_cycle=false, axial_tilt=0, seasonal_cycle=false, )
     orography = NoOrography(spectral_grid)
-    time_stepping = Leapfrog(spectral_grid; Δt_at_T31=Second(hspar.dt_at_T31_seconds))
+    time_stepping = Leapfrog(spectral_grid; Δt_at_T31=Second(hspar.dt_at_T31_seconds), robert_filter=NF(0), williams_filter=NF(0), start_with_euler=start_with_euler)
     model_const_kwargs = (; 
                           forcing=HeldSuarez(spectral_grid), 
                           dynamics_only=true,
@@ -251,10 +251,10 @@ end
 
 function extend_ensemble!(ens::Ensemble, scores::HeldSuarezDSScorecard, dspar::DSParams{TT}, hspar::HeldSuarezParams{NF}) where {TT<:Integer,NF<:Real}
     # Collect the arguments that remain unchanged 
-    (; spectral_grid, spectrans, planet, orography, time_stepping, model_const_kwargs) = held_suarez_model_setup(hspar)
+    Nmem = enssize(ens)
+    (; spectral_grid, spectrans, planet, orography, time_stepping, model_const_kwargs) = held_suarez_model_setup(hspar, Nmem==0)
     # If no members yet, warm-start 
     taproot = s->joinpath(ens.rootdir, s)
-    Nmem = enssize(ens)
     # all filenames should be relative to the ens.rootdir path 
     init_cond_filepath = Nmem==0 ? nothing : get_run_filepath(ens.memlist[Nmem].fdic)
     fdic = HeldSuarezFDIC{NF}(
@@ -294,21 +294,24 @@ end
 
 
 function extend_ensemble!(ens::Ensemble, scores::HeldSuarezRSTScorecard, rstpar::HeldSuarezRestartTestParams{TT}, hspar::HeldSuarezParams{NF}) where {TT<:Integer,NF<:Real}
-    (; spectral_grid, spectrans, planet, orography, time_stepping, model_const_kwargs) = held_suarez_model_setup(hspar)
-    taproot = s->joinpath(ens.rootdir, s)
     Nmem = enssize(ens)
+    restarting = (Nmem == 2)
+    (; spectral_grid, spectrans, planet, orography, time_stepping, model_const_kwargs) = held_suarez_model_setup(hspar, !restarting)
+    taproot = s->joinpath(ens.rootdir, s)
     init_cond_filepath,icargs,init_time,duration = let
         if (Nmem == 0) 
-            nothing,(;),rstpar.init_time,rstpar.chunk_durations[1]+rstpar.chunk_durations[2] 
+            nothing,(;),rstpar.init_time,sum(rstpar.chunk_durations) 
         elseif (Nmem == 1) 
             nothing,(;),rstpar.init_time,rstpar.chunk_durations[1]
-        else
+        elseif (Nmem == 2)
             (
              get_run_filepath(ens.memlist[2].fdic), 
              (; initial_conditions=StartFromFile(; run_folder=get_run_filepath(ens.memlist[Nmem].fdic))),
              rstpar.chunk_durations[1],
-             rstpar.chunk_durations[2]
+             rstpar.chunk_durations[2],
             )
+        elseif (Nmem == 3) # for the 4th, run it in two chunks with no restart 
+            nothing,(;),rstpar.init_time,sum(rstpar.chunk_durations) 
         end
     end
     fdic = HeldSuarezFDIC{NF}(
@@ -330,7 +333,19 @@ function extend_ensemble!(ens::Ensemble, scores::HeldSuarezRSTScorecard, rstpar:
     model.output.run_digits = 1 + floor(Int, log10(fdic.run_number))
     mkpath(fdic.output_dirpath)
     sim = initialize!(model; time=time_origin(hspar) + model.output.interval * init_time)
-    run!(sim; period=model.output.interval*duration, output=true)
+    if Nmem == 0
+        run!(sim; period=model.output.interval*sum(rstpar.chunk_durations), output=true)
+    elseif Nmem == 1
+        run!(sim; period=model.output.interval*rstpar.chunk_durations[1], output=true)
+    elseif Nmem == 2
+        run!(sim; period=model.output.interval*rstpar.chunk_durations[2], output=true)
+    elseif Nmem == 3
+        @infiltrate
+        run!(sim; period=model.output.interval*rstpar.chunk_durations[1], output=false)
+        @infiltrate
+        #sim.model.time_stepping.start_with_euler = false
+        run!(sim; period=model.output.interval*rstpar.chunk_durations[2], output=true)
+    end
 
     # Update all the databases 
     newmem = EnsembleMember(init_time, duration, fdic)
@@ -364,14 +379,14 @@ function test_restart()
     # Run two independent simulations of same initial conditions and same length, but splitting it into two chunks in the second simulation. Do they match? 
     # First question for design: should I make a whole new algorithm for this, or just put together two DS's? Maybe there should be a compositionality between Algorithms. 
     todo = Dict{String,Bool}(
-                             "RST_run" =>       0,
+                             "RST_run" =>       1,
                              "RST_plot" =>      1,
                             )
     NF = Float32
     TT = Int64
 
     rootdir = joinpath("/net/scratch/jfinkel/resemble/primitivedry","2026-07-11","1","RestartTest")
-    overwrite = false
+    overwrite = true
     mkpath(rootdir)
     plotdir = joinpath(rootdir,"plot")
     mkpath(plotdir)
@@ -383,10 +398,10 @@ function test_restart()
         ens = Ensemble(TT, rootdir)
         scores = HeldSuarezDSScorecard(Int64(0))
     end
-    rstpar = HeldSuarezRestartTestParams{TT}(2*4, (10*4,15*4)) # start 2 days after the time origin, and run each chunk for 20 days 
+    rstpar = HeldSuarezRestartTestParams{TT}(2*4, (1*4,2*4)) # start 2 days after the time origin, and run each chunk for 20 days 
     scores = HeldSuarezRSTScorecard(Int64(0))
     if todo["RST_run"]
-        while enssize(ens) < 3
+        while enssize(ens) < 4
             extend_ensemble!(ens, scores, rstpar, hspar)
         end
     end
@@ -397,14 +412,15 @@ function test_restart()
         historyfiles = collect(map(m->joinpath(get_run_filepath(ens.memlist[m].fdic), "output.nc"), 1:Nmem))
         temp_branch1,time_branch1 = slice_timeseries(NF, historyfiles[1:1], "temp", dimsel; use_vsel=true)
         temp_branch2,time_branch2 = slice_timeseries(NF, historyfiles[2:3], "temp", dimsel; use_vsel=true)
-        temps = hcat(temp_branch1,temp_branch2,temp_branch1.-temp_branch2)
-        times = hcat(time_branch1,time_branch2,time_branch1.-time_branch2)
-        println("t1,t2,t1-t2")
+        temp_branch3,time_branch3 = slice_timeseries(NF, historyfiles[4:4], "temp", dimsel; use_vsel=true)
+        time_branch3 = vcat(-99*ones(Integer, rstpar.chunk_durations[1]), time_branch3)
+        temp_branch3 = vcat(-99*ones(NF, rstpar.chunk_durations[1]), temp_branch3)
+        temps = hcat(temp_branch1,temp_branch2,temp_branch3)
+        times = hcat(time_branch1,time_branch2,time_branch3)
+        println("t1,t2,t3")
         display(times)
-        println("T1,T2,T1-T2")
+        println("T1,T2,T3")
         display(temps)
-        @show findfirst(temps[:,end] .!= 0)
-        @show findlast(temps[:,end] .== 0)
     end
 end
 
