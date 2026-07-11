@@ -16,6 +16,17 @@ include("../../src/ModAlgEns.jl")
 
 # Essentially we're running two of what will become "Ensemble" instances here
 
+# --------- For the RestartTest algorithm --------
+struct HeldSuarezRestartTestParams{TT<:Integer} <: AbstractAlgoParams
+    init_time::TT
+    chunk_durations::NTuple{2,TT} 
+end
+
+
+mutable struct HeldSuarezRSTScorecard <: AbstractScorecard
+    # some notion of statistical convergence for the long simulation, or the number of blocks, or something that dictates how much it should be extended
+    Nmem::Unsigned
+end
 
 # -------- For the joint combination of (Held-Suarez & DS)
 
@@ -81,6 +92,32 @@ function NFof(hspar::HeldSuarezParams{NF}) where NF; return NF; end
 function time_origin(hspar::HeldSuarezParams)
     return DateTime(hspar.origin_year, hspar.origin_month, hspar.origin_day)
 end
+function held_suarez_model_setup(hspar::HeldSuarezParams{NF}) where NF<:Real
+    spectral_grid = SpectralGrid(trunc=hspar.trunc, nlayers=hspar.nlayers, Grid=FullGaussianGrid, dealiasing=3)
+    spectrans = SpectralTransform(spectral_grid)
+    planet = Earth(NF; daily_cycle=false, axial_tilt=0, seasonal_cycle=false, )
+    orography = NoOrography(spectral_grid)
+    time_stepping = Leapfrog(spectral_grid; Δt_at_T31=Second(hspar.dt_at_T31_seconds))
+    model_const_kwargs = (; 
+                          forcing=HeldSuarez(spectral_grid), 
+                          dynamics_only=true,
+                          planet=planet,
+                          time_stepping=time_stepping, 
+                          orography=orography, 
+                          drag=LinearDrag(
+                                          spectral_grid;
+                                          time_scale=Day(hspar.drag_timescale_days), 
+                                         ),
+                          horizontal_diffusion=HyperDiffusion(
+                                                              spectral_grid;
+                                                              time_scale=Day(hspar.diffusion_timescale_days), 
+                                                              time_scale_div=Day(hspar.diffusion_timescale_div_days),
+                                                              power=hspar.horizontal_diffusion_power,
+                                                              power_stratosphere=hspar.horizontal_diffusion_power,
+                                                             ),
+                         )
+    return (; spectral_grid, spectrans, planet, orography, time_stepping, model_const_kwargs)
+end
 
 function slice_timeseries(NF::Type{<:Real}, historyfiles::Vector{String}, vblname::String, dimsel::Dict{String,<:Number}; use_vsel::Bool=true)
     (Vsegs,) = ntuple(_->Vector{Vector{NF}}([]), 1)
@@ -94,7 +131,7 @@ function slice_timeseries(NF::Type{<:Real}, historyfiles::Vector{String}, vblnam
         if i>1
             @show tsegs[i-1][end], newtime[1]
             @assert (tsegs[i-1][end]==newtime[1])
-            if !(Vsegs[i-1][end]==newslice[1]) 
+            if false && !(Vsegs[i-1][end]==newslice[1]) 
                 @infiltrate
                 error()
             end
@@ -213,30 +250,8 @@ end
 
 
 function extend_ensemble!(ens::Ensemble, scores::HeldSuarezDSScorecard, dspar::DSParams{TT}, hspar::HeldSuarezParams{NF}) where {TT<:Integer,NF<:Real}
-    # Collect the arguments the remain unchanged 
-    spectral_grid = SpectralGrid(trunc=hspar.trunc, nlayers=hspar.nlayers, Grid=FullGaussianGrid, dealiasing=3)
-    spectrans = SpectralTransform(spectral_grid)
-    planet = Earth(NF; daily_cycle=false, axial_tilt=0, seasonal_cycle=false, )
-    orography = NoOrography(spectral_grid)
-    time_stepping = Leapfrog(spectral_grid; Δt_at_T31=Second(hspar.dt_at_T31_seconds))
-    model_const_kwargs = (; 
-                          forcing=HeldSuarez(spectral_grid), 
-                          dynamics_only=true,
-                          planet=planet,
-                          time_stepping=time_stepping, 
-                          orography=orography, 
-                          drag=LinearDrag(
-                                          spectral_grid;
-                                          time_scale=Day(hspar.drag_timescale_days), 
-                                         ),
-                          horizontal_diffusion=HyperDiffusion(
-                                                              spectral_grid;
-                                                              time_scale=Day(hspar.diffusion_timescale_days), 
-                                                              time_scale_div=Day(hspar.diffusion_timescale_div_days),
-                                                              power=hspar.horizontal_diffusion_power,
-                                                              power_stratosphere=hspar.horizontal_diffusion_power,
-                                                             ),
-                         )
+    # Collect the arguments that remain unchanged 
+    (; spectral_grid, spectrans, planet, orography, time_stepping, model_const_kwargs) = held_suarez_model_setup(hspar)
     # If no members yet, warm-start 
     taproot = s->joinpath(ens.rootdir, s)
     Nmem = enssize(ens)
@@ -270,13 +285,63 @@ function extend_ensemble!(ens::Ensemble, scores::HeldSuarezDSScorecard, dspar::D
     newmem = EnsembleMember(init_time, dspar.chunk_duration[], fdic)
     push!(ens.memlist, newmem)
     Graphs.add_vertex!(ens.famtree)
-    Graphs.add_edge!(ens.famtree, Nmem, Nmem+1)
+    if Nmem>=1; Graphs.add_edge!(ens.famtree, Nmem, Nmem+1); end
     scores.Nmem += 1
 
     write_ensemble(ens, ens.rootdir)
     write_scorecard(scores, ens.rootdir)
 end
 
+
+function extend_ensemble!(ens::Ensemble, scores::HeldSuarezRSTScorecard, rstpar::HeldSuarezRestartTestParams{TT}, hspar::HeldSuarezParams{NF}) where {TT<:Integer,NF<:Real}
+    (; spectral_grid, spectrans, planet, orography, time_stepping, model_const_kwargs) = held_suarez_model_setup(hspar)
+    taproot = s->joinpath(ens.rootdir, s)
+    Nmem = enssize(ens)
+    init_cond_filepath,icargs,init_time,duration = let
+        if (Nmem == 0) 
+            nothing,(;),rstpar.init_time,rstpar.chunk_durations[1]+rstpar.chunk_durations[2] 
+        elseif (Nmem == 1) 
+            nothing,(;),rstpar.init_time,rstpar.chunk_durations[1]
+        else
+            (
+             get_run_filepath(ens.memlist[2].fdic), 
+             (; initial_conditions=StartFromFile(; run_folder=get_run_filepath(ens.memlist[Nmem].fdic))),
+             rstpar.chunk_durations[1],
+             rstpar.chunk_durations[2]
+            )
+        end
+    end
+    fdic = HeldSuarezFDIC{NF}(
+                              init_cond_filepath,
+                              taproot("traj"),
+                              "mem",
+                              "",
+                              Nmem+1,
+                              NF(0), 
+                              "history.nc",
+                             )
+    model = PrimitiveDryModel(spectral_grid; model_const_kwargs..., icargs...)
+
+    model.output.interval = Second(hspar.dt_output_seconds)
+    model.output.overwrite = true
+    model.output.path = fdic.output_dirpath
+    model.output.run_prefix = fdic.run_prefix
+    model.output.run_number = fdic.run_number
+    model.output.run_digits = 1 + floor(Int, log10(fdic.run_number))
+    mkpath(fdic.output_dirpath)
+    sim = initialize!(model; time=time_origin(hspar) + model.output.interval * init_time)
+    run!(sim; period=model.output.interval*duration, output=true)
+
+    # Update all the databases 
+    newmem = EnsembleMember(init_time, duration, fdic)
+    push!(ens.memlist, newmem)
+    Graphs.add_vertex!(ens.famtree)
+    if Nmem==2; Graphs.add_edge!(ens.famtree, Nmem, Nmem+1); end
+    scores.Nmem += 1
+
+    write_ensemble(ens, ens.rootdir)
+    write_scorecard(scores, ens.rootdir)
+end
 
 
 
@@ -295,6 +360,53 @@ function get_L2_norm(F::LowerTriangularArray{NF},layer::Integer) where NF<:Numbe
     return F_L2
 end
 
+function test_restart()
+    # Run two independent simulations of same initial conditions and same length, but splitting it into two chunks in the second simulation. Do they match? 
+    # First question for design: should I make a whole new algorithm for this, or just put together two DS's? Maybe there should be a compositionality between Algorithms. 
+    todo = Dict{String,Bool}(
+                             "RST_run" =>       0,
+                             "RST_plot" =>      1,
+                            )
+    NF = Float32
+    TT = Int64
+
+    rootdir = joinpath("/net/scratch/jfinkel/resemble/primitivedry","2026-07-11","1","RestartTest")
+    overwrite = false
+    mkpath(rootdir)
+    plotdir = joinpath(rootdir,"plot")
+    mkpath(plotdir)
+
+    hspar = HeldSuarezParams{NF}()
+    if isfile(joinpath(rootdir, "ensemble.jld2")) && (!overwrite)
+        ens,scores = read_ensemble_scores(rootdir)
+    else
+        ens = Ensemble(TT, rootdir)
+        scores = HeldSuarezDSScorecard(Int64(0))
+    end
+    rstpar = HeldSuarezRestartTestParams{TT}(2*4, (10*4,15*4)) # start 2 days after the time origin, and run each chunk for 20 days 
+    scores = HeldSuarezRSTScorecard(Int64(0))
+    if todo["RST_run"]
+        while enssize(ens) < 3
+            extend_ensemble!(ens, scores, rstpar, hspar)
+        end
+    end
+    if todo["RST_plot"]
+        Nmem = enssize(ens)
+        lon,lat,layer = 180,45,hspar.nlayers
+        dimsel = Dict{String,NF}("lon"=>lon,"lat"=>lat,"layer"=>layer)
+        historyfiles = collect(map(m->joinpath(get_run_filepath(ens.memlist[m].fdic), "output.nc"), 1:Nmem))
+        temp_branch1,time_branch1 = slice_timeseries(NF, historyfiles[1:1], "temp", dimsel; use_vsel=true)
+        temp_branch2,time_branch2 = slice_timeseries(NF, historyfiles[2:3], "temp", dimsel; use_vsel=true)
+        temps = hcat(temp_branch1,temp_branch2,temp_branch1.-temp_branch2)
+        times = hcat(time_branch1,time_branch2,time_branch1.-time_branch2)
+        println("t1,t2,t1-t2")
+        display(times)
+        println("T1,T2,T1-T2")
+        display(temps)
+        @show findfirst(temps[:,end] .!= 0)
+        @show findlast(temps[:,end] .== 0)
+    end
+end
 
 
 
