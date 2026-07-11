@@ -4,75 +4,18 @@ import NCDatasets as NC
 using JLD2: jldopen
 import Graphs
 using Printf: @sprintf
-using Statistics: mean
+using Statistics: mean, quantile
 import Random
 using Infiltrator: @infiltrate
 using CairoMakie
+import Dates
 
-include("configs_primitivedry.jl")
-include("iofuns.jl")
+include("../../src/ModAlgEns.jl")
+
+#using .ModAlgEns
 
 # Essentially we're running two of what will become "Ensemble" instances here
 
-# --------- To go in a higher-level generic class method ----
-abstract type AbstractAlgoParams end
-abstract type AbstractMemberFDIC end # forcing, directories, and initial condition
-abstract type AbstractScorecard end # performance
-abstract type AbstractPhysicsParams end # the underlying simulation 
-
-function get_timespan(fdic::AbstractMemberFDIC)
-    return error("Every subtype of AbstractMemberFDIC needs a function get_timespan to return Duration and Initial Conditions. This rule applies to fdic, which is of type $(typeof(fdic)).")
-end
-
-struct EnsembleMember{TT<:Integer}
-    # TT is the time type 
-    init_time::TT
-    duration::TT
-    fdic::AbstractMemberFDIC 
-end
-
-struct Ensemble{TT<:Integer}
-    rootdir::String
-    memlist::Vector{EnsembleMember{TT}}
-    famtree::Graphs.DiGraph
-    function Ensemble(::Type{TT}, rootdir::String) where TT<:Integer
-        memlist = Vector{EnsembleMember{TT}}([])
-        famtree = Graphs.SimpleDiGraph(0)
-        return new{TT}(rootdir, memlist, famtree)
-    end
-end
-
-function read_ensemble_scores(rootdir::String)
-    ens = jldopen(joinpath(rootdir, "ensemble.jld2"), "r") do f
-        return f["ens"] # TODO maybe serialize 
-    end
-    scores = jldopen(joinpath(rootdir, "scorecard.jld2"), "r") do f
-        return f["scores"] # TODO maybe serialize 
-    end
-    return ens, scores
-end
-
-function write_ensemble(ens::Ensemble, rootdir::String)
-    jldopen(joinpath(rootdir, "ensemble.jld2"), "w") do f
-        f["ens"] = ens # TODO maybe serialize 
-    end
-end
-
-function enssize(ens::Ensemble); return length(ens.memlist); end # overloads the size method
-
-function extend_ensemble!(ens::Ensemble, scores::AbstractScorecard, algpar::AbstractAlgoParams, physpar::AbstractPhysicsParams)
-    return error("Every subtype of Ensemble needs a function extend_ensemble!")
-end
-
-# ------ For convenience ---------
-const Ornt{T}=Union{T,Nothing}
-
-# ------- for the DS "algorithm" ----------------
-
-struct DSParams{TT<:Integer} <: AbstractAlgoParams
-    init_time::TT
-    chunk_duration::Ref{TT} # units in quarter-days. total length of trajectory wll be duration+1
-end
 
 # -------- For the joint combination of (Held-Suarez & DS)
 
@@ -139,35 +82,64 @@ function time_origin(hspar::HeldSuarezParams)
     return DateTime(hspar.origin_year, hspar.origin_month, hspar.origin_day)
 end
 
-function slice_timeseries(NF::Type{<:Real}, dsfiles::Vector{String}, vblname::String, dimsel::Dict{String,<:Integer})
-    Vsegs = Vector{Vector{NF}}([])
-    for i = 1:length(dsfiles)
-        newslice = slice(dsfiles[i], vblname, dimsel; dimsout=["time"],dropdims=true)
-        if i>1; @assert Vsegs[i-1][end]==newslice[1]; end
+function slice_timeseries(NF::Type{<:Real}, historyfiles::Vector{String}, vblname::String, dimsel::Dict{String,<:Number}; use_vsel::Bool=true)
+    (Vsegs,) = ntuple(_->Vector{Vector{NF}}([]), 1)
+    tsegs = Vector{Vector{DateTime}}([])
+    for (i,dsfile) in enumerate(historyfiles)
+        newslice,newtime = NC.NCDataset(dsfile,"r") do ds
+            newslice = (use_vsel ? vsel : isel)(ds, vblname, dimsel; dimsout=["time"], dropdims=true)
+            newtime = Array(ds["time"])
+            return (newslice,newtime)
+        end
+        if i>1
+            @show tsegs[i-1][end], newtime[1]
+            @assert (tsegs[i-1][end]==newtime[1])
+            if !(Vsegs[i-1][end]==newslice[1]) 
+                @infiltrate
+                error()
+            end
+        end
         push!(Vsegs, newslice[2:end])
+        push!(tsegs, newtime[2:end])
     end
     Vconcat = reduce(vcat, Vsegs)
-    return Vconcat 
+    tconcat = reduce(vcat, tsegs)
+    return Vconcat, tconcat
+end
+
+function vsel(
+        ds::NC.NCDataset, 
+        vblname::String, 
+        dimsel::Dict{String,NF},
+        ; 
+        dimsout::Union{Nothing,Vector{String}}=nothing,
+        dropdims::Bool=false,
+    ) where NF<:Real
+    dimisel = Dict{String,Integer}()
+    for (key,val) in dimsel
+        dimisel[key] = argmin(abs.(ds[key] .- dimsel[key]))
+    end
+    return isel(ds, vblname, dimisel; dimsout=dimsout, dropdims=dropdims)
 end
 
 
-function slice(
+function isel(
         ds::NC.NCDataset, 
         vblname::String, 
-        dimsel::Dict{String,<:Integer},
+        dimisel::Dict{String,<:Integer},
         ; 
         dimsout::Union{Nothing,Vector{String}}=nothing,
         dropdims::Bool=false,
     )
     dimsin = NC.dimnames(ds[vblname])
-    @assert isnothing(dimsout) || length(dimsout)==length(dimsin)-length(dimsel)*dropdims
+    @assert isnothing(dimsout) || length(dimsout)==length(dimsin)-length(dimisel)*dropdims
     idx = Vector{Union{Int64,UnitRange{Int64}}}([1:ds.dim[dimname] for dimname=dimsin])
-    for (dimname,dimval) in dimsel
+    for (dimname,dimval) in dimisel
         i_dim = findfirst(==(dimname), dimsin)
         idx[i_dim] = dropdims ? dimval : dimval:dimval
     end
     dssliced = ds[vblname][idx...]
-    dimssliced = dropdims ? setdiff(dimsin, keys(dimsel)) : dimsin 
+    dimssliced = dropdims ? setdiff(dimsin, keys(dimisel)) : dimsin 
     # permute  dimensions if necessary 
     if !isnothing(dimsout)
         perm = collect(1:ndims(dssliced))
@@ -187,7 +159,7 @@ function plot_surftemp_map(historyfile::String, imgfile::String; ax_kwargs::Ornt
     if isnothing(hm_kwargs); hm_kwargs = (;); end
     surftemp,lons,lats = NC.NCDataset(historyfile,"r") do ds
         i_layer = ds.dim["layer"] # very last layer 
-        surftemp = slice(ds, "temp", Dict("layer"=>i_layer,"time"=>1); dimsout=["lon","lat"], dropdims=true)
+        surftemp = isel(ds, "temp", Dict("layer"=>i_layer,"time"=>1); dimsout=["lon","lat"], dropdims=true)
         lons = ds["lon"][:]
         lats = ds["lat"][:]
         return surftemp,lons,lats
@@ -198,6 +170,43 @@ function plot_surftemp_map(historyfile::String, imgfile::String; ax_kwargs::Ornt
     heatmap!(ax, lons, lats, surftemp; colormap=:coolwarm, hm_kwargs...)
     save(imgfile, fig)
 end
+
+function plot_surftemp_timeseries(nlayers::Integer, lat::NF, lon::NF, historyfiles::Vector{String}, imgfile::String; ax_kwargs::Ornt{NamedTuple}=nothing, hm_kwargs::Ornt{NamedTuple}=nothing) where NF<:Real
+    if isnothing(ax_kwargs); ax_kwargs = (;); end
+    if isnothing(hm_kwargs); hm_kwargs = (;); end
+    temphist,thist = slice_timeseries(NF, historyfiles, "temp", Dict{String,NF}("layer"=>nlayers, "lon"=>180, "lat"=>45); use_vsel=true)
+    plot_timeseries_ccdf(temphist, thist, imgfile; tspan_plot=(thist[end]-Day(30), thist[end]))
+end
+
+
+function plot_timeseries_ccdf(us::Vector{<:Real}, ts::Vector{DateTime}, imgfile::String; tspan_plot::Ornt{NTuple{2,DateTime}}, ax_kwargs::Ornt{NamedTuple}=nothing)
+    # String together timeseries from all the given files 
+    # Plot a timeseries of surface temperature over a patch (later modify to adjust area averages)
+    # plot CCDF of it 
+    # To be used later for boosting illustrations 
+    # histogram 
+    umin,umax = extrema(us)
+    if isnthing(tspan_plot)
+        tspan_plot = (ts[1],ts[end])
+    end
+    tidx_plot = findfirst(ts .>= tspan_plot[1]-Day(1)):findlast(ts .<= tspan_plot[end]+Day(1)) 
+    binlos = collect(range(umin, umax; length=31)[1:end-1])
+    ccdf = mean(us .> binlos'; dims=1)[1,:]
+    ccdfmin,ccdfmax = minimum(filter(>(0), ccdf)), maximum(ccdf)
+    ts_day = (ts .- ts[1])./Dates.Day(1)
+    ax1_kwargs = (; xgridvisible=false, ygridvisible=false, limits=((tspan_plot[2]-tspan_plot[1])/Dates.Day(1), (umin,umax)), xlabel=@sprintf("Time [days since %04d-%02d-%02d]", tspan_plot[1].year, tspan_plot[1].month, tspan_plot[1].hour))
+    ax2_kwargs = (; xgridvisible=false, ygridvisible=false, limits=((ccdfmin,ccdfmax),(umin,umax)), xscale=log10, xlabel="CCDF", xticklabelrotation=pi/2)
+    fig = Figure(size=(500,200))
+    lout = fig[1,1] = GridLayout()
+    ax1 = Axis(lout[1,1]; ax1_kwargs...)
+    ax2 = Axis(lout[1,2]; ax2_kwargs...)
+    lines!(ax1, ts_day[tidx_plot], us[tidx_plot]; color=:black)
+    lines!(ax2, ccdf, binlos; color=:black)
+    save(imgfile, fig)
+end
+
+
+
 
 
 
@@ -324,9 +333,12 @@ function main()
     end
     if todo["DS_plot"]
         Nmem = enssize(ens)
-        mem = ens.memlist[Nmem]
-        history_file = joinpath(get_run_filepath(mem.fdic), "output.nc")
-        plot_surftemp_map(history_file, joinpath(plotdir,@sprintf("surftemp_mem%d.png", Nmem)))
+        history_files = collect(map(m->joinpath(get_run_filepath(ens.memlist[m].fdic), "output.nc"), 1:Nmem))
+        plot_surftemp_map(history_files[Nmem], joinpath(plotdir,@sprintf("surftemp_mem%d.png", Nmem)))
+        # Plot the full temperature timeseries and measure statistics
+
+        lon,lat = NF.((180,45))
+        plot_surftemp_timeseries(hspar.nlayers, lon, lat, history_files, joinpath(plotdir,@sprintf("surftemp_lon%d_lat%d.png", lon, lat)))
     end
     # -------------------------------------------------------------
     #

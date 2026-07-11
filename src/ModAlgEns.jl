@@ -1,4 +1,20 @@
-module ModAlgEns
+#module ModAlgEns
+
+export Ornt,
+       AbstractAlgoParams,
+       AbstractMemberFDIC,
+       AbstractScorecard, 
+       AbstractPhysicsParams,
+       EnsembleMember,
+       Ensemble,
+       DSParams,
+       get_timespan,
+       read_ensemble_scores,
+       write_ensemble,
+       enssize,
+       extend_ensemble!
+
+
 
 using JLD2: jldopen
 import Graphs
@@ -7,6 +23,11 @@ import Random
 using Infiltrator: @infiltrate
 
 
+
+# ------ For convenience ---------
+const Ornt{T}=Union{T,Nothing}
+
+# ------ Abstract definitions -------
 abstract type AbstractAlgoParams end
 abstract type AbstractMemberFDIC end # forcing, directories, and initial condition
 abstract type AbstractScorecard end # performance
@@ -56,5 +77,11 @@ function extend_ensemble!(ens::Ensemble, scores::AbstractScorecard, algpar::Abst
     return error("Every subtype of Ensemble needs a function extend_ensemble!")
 end
 
+# ------- for the DS "algorithm" ----------------
 
-end # module ModAlgEns
+struct DSParams{TT<:Integer} <: AbstractAlgoParams
+    init_time::TT
+    chunk_duration::Ref{TT} # units in quarter-days. total length of trajectory wll be duration+1
+end
+
+#end # module ModAlgEns
