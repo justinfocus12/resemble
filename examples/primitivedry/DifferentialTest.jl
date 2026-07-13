@@ -18,7 +18,7 @@ struct HeldSuarezDFParams{TT<:Integer,NF<:Real} <: AbstractAlgoParams
     duration_branch::TT
     num_branches::Integer
     pert_wavenum::NTuple{2,Integer} # and only modify the phase, not the amplitude 
-    dphase_max::NF
+    dphase_max::NF # maximum change in a wavenumber as a fraction of the mean magnitude 
 end
 
 
@@ -41,13 +41,15 @@ function extend_ensemble!(ens::Ensemble, scores::HeldSuarezDFScorecard, dfpar::H
     restarting = (Nmem > 1)
     (; spectral_grid, spectrans, planet, orography, time_stepping, model_const_kwargs) = held_suarez_model_setup(hspar, !restarting)
     taproot = s->joinpath(ens.rootdir, s)
+    vdc = van_der_corput(NF, dfpar.num_branches)
     init_cond_filepath,icargs,init_time,duration,dphase = let
         if (Nmem == 0) 
             nothing,(;),dfpar.init_time,dfpar.duration_spinup,NF(0)
         elseif (Nmem < dfpar.num_branches+1)
             ancfolder = get_run_filepath(ens.memlist[1].fdic)
             initial_conditions = StartFromFile(; run_folder=ancfolder)
-            dphase = ((Nmem-1)/dfpar.num_branches - 1/2) * dfpar.dphase_max
+            dphase = (vdc[Nmem] - 1/3) * dfpar.dphase_max
+            println("Nmem = $(Nmem), dphase = $(dphase), dphase_max = $(dfpar.dphase_max)")
             (ancfolder, (; initial_conditions), dfpar.init_time, dfpar.duration_branch, dphase)
         else
             error()
@@ -75,7 +77,7 @@ function extend_ensemble!(ens::Ensemble, scores::HeldSuarezDFScorecard, dfpar::H
     if Nmem > 0
         # Get flat index from 
         iflat = flatten_index_LowerTriangularArrays(hspar.trunc, dfpar.pert_wavenum[1], dfpar.pert_wavenum[2])
-        sim.variables.prognostic.pressure[iflat:iflat] .*= exp(1im*2pi*fdic.pert[1])
+        sim.variables.prognostic.pressure[iflat,2:2] .*= (1 + 0*fdic.pert[1])*exp.((1im*2pi).*fdic.pert[1])
     end
     run!(sim; period=model.output.interval*duration, output=true)
     # Update family tree
@@ -104,7 +106,7 @@ function run_differential_test()
     NF = Float32
     TT = Int64
 
-    rootdir = joinpath("/net/scratch/jfinkel/resemble/primitivedry","2026-07-12","2","DifferentialTest")
+    rootdir = joinpath("/net/scratch/jfinkel/resemble/primitivedry","2026-07-13","4","DifferentialTest")
     overwrite = true
     mkpath(rootdir)
     plotdir = joinpath(rootdir,"plot")
@@ -117,7 +119,7 @@ function run_differential_test()
         ens = Ensemble(TT, rootdir)
         scores = HeldSuarezDFScorecard{NF}()
     end
-    dfpar = HeldSuarezDFParams{TT,NF}(1*4, 2*4, 3*4, 6, (1,1), 1.0) # start 2 days after the time origin, and run each chunk for 20 days 
+    dfpar = HeldSuarezDFParams{TT,NF}(1*4, 100*4, 200*4, 16, (4,2), 1.0) # start 2 days after the time origin, and run each chunk for 20 days 
     if todo["run"]
         while enssize(ens) < 1 + dfpar.num_branches
             extend_ensemble!(ens, scores, dfpar, hspar)
@@ -125,6 +127,8 @@ function run_differential_test()
     end
     if todo["plot"]
         ens,scores = read_ensemble_scores(rootdir)
+        Nt_dsc = length(scores.thists[2])
+        # Timeseries of temperature function 
         fig = Figure(size=(400,300))
         lout = fig[1,1] = GridLayout()
         t0 = scores.thists[2][1]
@@ -135,6 +139,22 @@ function run_differential_test()
         end
         save(joinpath(plotdir, "scores.png"), fig)
         display(reduce(hcat, scores.temphists[2:Nmem]))
+        display(reduce(hcat, scores.temphists[2:Nmem]) .- scores.temphists[2])
+        # Response function 
+        Nrsp = 10
+        tidx_rsp = round.(Integer, (1:Nrsp)./Nrsp .* Nt_dsc)
+        temphists_alldsc = reduce(hcat, scores.temphists[2:Nmem])
+        dphases_alldsc = reduce(hcat, scores.dphases[2:Nmem])
+        fig = Figure(size=(600,600))
+        lout = fig[1,1] = GridLayout()
+        axargs(it) = (; xlabelvisible=(it==Nrsp), xticklabelsvisible=(it==Nrsp), xgridvisible=false, ygridvisible=false, xlabel="δϕ", title="𝑇(45ᵒN, 180ᵒE) [ᵒC]", titlevisible=(it==1),ylabel=@sprintf("𝑡=𝑡₀+%.2f days", (scores.thists[2][tidx_rsp[it]] - t0)/Day(1)), ylabelrotation=0)
+        axes = ntuple(it->Axis(lout[it,1]; axargs(it)...), Nrsp)
+        for it = 1:Nrsp
+            scatter!(axes[it], dphases_alldsc[1,:], temphists_alldsc[tidx_rsp[it],:]; color=:red)
+        end
+        save(joinpath(plotdir,"prt_rsp.png"), fig)
+
+
     end
 
 end
