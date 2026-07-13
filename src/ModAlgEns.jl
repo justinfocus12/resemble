@@ -77,6 +77,11 @@ function extend_ensemble!(ens::Ensemble, scores::AbstractScorecard, algpar::Abst
     return error("Every subtype of Ensemble needs a function extend_ensemble!")
 end
 
+function write_scorecard(scores::AbstractScorecard, rootdir::String)
+    jldopen(joinpath(rootdir, "scorecard.jld2"), "w") do f
+        f["scores"] = scores # TODO maybe serialize 
+    end
+end
 # ------- for the DS "algorithm" ----------------
 
 struct DSParams{TT<:Integer} <: AbstractAlgoParams
