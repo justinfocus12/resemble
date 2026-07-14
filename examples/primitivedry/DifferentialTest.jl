@@ -1,4 +1,5 @@
 using SpeedyWeather, RingGrids, SpeedyTransforms, UnicodePlots, LowerTriangularArrays
+import Enzyme
 import NCDatasets as NC
 using JLD2: jldopen
 import Graphs
@@ -12,13 +13,13 @@ import Dates
 include("../../src/ModAlgEns.jl")
 include("./HeldSuarez.jl")
 # --------- For the DifferentialTest algorithm --------
-struct HeldSuarezDFParams{TT<:Integer,NF<:Real} <: AbstractAlgoParams
+Base.@kwdef struct HeldSuarezDFParams{TT<:Integer,NF<:Real} <: AbstractAlgoParams
     init_time::TT
     duration_spinup::TT
     duration_branch::TT
     num_branches::Integer
-    pert_wavenum::NTuple{2,Integer} # and only modify the phase, not the amplitude 
-    dphase_max::NF # maximum change in a wavenumber as a fraction of the mean magnitude 
+    pert_wavenum::NTuple{2,Integer} = (5,4) # and only modify the phase, not the amplitude 
+    dphase_max::NF = 1.0 # maximum change in a wavenumber as a fraction of the mean magnitude 
 end
 
 
@@ -41,14 +42,14 @@ function extend_ensemble!(ens::Ensemble, scores::HeldSuarezDFScorecard, dfpar::H
     restarting = (Nmem > 1)
     (; spectral_grid, spectrans, planet, orography, time_stepping, model_const_kwargs) = held_suarez_model_setup(hspar, !restarting)
     taproot = s->joinpath(ens.rootdir, s)
-    vdc = van_der_corput(NF, dfpar.num_branches)
+    vdc = van_der_corput(NF, dfpar.num_branches) .- 1/2
     init_cond_filepath,icargs,init_time,duration,dphase = let
         if (Nmem == 0) 
             nothing,(;),dfpar.init_time,dfpar.duration_spinup,NF(0)
         elseif (Nmem < dfpar.num_branches+1)
             ancfolder = get_run_filepath(ens.memlist[1].fdic)
             initial_conditions = StartFromFile(; run_folder=ancfolder)
-            dphase = (vdc[Nmem] - 1/3) * dfpar.dphase_max
+            dphase = vdc[Nmem] * dfpar.dphase_max
             println("Nmem = $(Nmem), dphase = $(dphase), dphase_max = $(dfpar.dphase_max)")
             (ancfolder, (; initial_conditions), dfpar.init_time, dfpar.duration_branch, dphase)
         else
@@ -74,19 +75,23 @@ function extend_ensemble!(ens::Ensemble, scores::HeldSuarezDFScorecard, dfpar::H
     model.output.run_digits = 1 + floor(Int, log10(fdic.run_number))
     mkpath(fdic.output_dirpath)
     sim = initialize!(model; time=time_origin(hspar) + model.output.interval * init_time)
-    if Nmem > 0
-        # Get flat index from 
+    # Prepare to calculate the observable of interest and differentiate
+    dimsel = Dict("lon"=>180, "lat"=>45, "layer"=>hspar.nlayers)
+    function run_with_perturbation(dph)
         iflat = flatten_index_LowerTriangularArrays(hspar.trunc, dfpar.pert_wavenum[1], dfpar.pert_wavenum[2])
-        sim.variables.prognostic.pressure[iflat,2:2] .*= (1 + 0*fdic.pert[1])*exp.((1im*2pi).*fdic.pert[1])
+        sim.variables.prognostic.pressure[iflat,2:2] .*= exp.((1im*2pi).*dph)
+        run!(sim; period=model.output.interval*duration, output=true)
+        tg = transform(sim.variables.prognostic.temperature[:,dimsel["layer"],2])
+        tg_point = interpolate(dimsel["lon"], dimsel["lat"], tg)
+        return tg_point
     end
-    run!(sim; period=model.output.interval*duration, output=true)
+    tg_point = run_with_perturbation(fdic.pert[1]) 
     # Update family tree
     newmem = EnsembleMember(init_time, duration, fdic)
     push!(ens.memlist, newmem)
     Graphs.add_vertex!(ens.famtree)
     if Nmem>0; Graphs.add_edge!(ens.famtree, 1, Nmem+1); end
     # Update scores
-    dimsel = Dict("lon"=>180, "lat"=>45, "layer"=>hspar.nlayers)
     temphist,thist = slice_timeseries(NF, [joinpath(get_run_filepath(fdic), "output.nc")], "temp", dimsel; use_vsel=true)
     push!(scores.dphases, fdic.pert)
     push!(scores.temphists, temphist)
@@ -106,7 +111,7 @@ function run_differential_test()
     NF = Float32
     TT = Int64
 
-    rootdir = joinpath("/net/scratch/jfinkel/resemble/primitivedry","2026-07-13","4","DifferentialTest")
+    rootdir = joinpath("/net/scratch/jfinkel/resemble/primitivedry","2026-07-14","2","DifferentialTest")
     overwrite = true
     mkpath(rootdir)
     plotdir = joinpath(rootdir,"plot")
@@ -119,7 +124,7 @@ function run_differential_test()
         ens = Ensemble(TT, rootdir)
         scores = HeldSuarezDFScorecard{NF}()
     end
-    dfpar = HeldSuarezDFParams{TT,NF}(1*4, 100*4, 200*4, 16, (4,2), 1.0) # start 2 days after the time origin, and run each chunk for 20 days 
+    dfpar = HeldSuarezDFParams{TT,NF}(init_time=1*4, duration_spinup=20*4, duration_branch=5*4, num_branches=15, pert_wavenum=(5,4), dphase_max=1.0) # start 2 days after the time origin, and run each chunk for 20 days 
     if todo["run"]
         while enssize(ens) < 1 + dfpar.num_branches
             extend_ensemble!(ens, scores, dfpar, hspar)
@@ -132,7 +137,7 @@ function run_differential_test()
         fig = Figure(size=(400,300))
         lout = fig[1,1] = GridLayout()
         t0 = scores.thists[2][1]
-        ax = Axis(lout[1,1]; xlabel=@sprintf("Time [days since %d-%d-%d]", Dates.year(t0), Dates.month(t0), Dates.day(t0)))
+        ax = Axis(lout[1,1]; xlabel=@sprintf("Time [days since %04d-%02d-%02d]", Dates.year(t0), Dates.month(t0), Dates.day(t0)), xlabelfont="Menlo", ylabelfont="Menlo", xticklabelfont="Menlo", yticklabelfont="Menlo")
         Nmem = enssize(ens)
         for m = 1:Nmem
             lines!(ax, (scores.thists[m] .- t0)./Day(1), scores.temphists[m])
@@ -143,15 +148,17 @@ function run_differential_test()
         # Response function 
         Nrsp = 10
         tidx_rsp = round.(Integer, (1:Nrsp)./Nrsp .* Nt_dsc)
-        temphists_alldsc = reduce(hcat, scores.temphists[2:Nmem])
+        dtemphists_alldsc = reduce(hcat, scores.temphists[2:Nmem]) .- scores.temphists[2]
         dphases_alldsc = reduce(hcat, scores.dphases[2:Nmem])
-        fig = Figure(size=(600,600))
+        fig = Figure(size=(300,600))
         lout = fig[1,1] = GridLayout()
-        axargs(it) = (; xlabelvisible=(it==Nrsp), xticklabelsvisible=(it==Nrsp), xgridvisible=false, ygridvisible=false, xlabel="δϕ", title="𝑇(45ᵒN, 180ᵒE) [ᵒC]", titlevisible=(it==1),ylabel=@sprintf("𝑡=𝑡₀+%.2f days", (scores.thists[2][tidx_rsp[it]] - t0)/Day(1)), ylabelrotation=0)
+        axargs(it) = (; xlabelvisible=(it==Nrsp), xticklabelsvisible=(it==Nrsp), xgridvisible=false, ygridvisible=false, xlabel="δϕ", title="Δ𝑇(45ᵒN, 180ᵒE) [ᵒC]", titlevisible=(it==1),ylabel=@sprintf("%.2f d", (scores.thists[2][tidx_rsp[it]] - t0)/Day(1)), ylabelrotation=0, xlabelfont="Menlo", ylabelfont="Menlo", xticklabelfont="Menlo", yticklabelfont="Menlo", titlefont="Menlo", limits=(extrema(dphases_alldsc), (-1,1).*maximum(abs.(dtemphists_alldsc))))
         axes = ntuple(it->Axis(lout[it,1]; axargs(it)...), Nrsp)
         for it = 1:Nrsp
-            scatter!(axes[it], dphases_alldsc[1,:], temphists_alldsc[tidx_rsp[it],:]; color=:red)
+            scatter!(axes[it], dphases_alldsc[1,:], dtemphists_alldsc[tidx_rsp[it],:]; color=:red)
+            if it<Nrsp; rowgap!(lout, it, 0); end
         end
+        linkyaxes!(axes...)
         save(joinpath(plotdir,"prt_rsp.png"), fig)
 
 

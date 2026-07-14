@@ -18,7 +18,7 @@ struct HeldSuarezFDIC{NF<:Real} <: AbstractMemberFDIC
     run_prefix::String
     id::String
     run_number::Int64
-    pert::Vector{NF} # TODO make this more sophisticated
+    pert::Vector{NF}  # To be interpreted differently depending on the perturbation scheme
     history_filename::String
 end
 function get_run_filepath(fdic::HeldSuarezFDIC)
@@ -43,8 +43,8 @@ end
 
 Base.@kwdef struct HeldSuarezParams{NF<:Real} <: AbstractPhysicsParams 
     # physical settings for the model. No Speedy types here, but rather keys that specify 
-    trunc::Integer = 31 # total wavenumber in spherical harmonics 
-    nlayers::Integer = 8
+    trunc::Integer = 21 # total wavenumber in spherical harmonics 
+    nlayers::Integer = 6
     drag_timescale_days::NF = 1.0  # in the same units as the fun
     diffusion_timescale_days::NF = 1.0/6
     diffusion_timescale_div_days::NF = 1.0/24
