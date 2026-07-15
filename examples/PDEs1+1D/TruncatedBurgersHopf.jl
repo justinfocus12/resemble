@@ -8,8 +8,7 @@ import Random
 include("../../src/ModAlgEns.jl")
 
 struct TBHFDIC{NFr<:Real} <: AbstractMemberFDIC
-    init_cond_filepath::Union{Nothing,String},
-    output_dirpath::String,
+    init_cond_filename::Union{Nothing,String},
     pert::Vector{NFr},
     history_filename::String,
 end
@@ -39,8 +38,7 @@ struct TBHSim{NFr}
         return new{NFr}(u,dtu,usq,urks,usqrks,dturks,usteprk)
     end
 end
-function TBHSim(par::TBHParams{NFr}, seed::Integer) where NFr<:Real
-    rng = Random.MersenneTwister(seed)
+function TBHSim(par::TBHParams{NFr}, rng::Random.AbstractRNG) where NFr<:Real
     sim = TBHSim(par)
     sim.u[2:end] .= Random.rand(rng, NFr, 2*par.kmax)
     # Synchronize the scratch variables 
@@ -157,10 +155,11 @@ function test_timestep()
     NFr = Float32
     if todo["tendency"]
         seed = 9678
+        rng = Random.MersenneTwister(seed)
         duration = 2.0 
         par = TBHParams{NFr}(dt=0.001)
         @show par
-        sim = TBHSim(par, seed)
+        sim = TBHSim(par, rng)
         u_init,dtu_init = copy.((sim.u,sim.dtu))
         e_init,dte_init = energy(sim), energy_tendency(sim)
         for it = 1:round(Integer, duration/par.dt)
