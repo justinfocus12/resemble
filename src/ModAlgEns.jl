@@ -107,5 +107,9 @@ struct DSParams{TT<:Integer} <: AbstractAlgoParams
     init_time::TT
     chunk_duration::Ref{TT} # units in quarter-days. total length of trajectory wll be duration+1
 end
+function strrep(dspar::DSParams)
+    s = @sprintf("DS_t0%d", dspar.init_time)
+    return s
+end
 
 #end # module ModAlgEns
