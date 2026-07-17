@@ -9,6 +9,7 @@ import Random
 include("../../src/ModAlgEns.jl")
 
 struct TBHFDIC{NFr<:Real} <: AbstractMemberFDIC
+    init_time::NFr
     init_cond_filepath::Union{Nothing,String}
     pert::Vector{NFr}
     history_filepath::String
@@ -135,8 +136,7 @@ end
 function energy(sim::TBHSim)
     return energy(sim.u)
 end
-function energy_tendency(sim)
-    return sim.u[1]*sim.dtu[1] .+ 2*sum(sim.u[2:end] .* sim.dtu[2:end])
+function energy_tendency(sim) return sim.u[1]*sim.dtu[1] .+ 2*sum(sim.u[2:end] .* sim.dtu[2:end])
 end
 function spec2gridpoint(u::Vector{NFr}, x::NFr) where {NFr<:Real}
     # x between 0 and 2pi 
@@ -181,22 +181,18 @@ function plot_hov_trace(history_filepath::String, figure_filepath::String)
     plot_hov_trace(uoft,toft,figure_filepath)
 end
 
-function plot_hov_trace(uoft::Matrix{NFr}, toft::Vector{NFr}, obsfun::Function, outfilepath::String) where NFr<:Real
+function plot_hov_trace(uoft::Matrix{NFr}, toft::Vector{NFr}, outfilepath::String; obsfun::Ornt{Function}=nothing, x_target::NFr=pi) where NFr<:Real
     _,Nt = size(uoft)
     Nx = 251
     ugoft = spec2grid(uoft, Nx)
     uglimits = [-1,1].*maximum(abs.(ugoft))
     xs = collect(range(0, 2pi; length=Nx))
 
-    # Trace out two observables 
-    x_target = pi
+    # Local observable: u measured at a specific x (uatx)
     ix = argmin(abs.(xs .- x_target)) # location where the observable is measured 
     uatx = ugoft[ix,:]
-    Rofu = obsfun(uoft)
+    Rofu = (isnothing(obsfun) ? energy : obsfun)(uoft)
     Rlimits = [minimum(Rofu), maximum(Rofu)]
-    # Also ensure energy and momentum conservation 
-    Eofu = energy(uoft)
-    Elimits = [0, 2*maximum(Eofu)]
 
     thmax = theme_ax()
     xlimits = (0, 2pi)
@@ -218,25 +214,19 @@ function plot_hov_trace(uoft::Matrix{NFr}, toft::Vector{NFr}, obsfun::Function, 
     axuatx = Axis(lout[2,1]; thmax..., ylabel="𝑢(π,𝑡)", xlabel="𝑡", limits=(tlimits, tuple(uglimits...)), yticks=(utickvalues, uticklabels), xlabelvisible=false, xticklabelsvisible=false)
     lines!(axuatx, toft, uatx; color=:black)
 
-    Etickvalues = [Elimits[1],(Elimits[1]+Elimits[2])/2, Elimits[2]]
-    Eticklabels = (E->@sprintf("%.1f", E)).(Etickvalues)
-    axEofu = Axis(lout[3,1]; thmax..., ylabel="𝐸[𝑢](𝑡)", xlabel="𝑡", limits=(tlimits, tuple(Elimits...)), yticks=(Etickvalues, Eticklabels), xlabelvisible=false, xticklabelsvisible=false)
-    lines!(axEofu, toft, Eofu; color=:black)
-
     Rtickvalues = [Rlimits[1],(Rlimits[1]+Rlimits[2])/2, Rlimits[2]]
     Rticklabels = (R->@sprintf("%.1f", R)).(Rtickvalues)
-    axRofu = Axis(lout[4,1]; thmax..., ylabel="𝑅[𝑢](𝑡)", xlabel="𝑡", limits=(tlimits, tuple(Rlimits...)), yticks=(Rtickvalues, Rticklabels), )
+    axRofu = Axis(lout[3,1]; thmax..., ylabel="𝑅[𝑢](𝑡)", xlabel="𝑡", limits=(tlimits, tuple(Rlimits...)), yticks=(Rtickvalues, Rticklabels), )
     lines!(axRofu, toft, Rofu; color=:black)
 
-    linkxaxes!(axhov, axuatx, axEofu, axRofu)
+    linkxaxes!(axhov, axuatx, axRofu)
     linkyaxes!(axhov, axmean)
-    rowsize!(lout, 1, Relative(2/5))
-    rowsize!(lout, 2, Relative(1/5))
-    rowsize!(lout, 3, Relative(1/5))
+    rowsize!(lout, 1, Relative(2/4))
+    rowsize!(lout, 2, Relative(1/4))
+    rowsize!(lout, 3, Relative(1/4))
     colsize!(lout, 1, Relative(4/5))
     rowgap!(lout, 1, 10)
     rowgap!(lout, 2, 0)
-    rowgap!(lout, 3, 0)
     save(outfilepath, fig)
 end
 #
