@@ -45,13 +45,6 @@ struct TBHSim{NFr}
         return new{NFr}(u,dtu,usq,urks,usqrks,dturks,usteprk)
     end
 end
-function TBHSim(par::TBHParams{NFr}, rng::Random.AbstractRNG) where NFr<:Real
-    sim = TBHSim(par)
-    Random.rand!(rng, @view(sim.u[2:3]))
-    # Synchronize the scratch variables 
-    synchronize!(sim, par)
-    return sim
-end
 
 function synchronize!(sim::TBHSim, par::TBHParams)
     sim.usq .= sim.u.^2
@@ -165,15 +158,6 @@ end
 #
 # -------------- begin plotting ----------------------------
 #
-function theme_ax()
-    thmax = (;
-             xlabelsize=10, ylabelsize=10, titlesize=12,
-             xticklabelsize=8, yticklabelsize=8, 
-             xlabelfont="Menlo", xticklabelfont="Menlo", ylabelfont="Menlo", yticklabelfont="Menlo", titlefont="Menlo",
-             xgridvisible=false, ygridvisible=false,
-            )
-    return thmax
-end
 function plot_hov_trace(history_filepath::String, figure_filepath::String)
     uoft,toft = jldopen(history_filepath, "r") do f
         return f["uoft"],f["toft"]
@@ -264,7 +248,9 @@ function test_timestep()
         duration = 2.0 
         par = TBHParams{NFr}(dt=0.001)
         @show par
-        sim = TBHSim(par, rng)
+        sim = TBHSim(par)
+        sim.u[2:3] .= 0.5
+        synchronize!(sim, par)
         u_init,dtu_init = copy.((sim.u,sim.dtu))
         e_init,dte_init = energy(sim), energy_tendency(sim)
         for it = 1:round(Integer, duration/par.dt)

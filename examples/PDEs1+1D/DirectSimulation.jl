@@ -15,7 +15,9 @@ function extend_ensemble!(ens::Ensemble, scores::TBHDSScorecard, dspar::DSParams
     history_filepath = taproot(history_filename)
     pert = zeros(NFr,1)
     if Nmem == 0
-        sim = TBHSim(tbhpar, scores.rng)
+        sim = TBHSim(tbhpar)
+        sim.u[2:3] .= 0.5
+        synchronize!(sim, par)
         t_init = NFr(0)
         fdic_newmem = TBHFDIC{NFr}(t_init, nothing, pert, history_filepath)
     else
