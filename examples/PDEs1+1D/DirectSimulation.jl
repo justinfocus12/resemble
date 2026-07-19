@@ -7,33 +7,46 @@ mutable struct TBHDSScorecard{NFr<:Real} <: AbstractScorecard
     # TODO something about convergence of DS statistics
 end
 
-function extend_ensemble!(ens::Ensemble, scores::TBHDSScorecard, dspar::DSParams, tbhpar::TBHParams{NFr}) where NFr<:Real
+struct TBHDSParams{NFt<:Integer} <: AbstractAlgoParams
+    # index of the initial step
+    istep_init::NFt # foot in mouth
+    Nstep_perout::Ref{NFt}
+    Ntout_perchunk::Ref{NFt}
+end
+function strrep(dspar::TBHDSParams)
+    s = @sprintf("init%d", dspar.istep_init)
+    return s
+end
+
+function extend_ensemble!(ens::Ensemble, scores::TBHDSScorecard, dspar::TBHDSParams, tbhpar::TBHParams{NFr}) where NFr<:Real
     Nmem = enssize(ens)
     taproot = s->joinpath(ens.rootdir, "traj", s)
     history_filename = @sprintf("mem%d.jld2", Nmem+1)
     history_filepath = taproot(history_filename)
     pert = zeros(NFr,1)
+    istep_init = 0
     if Nmem == 0
-        sim = TBHSim(tbhpar)
-        sim.u[2:3] .= 0.5
+        istep_init = dspar.istep_init
+        sim = TBHSim(tbhpar,istep_init)
+        Random.rand!(scores.rng, @view(sim.u[2:3]), Float64)
         synchronize!(sim, tbhpar)
-        t_init = NFr(0)
-        fdic_newmem = TBHFDIC{NFr}(t_init, nothing, pert, history_filepath)
+        # Set the index of the initial step
+        fdic_newmem = TBHFDIC{NFr}(dspar.istep_init, dspar.Nstep_perout[], dspar.Ntout_perchunk[], nothing, pert, history_filepath)
     else
         init_cond_filepath = ens.memlist[Nmem].fdic.history_filepath
-        u_init,t_init = jldopen(init_cond_filepath, "r") do f
-            f["uoft"][:,end],f["toft"][end]
+        u_init,istep_init = jldopen(init_cond_filepath, "r") do f
+            return f["uoft"][:,end],f["isteps"][end]
         end
-        fdic_newmem = TBHFDIC{NFr}(t_init, init_cond_filepath, pert, history_filepath)
-        sim = TBHSim(tbhpar)
+        fdic_newmem = TBHFDIC{NFr}(istep_init, dspar.Nstep_perout[], dspar.Ntout_perchunk[], init_cond_filepath, pert, history_filepath)
+        sim = TBHSim(tbhpar,istep_init)
         sim.u .= u_init
     end
     synchronize!(sim, tbhpar)
-    integrate!(sim, t_init, tbhpar, dspar.chunk_duration[]; outfile=fdic_newmem.history_filepath) 
+    integrate!(sim, tbhpar; Ntout=fdic_newmem.Ntout, Nstep_perout=fdic_newmem.Nstep_perout, outfile=fdic_newmem.history_filepath) 
     # Update the databases
     Graphs.add_vertex!(ens.famtree)
     if Nmem > 0; Graphs.add_edge!(ens.famtree, Nmem, Nmem+1); end
-    newmem = EnsembleMember{Integer}(round(Integer,t_init/tbhpar.dt), dspar.chunk_duration[], fdic_newmem)
+    newmem = EnsembleMember{Integer}(istep_init, dspar.Ntout_perchunk[]-1, fdic_newmem)
     push!(ens.memlist, newmem) 
     write_ensemble(ens, ens.rootdir)
     write_scorecard(scores, ens.rootdir)
@@ -44,15 +57,18 @@ function run_direct_simulation()
                              "overwrite" =>             1,
                              "run" =>                   1,
                              "plot" =>                  1,
-                             "compute_extreme_stats" => 1,
+                             "compute_extreme_stats" => 0,
                             )
 
-    NFr = Float32
+    NFr = Float16
     tbhpar = TBHParams{NFr}(kmax=32)
-    chunk_duration = round(Integer, 10.0/tbhpar.dt)
-    dspar = DSParams(0, Ref(chunk_duration))
+    dtout_inv = 20
+    Nstep_perout = div(tbhpar.dtinv, dtout_inv)
+    chunk_duration = 5
+    Ntout_perchunk = chunk_duration * dtout_inv + 1
+    dspar = TBHDSParams(0, Ref(Nstep_perout), Ref(Ntout_perchunk))
     rootdir = joinpath(
-                       "/Users/justinfinkel/Documents/postdoc_uchicago/resemble_data/PDEs1+1D/TruncatedBurgersHopf/2026-07-18/1",
+                       "/Users/justinfinkel/Documents/postdoc_uchicago/resemble_data/PDEs1+1D/TruncatedBurgersHopf/2026-07-19/1",
                        strrep(tbhpar),
                        strrep(dspar),
                       )
@@ -87,6 +103,7 @@ function run_direct_simulation()
         Nmem = enssize(ens)
         durations = [ens.memlist[mem].duration for mem=1:Nmem]
         duration_total = ens.memlist[Nmem].init_time + ens.memlist[Nmem].duration - ens.memlist[1].init_time
+        @infiltrate
         @assert sum(durations) == duration_total
         obsfun = trajectorize(u->exp(spec2gridpoint(u, NFr(pi))/2))
         obsname = "exp[𝑢(π,𝑡)/2]"

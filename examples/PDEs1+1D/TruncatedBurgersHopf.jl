@@ -9,30 +9,32 @@ import Random
 include("../../src/ModAlgEns.jl")
 include("../../src/displayfuns.jl")
 
+Base.@kwdef struct TBHParams{NFr<:Real} <: AbstractPhysicsParams
+    kmax::Integer = 16
+    dtinv::Integer = 1000  # how many numerical timesteps per physical time unit. 
+    #Ndtperout::Integer = 5 # how many numerical timesteps per output (which is the timestep recognized by the Ensemble object). # TODO consider whhether this parameter should be a property of the Ensemble rather than the physical model 
+end
+
+
 struct TBHFDIC{NFr<:Real} <: AbstractMemberFDIC
-    init_time::NFr
+    istep_init::Integer # physical time = itstep_init / tbhpar.dtinv
+    Nstep_perout::Integer 
+    Ntout::Integer
     init_cond_filepath::Union{Nothing,String}
     pert::Vector{NFr}
     history_filepath::String
 end
     
-
-Base.@kwdef struct TBHParams{NFr<:Real} <: AbstractPhysicsParams
-    kmax::Integer = 16
-    dt::NFr = 0.001
-    dtsperout::Integer = 5 # how many numerical timesteps per output 
-end
-
 function strrep(tbhpar::TBHParams)
     s = @sprintf("K%d", tbhpar.kmax)
     return s
 end
 
-struct TBHSim{NFr}
-    # TODO make all types dual 
+struct TBHSim{NFr<:Real,NFt<:Integer}
     # All information needed to timestep 
     # State vector
     u::Vector{NFr}
+    istep::Ref{NFt} # physical time divided by the numerical timestep 
     # Tendency
     dtu::Vector{NFr}
     usq::Vector{NFr}
@@ -41,10 +43,10 @@ struct TBHSim{NFr}
     usqrks::Vector{Vector{NFr}}  
     dturks::Vector{Vector{NFr}}
     usteprk::Vector{NFr} # the total accumulated 
-    function TBHSim(par::TBHParams{NFr}) where NFr<:Real
+    function TBHSim(par::TBHParams{NFr},istep_init::NFt) where {NFr<:Real,NFt<:Integer}
         u,dtu,usq,usteprk = ntuple(_->zeros(NFr,2*par.kmax+1), 4)
         urks,usqrks,dturks = ntuple(_->collect(map(_->zeros(NFr,2*par.kmax+1), 1:4)), 3)
-        return new{NFr}(u,dtu,usq,urks,usqrks,dturks,usteprk)
+        return new{NFr,NFt}(u,Ref(istep_init),dtu,usq,urks,usqrks,dturks,usteprk)
     end
 end
 
@@ -93,15 +95,16 @@ function timestep!(sim::TBHSim{NFr}, par::TBHParams{NFr}) where NFr<:Real
     for i=1:4
         copyto!(sim.urks[i], sim.u)
     end
+    # TODO allow explicit time dependence by appending sim.istep/par.dtinv to the argument list to tendency! 
     sim.usqrks[1] .= sim.urks[1].^2
     tendency!(sim.dturks[1], sim.usqrks[1], sim.urks[1], par.kmax)
-    sim.urks[2] .+= (par.dt/2).*sim.dturks[1]
+    sim.urks[2] .+= (1/(2*par.dtinv)).*sim.dturks[1]
     sim.usqrks[2] .= sim.urks[2].^2
     tendency!(sim.dturks[2], sim.usqrks[2], sim.urks[2], par.kmax)
-    sim.urks[3] .+= (par.dt/2).*sim.dturks[2]
+    sim.urks[3] .+= (1/(2*par.dtinv)).*sim.dturks[2]
     sim.usqrks[3] .= sim.urks[3].^2
     tendency!(sim.dturks[3], sim.usqrks[3], sim.urks[3], par.kmax)
-    sim.urks[4] .+= par.dt.*sim.dturks[3]
+    sim.urks[4] .+= (1/par.dtinv).*sim.dturks[3]
     sim.usqrks[4] .= sim.urks[4].^2
     tendency!(sim.dturks[4], sim.usqrks[4], sim.urks[4], par.kmax)
     # Collect the total increment
@@ -109,9 +112,10 @@ function timestep!(sim::TBHSim{NFr}, par::TBHParams{NFr}) where NFr<:Real
     for (i,coef) in enumerate([1,2,2,1])
         sim.usteprk .+= coef.*sim.dturks[i]
     end
-    sim.usteprk .*= (par.dt/6)
+    sim.usteprk .*= (1/(6*par.dtinv))
     sim.u .+= sim.usteprk
     synchronize!(sim, par)
+    sim.istep[] += 1
 end
 
 # ------------- begin Observables -----------------
@@ -217,24 +221,25 @@ function plot_hov_trace(uoft::Matrix{NFr}, toft::Vector{NFr}, outfilepath::Strin
 end
 #
 # -------------- end plotting ------------------------------
-function integrate!(sim::TBHSim{NFr}, t_init::NFr, par::TBHParams{NFr}, num_steps::Integer; outfile::Ornt{String}=nothing) where NFr<:Real
-    uoft = zeros(NFr, (2*par.kmax+1, num_steps+1))
+function integrate!(sim::TBHSim{NFr}, par::TBHParams{NFr}; Ntout::Integer, Nstep_perout::Integer, outfile::Ornt{String}=nothing, istep_init::Ornt{Integer}=nothing) where NFr<:Real
+    uoft = zeros(NFr, (2*par.kmax+1, Ntout))
     uoft[:,1] .= sim.u
-    for it_out = 2:num_steps+1
-        for it_step = 1:par.dtsperout
+    if isnothing(istep_init); istep_init = sim.istep[]; end
+    for it_out = 2:Ntout
+        for it_step = 1:Nstep_perout
             timestep!(sim, par)
         end
         uoft[:,it_out] .= sim.u
     end
-    toft = t_init .+ par.dt.*collect(0:num_steps)
+    isteps = istep_init .+ Nstep_perout.*collect(0:Ntout-1)
     if !isnothing(outfile)
         jldopen(outfile,"w") do f
             f["uoft"] = uoft
-            f["toft"] = toft
+            f["isteps"] = isteps
         end
     end
 
-    return (uoft,toft)
+    return (uoft,isteps)
 end
 
 
@@ -247,15 +252,15 @@ function test_timestep()
     if todo["tendency"]
         seed = 9678
         rng = Random.MersenneTwister(seed)
-        duration = 2.0 
-        par = TBHParams{NFr}(dt=0.001)
+        par = TBHParams{NFr}(dtinv=1000)
+        Ntout = 2*par.dtinv
         @show par
         sim = TBHSim(par)
         sim.u[2:3] .= 0.5
         synchronize!(sim, par)
         u_init,dtu_init = copy.((sim.u,sim.dtu))
         e_init,dte_init = energy(sim), energy_tendency(sim)
-        for it = 1:round(Integer, duration/par.dt)
+        for it = 1:(duration*par.dtinv)
             timestep!(sim, par)
         end
         u_fin,dtu_fin = copy.((sim.u,sim.dtu))

@@ -1,7 +1,7 @@
 include("./TruncatedBurgersHopf.jl")
 
-using Enzyme: autodiff, Forward, ForwardWithPrimal, Const, Duplicated
-import ForwardDiff
+#using Enzyme: autodiff, Forward, ForwardWithPrimal, Const, Duplicated
+using ForwardDiff: Dual, derivative
 
 Base.@kwdef struct TBHDFParams{TT<:Integer,NFr<:Real} <: AbstractAlgoParams
     init_time::TT = 0
@@ -79,7 +79,7 @@ function extend_ensemble!(ens::Ensemble, scores::TBHDFScorecard, dfpar::TBHDFPar
         return uatxatt
     end
     uatxatt = uatxattfun(fdic_newmem.pert[1])
-    duatxatt_dphi = 0.0 #ForwardDiff.derivative(uatxattfun, fdic_newmem.pert[1])
+    duatxatt_dphi = 0.0 #derivative(uatxattfun, fdic_newmem.pert[1])
     
     #duatxatt_dphi, uatxatt = autodiff(ForwardWithPrimal, Const(uatxattfun), Duplicated(fdic_newmem.pert[1], NFr(1.0)))
     push!(scores.duatxatt_dphis, duatxatt_dphi)
