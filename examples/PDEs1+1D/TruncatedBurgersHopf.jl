@@ -7,6 +7,7 @@ using CairoMakie
 import Random
 
 include("../../src/ModAlgEns.jl")
+include("../../src/displayfuns.jl")
 
 struct TBHFDIC{NFr<:Real} <: AbstractMemberFDIC
     init_time::NFr
@@ -28,6 +29,7 @@ function strrep(tbhpar::TBHParams)
 end
 
 struct TBHSim{NFr}
+    # TODO make all types dual 
     # All information needed to timestep 
     # State vector
     u::Vector{NFr}

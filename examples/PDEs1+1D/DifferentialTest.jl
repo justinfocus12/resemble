@@ -1,5 +1,3 @@
-include("../../src/ModAlgEns.jl")
-include("../../src/displayfuns.jl")
 include("./TruncatedBurgersHopf.jl")
 
 using Enzyme: autodiff, Forward, ForwardWithPrimal, Const, Duplicated

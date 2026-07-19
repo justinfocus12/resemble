@@ -1,4 +1,3 @@
-include("../../src/ModAlgEns.jl")
 include("./TruncatedBurgersHopf.jl")
 
 using Statistics: mean, quantile
@@ -17,7 +16,7 @@ function extend_ensemble!(ens::Ensemble, scores::TBHDSScorecard, dspar::DSParams
     if Nmem == 0
         sim = TBHSim(tbhpar)
         sim.u[2:3] .= 0.5
-        synchronize!(sim, par)
+        synchronize!(sim, tbhpar)
         t_init = NFr(0)
         fdic_newmem = TBHFDIC{NFr}(t_init, nothing, pert, history_filepath)
     else
@@ -53,7 +52,7 @@ function run_direct_simulation()
     chunk_duration = round(Integer, 10.0/tbhpar.dt)
     dspar = DSParams(0, Ref(chunk_duration))
     rootdir = joinpath(
-                       "/Users/justinfinkel/Documents/postdoc_uchicago/resemble_data/PDEs1+1D/TruncatedBurgersHopf/2026-07-17/1",
+                       "/Users/justinfinkel/Documents/postdoc_uchicago/resemble_data/PDEs1+1D/TruncatedBurgersHopf/2026-07-18/1",
                        strrep(tbhpar),
                        strrep(dspar),
                       )
