@@ -5,21 +5,77 @@ using Statistics: quantile, median, mean
 using Printf: @sprintf
 using CairoMakie
 import Random
+using StaticArrays: MVector
 
 include("../../src/ModAlgEns.jl")
 include("../../src/displayfuns.jl")
 
 Base.@kwdef struct TBHParams{NFr<:Real} <: AbstractPhysicsParams
     kmax::Integer = 16
-    dtinv::Integer = 1000  # how many numerical timesteps per physical time unit. 
-    #Ndtperout::Integer = 5 # how many numerical timesteps per output (which is the timestep recognized by the Ensemble object). # TODO consider whhether this parameter should be a property of the Ensemble rather than the physical model 
+    dtstep_inv::Integer = 1000  # how many numerical timesteps per physical time unit. 
 end
 
-
+struct Clock{Ngears}
+    bases::NTuple{Ngears,Int64} 
+    positions::MVector{Ngears,Int64}
+end
+function Clock(bases::NTuple{Ngears,Int64}) where Ngears 
+    positions = MVector{Ngears,Int64}([0 for _=1:Ngears])
+    return Clock{Ngears}(bases, positions)
+end
+function Clock(bases::NTuple{Ngears,Int64}, positions::NTuple{Ngears,Int64}) where Ngears
+    return Clock{Ngears}(bases, MVector{Ngears,Int64}([positions...]))
+end
+function Clock(par::TBHParams)
+    return Clock((typemax(Int64), par.dtstep_inv))
+end
+function addclocks!(A::Clock{Ngears}, B::Clock{Ngears}) where Ngears
+    @assert all(A.bases .== B.bases)
+    A.positions .+= B.positions
+    carryoverflow!(A)
+end
+function incrementclock!(A::Clock{Ngears}) where Ngears
+    A.positions[Ngears] += 1
+    carryoverflow!(A)
+end
+function carryoverflow!(A::Clock{Ngears}) where Ngears
+    for n = Ngears:-1:1
+        overflow = A.positions[n] - (A.bases[n] - 1)
+        if overflow >= 1
+            if n == 1; error("Overflow!"); end
+            A.positions[n-1] += div(overflow-1, A.bases[n]) + 1
+            A.positions[n] = mod(overflow-1, A.bases[n]) 
+        end
+    end
+end
+function addclocks(A::Clock{Ngears}, B::Clock{Ngears}) where Ngears
+    C = Clock(A.bases, A.positions)
+    addclocks!(C, B)
+    return C
+end
+function subtractclocks!(A::Clock{Ngears}, B::Clock{Ngears}) where Ngears
+    @assert all(A.bases .== B.bases)
+    A.positions .-= B.positions
+    carryunderflow!(A)
+end
+function carryunderflow!(A::Clock{Ngears}) where Ngears
+    for n = Ngears:-1:1
+        if A.positions[n] < 0
+            if n == 1; error("Underflow!"); end
+            A.positions[n-1] -= div(-(A.positions[n]-1), A.bases[n]) + 1
+            A.positions[n] = A.bases[n] - mod(-A.positions[n], A.bases[n])
+        end
+    end
+end
+function subtractclocks(A::Clock{Ngears}, B::Clock{Ngears}) where Ngears
+    C = Clock(A.bases, A.positions)
+    subtractclocks!(C, B)
+    return C
+end
 struct TBHFDIC{NFr<:Real} <: AbstractMemberFDIC
-    istep_init::Integer # physical time = itstep_init / tbhpar.dtinv
-    Nstep_perout::Integer 
-    Ntout::Integer
+    clock_first_snap::Clock{2}
+    Nstep_persnap::Integer 
+    Nsnap::Integer # how many numerical timesteps per snapshot (a snapshot is a saved-out state) 
     init_cond_filepath::Union{Nothing,String}
     pert::Vector{NFr}
     history_filepath::String
@@ -30,11 +86,11 @@ function strrep(tbhpar::TBHParams)
     return s
 end
 
-struct TBHSim{NFr<:Real,NFt<:Integer}
+struct TBHSim{NFr<:Real}
     # All information needed to timestep 
     # State vector
     u::Vector{NFr}
-    istep::Ref{NFt} # physical time divided by the numerical timestep 
+    clock::Clock{2}
     # Tendency
     dtu::Vector{NFr}
     usq::Vector{NFr}
@@ -43,19 +99,41 @@ struct TBHSim{NFr<:Real,NFt<:Integer}
     usqrks::Vector{Vector{NFr}}  
     dturks::Vector{Vector{NFr}}
     usteprk::Vector{NFr} # the total accumulated 
-    function TBHSim(par::TBHParams{NFr},istep_init::NFt) where {NFr<:Real,NFt<:Integer}
+    function TBHSim(par::TBHParams{NFr},clock_init::Clock{2}) where {NFr<:Real}
         u,dtu,usq,usteprk = ntuple(_->zeros(NFr,2*par.kmax+1), 4)
         urks,usqrks,dturks = ntuple(_->collect(map(_->zeros(NFr,2*par.kmax+1), 1:4)), 3)
-        return new{NFr,NFt}(u,Ref(istep_init),dtu,usq,urks,usqrks,dturks,usteprk)
+        return new{NFr}(u,clock_init,dtu,usq,urks,usqrks,dturks,usteprk)
     end
 end
+function currenttime(sim::TBHSim,par::TBHParams{NFr}) where NFr<:Real
+    return NFr(sim.clock.positions[1] + sim.clock.positions[2]/par.dtstep_inv)
+end
+function clockfloor(t::NFr, bases::NTuple{Ngears,Int64}, dt::NFr) where {NFr<:Real,Ngears<:Integer}
+    C = Clock(bases) 
+    tremain = t
+    for n = 1:Ngears
+        C.positions[n] = div(tremain, dts[n])
+        tremain -= mod(tremain, dts[n])
+    end
+    return C
+end
+function clockfloor(t::NFr, par::TBHParams{NFr}) where NFr<:Real
+    C = Clock(par)
+    bases = (NFr(1.0), NFr(1/par.dtstep_inv))
+    return clockfloor(t, bases)
+end
+
+function totaltimesteps(dclock::Clock{2}, Nstep_persnap::Integer) 
+    return Nstep_persnap*dclock.positions[1] + dclock.positions[2]
+end
+
 
 function synchronize!(sim::TBHSim, par::TBHParams)
     sim.usq .= sim.u.^2
-    tendency!(sim.dtu, sim.usq, sim.u, par.kmax)
+    tendency!(sim.dtu, sim.usq, sim.u, currenttime(sim, par), par.kmax)
 end
 
-function tendency!(dtu::Vector{NFr}, usq::Vector{NFr}, u::Vector{NFr}, kmax::Integer) where NFr<:Real
+function tendency!(dtu::Vector{NFr}, usq::Vector{NFr}, u::Vector{NFr}, t::NFr, kmax::Integer) where NFr<:Real
     # u = [u0, Re{u1}, ..., Re{ukmax}, Im{u1}, ..., Im{ukmax}]
     
     u0 = @view(u[1:1])
@@ -95,27 +173,59 @@ function timestep!(sim::TBHSim{NFr}, par::TBHParams{NFr}) where NFr<:Real
     for i=1:4
         copyto!(sim.urks[i], sim.u)
     end
-    # TODO allow explicit time dependence by appending sim.istep/par.dtinv to the argument list to tendency! 
+    t = currenttime(sim,par)
+    dt = 1/sim.dtstep_inv
     sim.usqrks[1] .= sim.urks[1].^2
-    tendency!(sim.dturks[1], sim.usqrks[1], sim.urks[1], par.kmax)
-    sim.urks[2] .+= (1/(2*par.dtinv)).*sim.dturks[1]
+    tendency!(sim.dturks[1], sim.usqrks[1], sim.urks[1], t, par.kmax)
+    sim.urks[2] .+= (1/(2*par.dtstep_inv)).*sim.dturks[1]
     sim.usqrks[2] .= sim.urks[2].^2
-    tendency!(sim.dturks[2], sim.usqrks[2], sim.urks[2], par.kmax)
-    sim.urks[3] .+= (1/(2*par.dtinv)).*sim.dturks[2]
+    tendency!(sim.dturks[2], sim.usqrks[2], sim.urks[2], t+dt/2, par.kmax)
+    sim.urks[3] .+= (1/(2*par.dtstep_inv)).*sim.dturks[2]
     sim.usqrks[3] .= sim.urks[3].^2
-    tendency!(sim.dturks[3], sim.usqrks[3], sim.urks[3], par.kmax)
-    sim.urks[4] .+= (1/par.dtinv).*sim.dturks[3]
+    tendency!(sim.dturks[3], sim.usqrks[3], sim.urks[3], t+dt/2, par.kmax)
+    sim.urks[4] .+= (1/par.dtstep_inv).*sim.dturks[3]
     sim.usqrks[4] .= sim.urks[4].^2
-    tendency!(sim.dturks[4], sim.usqrks[4], sim.urks[4], par.kmax)
+    tendency!(sim.dturks[4], sim.usqrks[4], sim.urks[4], t+dt, par.kmax)
     # Collect the total increment
     sim.usteprk .= 0
     for (i,coef) in enumerate([1,2,2,1])
         sim.usteprk .+= coef.*sim.dturks[i]
     end
-    sim.usteprk .*= (1/(6*par.dtinv))
+    sim.usteprk .*= dt/6
     sim.u .+= sim.usteprk
     synchronize!(sim, par)
-    sim.istep[] += 1
+    incrementclock!(sim.clock)
+end
+
+function integrate!(sim::TBHSim{NFr}, par::TBHParams{NFr}; clock_first_snap::Clock{2}, Nsnap::Integer, Nstep_persnap::Integer, outfile::Ornt{String}=nothing) where {NFr<:Real}
+    itsnap_init = 0
+    if isnotlater(clock_first_snap, sim.clock)
+        @infiltrate
+        error("You're asking to integrate through a timestamp in the past")
+    end
+    uoft = zeros(NFr, (2*par.kmax+1, Nsnap+1))
+    toft = zeros(Int64, (2,Nsnap+1))
+    Nstep_until_first_snap = totaltimesteps(subtractclocks(clock_first_snap, sim.clock))
+    for itstep = 1:Nstep_until_first_snap
+        timestep!(sim, par)
+    end
+    uoft[:,1] .= sim.u
+    toft[:,1] .= sim.clock.positions
+    for itsnap = 2:(Nsnap+1)
+        for itstep = 1:Nstep_persnap
+            timestep!(sim, par)
+        end
+        uoft[:,itsnap] .= sim.u
+        toft[:,itsnap] .= sim.clock.positions
+    end
+    if !isnothing(outfile)
+        jldopen(outfile,"w") do f
+            f["uoft"] = uoft
+            f["toft"] = toft
+            f["clockbases"] = [sim.clock.bases...]
+        end
+    end
+    return (uoft,toft)
 end
 
 # ------------- begin Observables -----------------
@@ -165,9 +275,10 @@ end
 # -------------- begin plotting ----------------------------
 #
 function plot_hov_trace(history_filepath::String, figure_filepath::String)
-    uoft,toft = jldopen(history_filepath, "r") do f
-        return f["uoft"],f["toft"]
+    uoft,isteps,t_init,dt = jldopen(history_filepath, "r") do f
+        return f["uoft"],f["isteps"],f["dt"]
     end
+    toft = t_init .+ dt.*isteps
     plot_hov_trace(uoft,toft,figure_filepath)
 end
 
@@ -221,27 +332,6 @@ function plot_hov_trace(uoft::Matrix{NFr}, toft::Vector{NFr}, outfilepath::Strin
 end
 #
 # -------------- end plotting ------------------------------
-function integrate!(sim::TBHSim{NFr}, par::TBHParams{NFr}; Ntout::Integer, Nstep_perout::Integer, outfile::Ornt{String}=nothing, istep_init::Ornt{Integer}=nothing) where NFr<:Real
-    uoft = zeros(NFr, (2*par.kmax+1, Ntout))
-    uoft[:,1] .= sim.u
-    if isnothing(istep_init); istep_init = sim.istep[]; end
-    for it_out = 2:Ntout
-        for it_step = 1:Nstep_perout
-            timestep!(sim, par)
-        end
-        uoft[:,it_out] .= sim.u
-    end
-    isteps = istep_init .+ Nstep_perout.*collect(0:Ntout-1)
-    if !isnothing(outfile)
-        jldopen(outfile,"w") do f
-            f["uoft"] = uoft
-            f["isteps"] = isteps
-        end
-    end
-
-    return (uoft,isteps)
-end
-
 
 
 function test_timestep()
@@ -252,15 +342,15 @@ function test_timestep()
     if todo["tendency"]
         seed = 9678
         rng = Random.MersenneTwister(seed)
-        par = TBHParams{NFr}(dtinv=1000)
-        Ntout = 2*par.dtinv
+        par = TBHParams{NFr}(dtstep_inv=1000)
+        Ntout = 2*par.dtstep_inv
         @show par
         sim = TBHSim(par)
         sim.u[2:3] .= 0.5
         synchronize!(sim, par)
         u_init,dtu_init = copy.((sim.u,sim.dtu))
         e_init,dte_init = energy(sim), energy_tendency(sim)
-        for it = 1:(duration*par.dtinv)
+        for it = 1:(duration*par.dtstep_inv)
             timestep!(sim, par)
         end
         u_fin,dtu_fin = copy.((sim.u,sim.dtu))

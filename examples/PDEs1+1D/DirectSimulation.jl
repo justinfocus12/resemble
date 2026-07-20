@@ -9,12 +9,13 @@ end
 
 struct TBHDSParams{NFt<:Integer} <: AbstractAlgoParams
     # index of the initial step
-    istep_init::NFt # foot in mouth
-    Nstep_perout::Ref{NFt}
-    Ntout_perchunk::Ref{NFt}
+    clock_init::Clock{2} 
+    clock_spinup::Clock{2}
+    Nstep_persnap::NFt 
+    Nsnap_perchunk::Ref{NFt} # The number of snapshots that are CREATED when running a chunk of DS. The number of saved-out states will be one greater.  
 end
 function strrep(dspar::TBHDSParams)
-    s = @sprintf("init%d", dspar.istep_init)
+    s = @sprintf("init%d-%d_spinup%d-%d", dspar.clock_init.positions..., dspar.clock_spinup.positions...)
     return s
 end
 
@@ -24,25 +25,34 @@ function extend_ensemble!(ens::Ensemble, scores::TBHDSScorecard, dspar::TBHDSPar
     history_filename = @sprintf("mem%d.jld2", Nmem+1)
     history_filepath = taproot(history_filename)
     pert = zeros(NFr,1)
-    istep_init = 0
+    sim = TBHSim(tbhpar,deepcopy(dspar.clock_init))
     if Nmem == 0
-        istep_init = dspar.istep_init
-        sim = TBHSim(tbhpar,istep_init)
         Random.rand!(scores.rng, @view(sim.u[2:3]), Float64)
-        synchronize!(sim, tbhpar)
-        # Set the index of the initial step
-        fdic_newmem = TBHFDIC{NFr}(dspar.istep_init, dspar.Nstep_perout[], dspar.Ntout_perchunk[], nothing, pert, history_filepath)
+        fdic_newmem = TBHFDIC{NFr}(
+                                   addclocks(dspar.clock_init, dspar.clock_spinup), 
+                                   dspar.Nstep_persnap, 
+                                   dspar.Nsnap_perchunk[], 
+                                   nothing, 
+                                   pert, 
+                                   history_filepath
+                                  )
     else
         init_cond_filepath = ens.memlist[Nmem].fdic.history_filepath
-        u_init,istep_init = jldopen(init_cond_filepath, "r") do f
-            return f["uoft"][:,end],f["isteps"][end]
+        jldopen(init_cond_filepath, "r") do f
+            sim.clock_init.positions .= f["toft"][:,end]
+            sim.u .= f["uoft"][:,end]
         end
-        fdic_newmem = TBHFDIC{NFr}(istep_init, dspar.Nstep_perout[], dspar.Ntout_perchunk[], init_cond_filepath, pert, history_filepath)
-        sim = TBHSim(tbhpar,istep_init)
-        sim.u .= u_init
+        fdic_newmem = TBHFDIC{NFr}(
+                                   clock_init, 
+                                   dspar.Nstep_persnap, 
+                                   dspar.Nsnap_perchunk[], 
+                                   init_cond_filepath, 
+                                   pert,
+                                   history_filepath
+                                 )
     end
     synchronize!(sim, tbhpar)
-    integrate!(sim, tbhpar; Ntout=fdic_newmem.Ntout, Nstep_perout=fdic_newmem.Nstep_perout, outfile=fdic_newmem.history_filepath) 
+    integrate!(sim, tbhpar; clock_first_snap=fdic_newmem.clock_first_snap, Nsnap=fdic_newmem.Nsnap, Nstep_persnap=fdic_newmem.Nstep_persnap, outfile=fdic_newmem.history_filepath) 
     # Update the databases
     Graphs.add_vertex!(ens.famtree)
     if Nmem > 0; Graphs.add_edge!(ens.famtree, Nmem, Nmem+1); end
@@ -56,19 +66,20 @@ function run_direct_simulation()
     todo = Dict{String,Bool}(
                              "overwrite" =>             1,
                              "run" =>                   1,
-                             "plot" =>                  1,
+                             "plot" =>                  0,
                              "compute_extreme_stats" => 0,
                             )
 
     NFr = Float16
     tbhpar = TBHParams{NFr}(kmax=32)
-    dtout_inv = 20
-    Nstep_perout = div(tbhpar.dtinv, dtout_inv)
-    chunk_duration = 5
-    Ntout_perchunk = chunk_duration * dtout_inv + 1
-    dspar = TBHDSParams(0, Ref(Nstep_perout), Ref(Ntout_perchunk))
+    clock_init = Clock(tbhpar)
+    clock_spinup = Clock(tbhpar)
+    clock_spinup.positions .= [12, 0]
+    Nstep_persnap = div(tbhpar.dtstep_inv, 20)
+    Nsnap_perchunk = Ref(5 * tbhpar.dtstep_inv)
+    dspar = TBHDSParams(clock_init, clock_spinup, Nstep_persnap, Nsnap_perchunk)
     rootdir = joinpath(
-                       "/Users/justinfinkel/Documents/postdoc_uchicago/resemble_data/PDEs1+1D/TruncatedBurgersHopf/2026-07-19/1",
+                       "/Users/justinfinkel/Documents/postdoc_uchicago/resemble_data/PDEs1+1D/TruncatedBurgersHopf/2026-07-20/1",
                        strrep(tbhpar),
                        strrep(dspar),
                       )
