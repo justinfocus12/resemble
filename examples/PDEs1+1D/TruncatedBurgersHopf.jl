@@ -277,11 +277,11 @@ function plot_hov_trace(history_filepath::String, figure_filepath::String)
         return f["uoft"],f["clockpositions"],f["clockbases"]
     end
     NFr = eltype(uoft)
-    toft = NFr.(cloft[1,:] .+ cloft[2,:]./clockbases[2])
+    toft = NFr.((cloft[1,:]*clockbases[2] .+ cloft[2,:])./clockbases[2])
     plot_hov_trace(uoft,toft,figure_filepath)
 end
 
-function plot_hov_trace(uoft::Matrix{NFr}, toft::Vector{NFr}, outfilepath::String; obsfun::Ornt{Function}=nothing, obsfunlims::Ornt{NTuple{2,NFr}}=nothing, x_target::NFr=pi) where NFr<:Real
+function plot_hov_trace(uoft::Matrix{NFr}, toft::Vector{NFr}, outfilepath::String; duration_plot::NFr=100, obsfun::Ornt{Function}=nothing, obsfunlims::Ornt{NTuple{2,NFr}}=nothing, x_target::NFr=pi) where NFr<:Real
     _,Nt = size(uoft)
     Nx = 251
     ugoft = spec2grid(uoft, Nx)
@@ -306,7 +306,7 @@ function plot_hov_trace(uoft::Matrix{NFr}, toft::Vector{NFr}, outfilepath::Strin
     thmax = theme_ax()
     xlimits = (0, 2pi)
     dt = toft[2]-toft[1]
-    tlimits = (toft[1]-dt/2, min(toft[end],toft[1]+100)+dt/2)
+    tlimits = (toft[1]-dt/2, min(toft[end],toft[1]+duration_plot)+dt/2)
     fig = Figure(size=(600,300))
     lout = fig[1,1] = GridLayout()
 

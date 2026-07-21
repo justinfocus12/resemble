@@ -10,12 +10,12 @@ end
 struct TBHDSParams{NFt<:Integer} <: AbstractAlgoParams
     # index of the initial step
     clock_init::Clock{2} 
-    clock_spinup::Clock{2}
+    dclock_spinup::Clock{2} # d in front means duration 
     Nstep_persnap::NFt 
     Nsnap_perchunk::Ref{NFt} # The number of snapshots that are CREATED when running a chunk of DS. The number of saved-out states will be one greater.  
 end
 function strrep(dspar::TBHDSParams)
-    s = @sprintf("init%d-%d_spinup%d-%d", dspar.clock_init.positions..., dspar.clock_spinup.positions...)
+    s = @sprintf("init%d-%d_spinup%d-%d", dspar.clock_init.positions..., dspar.dclock_spinup.positions...)
     return s
 end
 
@@ -29,7 +29,7 @@ function extend_ensemble!(ens::Ensemble, scores::TBHDSScorecard, dspar::TBHDSPar
     if Nmem == 0
         Random.rand!(scores.rng, @view(sim.u[2:3]), Float64)
         fdic_newmem = TBHFDIC{NFr}(
-                                   addclocks(dspar.clock_init, dspar.clock_spinup), 
+                                   addclocks(dspar.clock_init, dspar.dclock_spinup), 
                                    dspar.Nstep_persnap, 
                                    dspar.Nsnap_perchunk[], 
                                    nothing, 
@@ -56,7 +56,8 @@ function extend_ensemble!(ens::Ensemble, scores::TBHDSScorecard, dspar::TBHDSPar
     # Update the databases
     Graphs.add_vertex!(ens.famtree)
     if Nmem > 0; Graphs.add_edge!(ens.famtree, Nmem, Nmem+1); end
-    newmem = EnsembleMember{Int64}(0, fdic_newmem.Nsnap, fdic_newmem)
+    snap_init = (Nmem == 0 ? 0 : ens.memlist[Nmem].snap_init+ens.memlist[Nmem].Nsnap)
+    newmem = EnsembleMember(snap_init, fdic_newmem.Nsnap, fdic_newmem)
     push!(ens.memlist, newmem) 
     write_ensemble(ens, ens.rootdir)
     write_scorecard(scores, ens.rootdir)
@@ -67,19 +68,19 @@ function run_direct_simulation()
                              "overwrite" =>             1,
                              "run" =>                   1,
                              "plot" =>                  1,
-                             "compute_extreme_stats" => 0,
+                             "compute_extreme_stats" => 1,
                             )
 
     NFr = Float32
     tbhpar = TBHParams{NFr}(kmax=32)
     clock_init = Clock(tbhpar)
-    clock_spinup = Clock(tbhpar)
-    clock_spinup.positions .= [12, 0]
-    Nstep_persnap = div(tbhpar.dtstep_inv, 20)
+    dclock_spinup = Clock(tbhpar)
+    dclock_spinup.positions .= [12, 0]
+    Nstep_persnap = div(tbhpar.dtstep_inv, 20) # (1/dt) / (1/(snapshot interval))
     Nsnap_perchunk = Ref(5 * tbhpar.dtstep_inv)
-    dspar = TBHDSParams(clock_init, clock_spinup, Nstep_persnap, Nsnap_perchunk)
+    dspar = TBHDSParams(clock_init, dclock_spinup, Nstep_persnap, Nsnap_perchunk)
     rootdir = joinpath(
-                       "/Users/justinfinkel/Documents/postdoc_uchicago/resemble_data/PDEs1+1D/TruncatedBurgersHopf/2026-07-20/1",
+                       "/Users/justinfinkel/Documents/postdoc_uchicago/resemble_data/PDEs1+1D/TruncatedBurgersHopf/2026-07-21/2",
                        strrep(tbhpar),
                        strrep(dspar),
                       )
@@ -91,7 +92,7 @@ function run_direct_simulation()
     if (!todo["overwrite"]) && isfile(joinpath(rootdir, "ensemble.jld2")) && isfile(joinpath(rootdir,"scorecard.jld2"))
         ens,scores = read_ensemble_scores(rootdir)
     else
-        ens = Ensemble(Int64,rootdir)
+        ens = Ensemble(rootdir)
         scores = TBHDSScorecard{NFr}(Random.MersenneTwister(7921))
     end
 
@@ -106,43 +107,43 @@ function run_direct_simulation()
         uoft,cloft,clockbases = jldopen(ens.memlist[Nmem].fdic.history_filepath, "r") do f
             return f["uoft"],f["clockpositions"],f["clockbases"]
         end
-        toft = NFr.(cloft[1,:] .+ cloft[2,:]./tbhpar.dtstep_inv)
+        toft = NFr.(cloft[1,:] .+ cloft[2,:]./clockbases[2])
 
-        @infiltrate
-        plot_hov_trace(uoft, toft, joinpath(plotdir,"hov_trace.png"); x_target=NFr(pi))
+        plot_hov_trace(uoft, toft, joinpath(plotdir,"hov_trace.png"); duration_plot=NFr(20.0), x_target=NFr(pi))
     end
 
     if todo["compute_extreme_stats"]
         # Statistics of interest are the energy over various ranges of x 
         Nmem = enssize(ens)
-        durations = [ens.memlist[mem].duration for mem=1:Nmem]
-        duration_total = ens.memlist[Nmem].init_time + ens.memlist[Nmem].duration - ens.memlist[1].init_time
-        @infiltrate
-        @assert sum(durations) == duration_total
-        obsfun = trajectorize(u->exp(spec2gridpoint(u, NFr(pi))/2))
-        obsname = "exp[𝑢(π,𝑡)/2]"
-        Roft = zeros(NFr,duration_total+1)
-        toft = zeros(NFr,duration_total+1)
+        Nsnaps = [ens.memlist[mem].Nsnap for mem=1:Nmem]
+        Nsnap_total = ens.memlist[Nmem].snap_init + ens.memlist[Nmem].Nsnap - ens.memlist[1].snap_init
+        @assert sum(Nsnaps) == Nsnap_total
+        obsfun = trajectorize(u->(spec2gridpoint(u, NFr(pi))^2)/2)
+        obsname = "(½)𝑢(π,𝑡)²"
+        Roft = zeros(NFr,Nsnap_total+1)
+        toft = zeros(Rational{Int64},Nsnap_total+1)
         it1 = 1
+        dtsnap::Rational{Int64} = 0
         for mem = 1:Nmem
             jldopen(ens.memlist[mem].fdic.history_filepath, "r") do f
                 Roft_new = obsfun(f["uoft"])
+                toft_new = f["clockpositions"][1,:] .+ f["clockpositions"][2,:]//f["clockbases"][2]
                 if mem > 1
-                    @assert toft[it1] .== f["toft"][1]
+                    @assert toft[it1] .== toft_new[1]
                     @assert Roft[it1] == Roft_new[1]
                 end
-                Roft[it1:it1+durations[mem]] .= Roft_new
-                toft[it1:it1+durations[mem]] .= f["toft"]
-                it1 += durations[mem]
+                Roft[it1:it1+Nsnaps[mem]] .= Roft_new
+                toft[it1:it1+Nsnaps[mem]] .= toft_new
+                it1 += Nsnaps[mem]
             end
         end
+        dtsnap = toft[2] - toft[1]
+        Nsnap_spinup = round(Int64, 100 // dtsnap) 
+        Nsnap_plot = round(Int64, 20 // dtsnap) 
+        Nsnap_stat = Nsnap_total - Nsnap_spinup
 
-        duration_spinup = round(Integer, 5/tbhpar.dt)
-        duration_plot = round(Integer, 2.5/tbhpar.dt)
-        duration_stat = duration_total - duration_spinup
-
-        tidx_plot = duration_spinup+1 .+ (1:duration_plot)
-        tidx_stat = duration_spinup+1 .+ (1:duration_stat)
+        tidx_plot = Nsnap_spinup+1 .+ (1:Nsnap_plot)
+        tidx_stat = Nsnap_spinup+1 .+ (1:Nsnap_stat)
 
         Rmin,Rmax = [1.01 -0.01; -0.01 1.01] * collect(extrema(Roft))
         bineds = range(Rmin, Rmax; length=40)

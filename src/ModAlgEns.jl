@@ -8,7 +8,6 @@ export Ornt,
        AbstractPhysicsParams,
        EnsembleMember,
        Ensemble,
-       DSParams,
        get_timespan,
        read_ensemble_scores,
        write_ensemble,
@@ -56,22 +55,21 @@ function get_timespan(fdic::AbstractMemberFDIC)
     return error("Every subtype of AbstractMemberFDIC needs a function get_timespan to return Duration and Initial Conditions. This rule applies to fdic, which is of type $(typeof(fdic)).")
 end
 
-struct EnsembleMember{TT<:Integer}
-    # From the EnsembleMember perspective, every snapshot is 1 time unit 
-    # TT is the time type 
-    init_time::TT
-    duration::TT
+struct EnsembleMember
+    # Timing doesn't have to correlate with numerical timestep or physical time units 
+    snap_init::Int64
+    Nsnap::Int64 # how many time intervals are in this trajectory segment
     fdic::AbstractMemberFDIC 
 end
 
-struct Ensemble{TT<:Integer}
+struct Ensemble
     rootdir::String
-    memlist::Vector{EnsembleMember{TT}}
+    memlist::Vector{EnsembleMember}
     famtree::Graphs.DiGraph
-    function Ensemble(::Type{TT}, rootdir::String) where TT<:Integer
-        memlist = Vector{EnsembleMember{TT}}([])
+    function Ensemble(rootdir::String) 
+        memlist = Vector{EnsembleMember}([])
         famtree = Graphs.SimpleDiGraph(0)
-        return new{TT}(rootdir, memlist, famtree)
+        return new(rootdir, memlist, famtree)
     end
 end
 
@@ -104,13 +102,5 @@ function write_scorecard(scores::AbstractScorecard, rootdir::String)
 end
 # ------- for the DS "algorithm" ----------------
 
-struct DSParams{TT<:Integer} <: AbstractAlgoParams
-    init_time::TT
-    chunk_duration::Ref{TT} # units in quarter-days. total length of trajectory wll be duration+1
-end
-function strrep(dspar::DSParams)
-    s = @sprintf("DS_t0%d", dspar.init_time)
-    return s
-end
 
 #end # module ModAlgEns
