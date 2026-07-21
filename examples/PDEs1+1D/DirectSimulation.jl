@@ -39,11 +39,11 @@ function extend_ensemble!(ens::Ensemble, scores::TBHDSScorecard, dspar::TBHDSPar
     else
         init_cond_filepath = ens.memlist[Nmem].fdic.history_filepath
         jldopen(init_cond_filepath, "r") do f
-            sim.clock_init.positions .= f["toft"][:,end]
+            sim.clock.positions .= f["clockpositions"][:,end]
             sim.u .= f["uoft"][:,end]
         end
         fdic_newmem = TBHFDIC{NFr}(
-                                   clock_init, 
+                                   deepcopy(sim.clock), 
                                    dspar.Nstep_persnap, 
                                    dspar.Nsnap_perchunk[], 
                                    init_cond_filepath, 
@@ -56,7 +56,7 @@ function extend_ensemble!(ens::Ensemble, scores::TBHDSScorecard, dspar::TBHDSPar
     # Update the databases
     Graphs.add_vertex!(ens.famtree)
     if Nmem > 0; Graphs.add_edge!(ens.famtree, Nmem, Nmem+1); end
-    newmem = EnsembleMember{Integer}(istep_init, dspar.Ntout_perchunk[]-1, fdic_newmem)
+    newmem = EnsembleMember{Int64}(0, fdic_newmem.Nsnap, fdic_newmem)
     push!(ens.memlist, newmem) 
     write_ensemble(ens, ens.rootdir)
     write_scorecard(scores, ens.rootdir)
@@ -66,11 +66,11 @@ function run_direct_simulation()
     todo = Dict{String,Bool}(
                              "overwrite" =>             1,
                              "run" =>                   1,
-                             "plot" =>                  0,
+                             "plot" =>                  1,
                              "compute_extreme_stats" => 0,
                             )
 
-    NFr = Float16
+    NFr = Float32
     tbhpar = TBHParams{NFr}(kmax=32)
     clock_init = Clock(tbhpar)
     clock_spinup = Clock(tbhpar)
@@ -91,7 +91,7 @@ function run_direct_simulation()
     if (!todo["overwrite"]) && isfile(joinpath(rootdir, "ensemble.jld2")) && isfile(joinpath(rootdir,"scorecard.jld2"))
         ens,scores = read_ensemble_scores(rootdir)
     else
-        ens = Ensemble(Integer,rootdir)
+        ens = Ensemble(Int64,rootdir)
         scores = TBHDSScorecard{NFr}(Random.MersenneTwister(7921))
     end
 
@@ -103,10 +103,13 @@ function run_direct_simulation()
 
     if todo["plot"]
         Nmem = enssize(ens)
-        uoft,toft = jldopen(ens.memlist[Nmem].fdic.history_filepath, "r") do f
-            return f["uoft"],f["toft"]
+        uoft,cloft,clockbases = jldopen(ens.memlist[Nmem].fdic.history_filepath, "r") do f
+            return f["uoft"],f["clockpositions"],f["clockbases"]
         end
-        plot_hov_trace(uoft, toft, joinpath(plotdir,"hov_trace.png"); obsfun=energy, x_target=NFr(pi))
+        toft = NFr.(cloft[1,:] .+ cloft[2,:]./tbhpar.dtstep_inv)
+
+        @infiltrate
+        plot_hov_trace(uoft, toft, joinpath(plotdir,"hov_trace.png"); x_target=NFr(pi))
     end
 
     if todo["compute_extreme_stats"]

@@ -57,6 +57,7 @@ function get_timespan(fdic::AbstractMemberFDIC)
 end
 
 struct EnsembleMember{TT<:Integer}
+    # From the EnsembleMember perspective, every snapshot is 1 time unit 
     # TT is the time type 
     init_time::TT
     duration::TT

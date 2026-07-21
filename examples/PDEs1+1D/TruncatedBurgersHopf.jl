@@ -15,6 +15,7 @@ Base.@kwdef struct TBHParams{NFr<:Real} <: AbstractPhysicsParams
     dtstep_inv::Integer = 1000  # how many numerical timesteps per physical time unit. 
 end
 
+# -------- Clock logic ----------
 struct Clock{Ngears}
     bases::NTuple{Ngears,Int64} 
     positions::MVector{Ngears,Int64}
@@ -72,6 +73,8 @@ function subtractclocks(A::Clock{Ngears}, B::Clock{Ngears}) where Ngears
     subtractclocks!(C, B)
     return C
 end
+# -----------------------------------------------------------
+
 struct TBHFDIC{NFr<:Real} <: AbstractMemberFDIC
     clock_first_snap::Clock{2}
     Nstep_persnap::Integer 
@@ -123,8 +126,8 @@ function clockfloor(t::NFr, par::TBHParams{NFr}) where NFr<:Real
     return clockfloor(t, bases)
 end
 
-function totaltimesteps(dclock::Clock{2}, Nstep_persnap::Integer) 
-    return Nstep_persnap*dclock.positions[1] + dclock.positions[2]
+function totaltimesteps(dclock::Clock{2})
+    return dclock.bases[2]*dclock.positions[1] + dclock.positions[2]
 end
 
 
@@ -174,7 +177,7 @@ function timestep!(sim::TBHSim{NFr}, par::TBHParams{NFr}) where NFr<:Real
         copyto!(sim.urks[i], sim.u)
     end
     t = currenttime(sim,par)
-    dt = 1/sim.dtstep_inv
+    dt = NFr(1/par.dtstep_inv)
     sim.usqrks[1] .= sim.urks[1].^2
     tendency!(sim.dturks[1], sim.usqrks[1], sim.urks[1], t, par.kmax)
     sim.urks[2] .+= (1/(2*par.dtstep_inv)).*sim.dturks[1]
@@ -198,34 +201,29 @@ function timestep!(sim::TBHSim{NFr}, par::TBHParams{NFr}) where NFr<:Real
 end
 
 function integrate!(sim::TBHSim{NFr}, par::TBHParams{NFr}; clock_first_snap::Clock{2}, Nsnap::Integer, Nstep_persnap::Integer, outfile::Ornt{String}=nothing) where {NFr<:Real}
-    itsnap_init = 0
-    if isnotlater(clock_first_snap, sim.clock)
-        @infiltrate
-        error("You're asking to integrate through a timestamp in the past")
-    end
-    uoft = zeros(NFr, (2*par.kmax+1, Nsnap+1))
-    toft = zeros(Int64, (2,Nsnap+1))
     Nstep_until_first_snap = totaltimesteps(subtractclocks(clock_first_snap, sim.clock))
+    uoft = zeros(NFr, (2*par.kmax+1, Nsnap+1))
+    cloft = zeros(Int64, (2,Nsnap+1))
     for itstep = 1:Nstep_until_first_snap
         timestep!(sim, par)
     end
     uoft[:,1] .= sim.u
-    toft[:,1] .= sim.clock.positions
+    cloft[:,1] .= sim.clock.positions
     for itsnap = 2:(Nsnap+1)
         for itstep = 1:Nstep_persnap
             timestep!(sim, par)
         end
         uoft[:,itsnap] .= sim.u
-        toft[:,itsnap] .= sim.clock.positions
+        cloft[:,itsnap] .= sim.clock.positions
     end
     if !isnothing(outfile)
         jldopen(outfile,"w") do f
             f["uoft"] = uoft
-            f["toft"] = toft
+            f["clockpositions"] = cloft
             f["clockbases"] = [sim.clock.bases...]
         end
     end
-    return (uoft,toft)
+    return (uoft,cloft)
 end
 
 # ------------- begin Observables -----------------
@@ -275,14 +273,15 @@ end
 # -------------- begin plotting ----------------------------
 #
 function plot_hov_trace(history_filepath::String, figure_filepath::String)
-    uoft,isteps,t_init,dt = jldopen(history_filepath, "r") do f
-        return f["uoft"],f["isteps"],f["dt"]
+    uoft,cloft,clockbases = jldopen(history_filepath, "r") do f
+        return f["uoft"],f["clockpositions"],f["clockbases"]
     end
-    toft = t_init .+ dt.*isteps
+    NFr = eltype(uoft)
+    toft = NFr.(cloft[1,:] .+ cloft[2,:]./clockbases[2])
     plot_hov_trace(uoft,toft,figure_filepath)
 end
 
-function plot_hov_trace(uoft::Matrix{NFr}, toft::Vector{NFr}, outfilepath::String; obsfun::Ornt{Function}=nothing, x_target::NFr=pi) where NFr<:Real
+function plot_hov_trace(uoft::Matrix{NFr}, toft::Vector{NFr}, outfilepath::String; obsfun::Ornt{Function}=nothing, obsfunlims::Ornt{NTuple{2,NFr}}=nothing, x_target::NFr=pi) where NFr<:Real
     _,Nt = size(uoft)
     Nx = 251
     ugoft = spec2grid(uoft, Nx)
@@ -292,9 +291,18 @@ function plot_hov_trace(uoft::Matrix{NFr}, toft::Vector{NFr}, outfilepath::Strin
     # Local observable: u measured at a specific x (uatx)
     ix = argmin(abs.(xs .- x_target)) # location where the observable is measured 
     uatx = ugoft[ix,:]
-    Rofu = (isnothing(obsfun) ? energy : obsfun)(uoft)
-    Rlimits = [minimum(Rofu), maximum(Rofu)]
-
+    Rofu,Rlimits = let
+        if isnothing(obsfun)
+            Rofu = energy(uoft) 
+            Rlimits = [0, 2*maximum(Rofu)]
+        else
+            Rofu = obsfun(uoft)
+            if isnothing(obsfunlims)
+                Rlimits = [minimum(Rofu), maximum(Rofu)]
+            end
+        end
+        Rofu,Rlimits
+    end
     thmax = theme_ax()
     xlimits = (0, 2pi)
     dt = toft[2]-toft[1]
