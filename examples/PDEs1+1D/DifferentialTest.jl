@@ -35,6 +35,7 @@ mutable struct TBHDifScorecard{NFr<:Real} <: AbstractScorecard
 end
 
 function extend_ensemble!(ens::Ensemble, scores::TBHDifScorecard, difpar::TBHDifParams, tbhpar::TBHParams{NFr}) where NFr<:Real
+    # TODO migrate and generalize this function 
     Nmem = enssize(ens)
     taproot = s->joinpath(ens.rootdir, "traj", s)
     history_filename = @sprintf("mem%d.jld2", Nmem+1)
@@ -83,7 +84,7 @@ function extend_ensemble!(ens::Ensemble, scores::TBHDifScorecard, difpar::TBHDif
     println("Pre-integrate_with_observables")
     uatx = integrate_with_observables(fdic_newmem.pert[1])
     println("Post--integrate_with_observables")
-    uatx_dif = 0.0 #derivative(uatxattfun, fdic_newmem.pert[1])
+    uatx_dif = 0.0 # derivative(integrate_with_observables, fdic_newmem.pert[1])
     
     #duatxatt_dphi, uatxatt = autodiff(ForwardWithPrimal, Const(uatxattfun), Duplicated(fdic_newmem.pert[1], NFr(1.0)))
 
@@ -93,7 +94,7 @@ function extend_ensemble!(ens::Ensemble, scores::TBHDifScorecard, difpar::TBHDif
     push!(scores.dphases, fdic_newmem.pert[1])
     Graphs.add_vertex!(ens.famtree)
     if Nmem > 0; Graphs.add_edge!(ens.famtree, Nmem, Nmem+1); end
-    snap_init = (Nmem == 0 ? 0 : ens.memlist[Nmem].snap_init+ens.memlist[Nmem].Nsnap)
+    snap_init = (Nmem == 0 ? 0 : ens.memlist[1].snap_init+ens.memlist[1].Nsnap)
     newmem = EnsembleMember(snap_init, fdic_newmem.Nsnap, fdic_newmem)
     push!(ens.memlist, newmem) 
     write_ensemble(ens, ens.rootdir)
@@ -102,27 +103,27 @@ end
 
 function run_differential_test()
     todo = Dict{String,Bool}(
-                             "overwrite" =>             1,
-                             "run" =>                   1,
+                             "overwrite" =>             0,
+                             "run" =>                   0,
                              "plot" =>                  1,
                             )
 
-    computer = "dsicluster"
+    computer = "jflaptop"
     NFr = Float32
     tbhpar = TBHParams{NFr}(kmax=32)
     clock_init = Clock(tbhpar)
     dclock_spinup = Clock(tbhpar)
     dclock_spinup.positions .= [12, 0]
     dtsnap = 1//20
-    Nstep_persnap = round(Integer, dtsnap * tbhpar.dtstep_inv)  # (1/dt) / (1/(snapshot interval))
+    Nstep_persnap = round(Int64, dtsnap * tbhpar.dtstep_inv)
     Nsnap_trunk = round(Int64, 7/dtsnap)
-    Nsnap_branch = round(Int64, 5/dtsnap)
+    Nsnap_branch = round(Int64, 10/dtsnap)
     Nbranch = Ref{Int64}(32)
-    snap_targets = [1,2,4,8,16]
+    snap_targets = round.(Int64, [1/20,1/10,1/5,1,1.5,2.0]./dtsnap)
     difpar = TBHDifParams(; (; clock_init, dclock_spinup, Nstep_persnap, Nsnap_trunk, Nsnap_branch, Nbranch, snap_targets)...)
     exptdir = let
         if computer == "jflaptop"
-            "/Users/justinfinkel/Documents/postdoc_uchicago/resemble_data/PDEs1+1D/TruncatedBurgersHopf/2026-07-21/2"
+            "/Users/justinfinkel/Documents/postdoc_uchicago/resemble_data/PDEs1+1D/TruncatedBurgersHopf/2026-07-22/1"
         elseif computer == "dsicluster"
             "/net/scratch/jfinkel/resemble/PDEs1+1D/TruncatedBurgersHopf/2026-07-21/2"
         end
@@ -165,6 +166,27 @@ function run_differential_test()
         duatxs = uatxs .- uatxs[:,1:1]
         duatxlims = extrema(duatxs)
         pertlims = extrema(perts)
+
+        # Timeseries
+        fig = Figure(size=(400,200))
+        lout = fig[1,1] = GridLayout()
+        ax = Axis(lout[1,1]; xlabel="𝑡", ylabel="𝑢(π,𝑡)")
+        tlo = thi = 0.0
+        for mem = vcat(2:Nmem, 1)
+            lineargs = (mem==1 ? (; color=:black, linestyle=(:dash,:dense)) : (; color=:grey79))
+            toft = dtsnap .* (ens.memlist[mem].snap_init .+ collect(0:ens.memlist[mem].Nsnap))
+            lines!(ax, toft, scores.uatxs[mem]; lineargs...)
+            if mem==1
+                vlines!(ax, toft[end]; color=:red)
+                tlo = toft[1]
+            elseif mem==2
+                vlines!(ax, toft[difpar.snap_targets]; color=:dodgerblue)
+                thi = toft[difpar.snap_targets[end]]
+            end
+        end
+        xlims!(ax, tlo, thi)
+        save(joinpath(plotdir,"spaghetti.png"), fig)
+
         fig = Figure(size=(400,100*Ntgt))
         lout = fig[1,1] = GridLayout()
         for itgt = 1:Ntgt
@@ -172,7 +194,7 @@ function run_differential_test()
                       lout[itgt,1]; 
                       theme_ax()...,
                       xlabel=@sprintf("δϕ%s", subscr(difpar.pert_wavenum)), 
-                      ylabel=@sprintf("%s1/%d",itgt==1 ? "𝑡 = \n" : "", round(Integer,1/(dtsnap*snap_targets[itgt]))), 
+                      ylabel=@sprintf("%s%.2f",itgt==1 ? "𝑡 = \n" : "", dtsnap*snap_targets[itgt]), 
                       title=@sprintf("δ𝑢(π,𝑡)"),
                       ylabelrotation=0,yticklabelrotation=0,
                       xlabelvisible=(itgt==Ntgt), xticklabelsvisible=(itgt==Ntgt), titlevisible=(itgt==1),
