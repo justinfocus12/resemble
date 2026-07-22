@@ -132,7 +132,6 @@ end
 
 
 function synchronize!(sim::TBHSim, par::TBHParams)
-    sim.usq .= sim.u.^2
     tendency!(sim.dtu, sim.usq, sim.u, currenttime(sim, par), par.kmax)
 end
 
@@ -178,23 +177,16 @@ function timestep!(sim::TBHSim{NFr}, par::TBHParams{NFr}) where NFr<:Real
     end
     t = currenttime(sim,par)
     dt = NFr(1/par.dtstep_inv)
-    sim.usqrks[1] .= sim.urks[1].^2
+    dthalf = dt/2
     tendency!(sim.dturks[1], sim.usqrks[1], sim.urks[1], t, par.kmax)
-    sim.urks[2] .+= (1/(2*par.dtstep_inv)).*sim.dturks[1]
-    sim.usqrks[2] .= sim.urks[2].^2
+    sim.urks[2] .+= dthalf.*sim.dturks[1]
     tendency!(sim.dturks[2], sim.usqrks[2], sim.urks[2], t+dt/2, par.kmax)
-    sim.urks[3] .+= (1/(2*par.dtstep_inv)).*sim.dturks[2]
-    sim.usqrks[3] .= sim.urks[3].^2
+    sim.urks[3] .+= dthalf.*sim.dturks[2]
     tendency!(sim.dturks[3], sim.usqrks[3], sim.urks[3], t+dt/2, par.kmax)
-    sim.urks[4] .+= (1/par.dtstep_inv).*sim.dturks[3]
-    sim.usqrks[4] .= sim.urks[4].^2
+    sim.urks[4] .+= dt.*sim.dturks[3]
     tendency!(sim.dturks[4], sim.usqrks[4], sim.urks[4], t+dt, par.kmax)
     # Collect the total increment
-    sim.usteprk .= 0
-    for (i,coef) in enumerate([1,2,2,1])
-        sim.usteprk .+= coef.*sim.dturks[i]
-    end
-    sim.usteprk .*= dt/6
+    sim.usteprk .= (dt/6).*((sim.dturks[1] .+ sim.dturks[4]) .+ 2 .* (sim.dturks[2] .+ sim.dturks[3]))
     sim.u .+= sim.usteprk
     synchronize!(sim, par)
     incrementclock!(sim.clock)

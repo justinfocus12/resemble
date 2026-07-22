@@ -88,6 +88,7 @@ function extend_ensemble!(ens::Ensemble, scores::TBHDifScorecard, difpar::TBHDif
     # Update the databases
     push!(scores.uatxs, uatx)
     push!(scores.uatxs_dif, uatx_dif)
+    push!(scores.dphases, fdic_newmem.pert[1])
     Graphs.add_vertex!(ens.famtree)
     if Nmem > 0; Graphs.add_edge!(ens.famtree, Nmem, Nmem+1); end
     snap_init = (Nmem == 0 ? 0 : ens.memlist[Nmem].snap_init+ens.memlist[Nmem].Nsnap)
@@ -110,14 +111,14 @@ function run_differential_test()
     dclock_spinup = Clock(tbhpar)
     dclock_spinup.positions .= [12, 0]
     dtsnap = 1//20
-    Nstep_persnap = div(tbhpar.dtstep_inv, 1//dtsnap) # (1/dt) / (1/(snapshot interval))
-    Nsnap_trunk = round(Int64, 7/dtsnap)
-    Nsnap_branch = round(Int64, 5/dtsnap)
+    Nstep_persnap = div(tbhpar.dtstep_inv, dtsnap)  # (1/dt) / (1/(snapshot interval))
+    Nsnap_trunk = round(Int64, 3/dtsnap)
+    Nsnap_branch = round(Int64, 2/dtsnap)
     Nbranch = Ref{Int64}(32)
     snap_targets = [1,2,4,8,16]
     difpar = TBHDifParams(; (; clock_init, dclock_spinup, Nstep_persnap, Nsnap_trunk, Nsnap_branch, Nbranch, snap_targets)...)
     rootdir = joinpath(
-                       "/Users/justinfinkel/Documents/postdoc_uchicago/resemble_data/PDEs1+1D/TruncatedBurgersHopf/2026-07-21/1",
+                       "/Users/justinfinkel/Documents/postdoc_uchicago/resemble_data/PDEs1+1D/TruncatedBurgersHopf/2026-07-21/2",
                        strrep(tbhpar),
                        strrep(difpar),
                       )
@@ -135,6 +136,7 @@ function run_differential_test()
 
     if todo["run"]
         while enssize(ens) < difpar.Nbranch[] + 1
+            @show enssize(ens)
             extend_ensemble!(ens, scores, difpar, tbhpar)
         end
     end
@@ -142,37 +144,35 @@ function run_differential_test()
     if todo["plot"]
         Nmem = enssize(ens)
         ens,scores = read_ensemble_scores(rootdir)
-        asts_plot = 1 ./ reverse([2,4,8,16,32])
-        Nast = length(asts_plot)
-        tidxs_plot = round.(Integer, asts_plot./tbhpar.dt) .+ 1
         perts = zeros(NFr,difpar.Nbranch[])
-        uatxs = zeros(NFr,(Nast,difpar.Nbranch[]))
+        Ntgt = length(difpar.snap_targets)
+        uatxs = zeros(NFr,(Ntgt,difpar.Nbranch[]))
         for i_branch = 1:difpar.Nbranch[]
-            mem = i_branch + 2
-            perts[i_branch] = ens.memlist[mem].fdic.pert[1]
-            uatxs[:,i_branch] .= scores.uatxs[mem][tidxs_plot]
+            mem = i_branch + 1
+            perts[i_branch] = scores.dphases[mem] #ens.memlist[mem].fdic.pert[1]
+            uatxs[:,i_branch] .= scores.uatxs[mem][difpar.snap_targets]
         end
         duatxs = uatxs .- uatxs[:,1:1]
         duatxlims = extrema(duatxs)
         pertlims = extrema(perts)
-        fig = Figure(size=(400,100*Nast))
+        fig = Figure(size=(400,100*Ntgt))
         lout = fig[1,1] = GridLayout()
-        for iast = 1:Nast
+        for itgt = 1:Ntgt
             ax = Axis(
-                      lout[iast,1]; 
+                      lout[itgt,1]; 
                       theme_ax()...,
                       xlabel=@sprintf("δϕ%s", subscr(difpar.pert_wavenum)), 
-                      ylabel=@sprintf("%s1/%d",iast==1 ? "𝑡 = \n" : "", round(Integer,1/asts_plot[iast])), 
+                      ylabel=@sprintf("%s1/%d",itgt==1 ? "𝑡 = \n" : "", round(Integer,dtsnap*snap_targets[itgt])), 
                       title=@sprintf("δ𝑢(π,𝑡)"),
                       ylabelrotation=0,yticklabelrotation=0,
-                      xlabelvisible=(iast==Nast), xticklabelsvisible=(iast==Nast), titlevisible=(iast==1),
+                      xlabelvisible=(itgt==Ntgt), xticklabelsvisible=(itgt==Ntgt), titlevisible=(itgt==1),
                       limits=(pertlims,duatxlims)
                      )
 
-            scatter!(ax, perts, duatxs[iast,:]; color=:red, markersize=5)
+            scatter!(ax, perts, duatxs[itgt,:]; color=:red, markersize=5)
         end
-        for iast=1:Nast-1
-            rowgap!(lout, iast, 0)
+        for itgt=1:Ntgt-1
+            rowgap!(lout, itgt, 0)
         end
         save(joinpath(plotdir,"response_uatx.png"), fig)
     end
