@@ -9,7 +9,7 @@ export Ornt,
        EnsembleMember,
        Ensemble,
        get_timespan,
-       read_ensemble_scores,
+       read_ensemble_scorecard,
        write_ensemble,
        enssize,
        extend_ensemble!
@@ -73,31 +73,35 @@ struct Ensemble
     end
 end
 
-function read_ensemble_scores(rootdir::String)
-    ens = jldopen(joinpath(rootdir, "ensemble.jld2"), "r") do f
-        return f["ens"] # TODO maybe serialize 
+function read_ensemble_scorecard(rootdir::String)
+    ense = jldopen(joinpath(rootdir, "ensemble.jld2"), "r") do f
+        return f["ense"] # TODO maybe serialize 
     end
-    scores = jldopen(joinpath(rootdir, "scorecard.jld2"), "r") do f
-        return f["scores"] # TODO maybe serialize 
+    scrd = jldopen(joinpath(rootdir, "scorecard.jld2"), "r") do f
+        return f["scrd"] # TODO maybe serialize 
     end
-    return ens, scores
+    return ense, scrd
 end
 
-function write_ensemble(ens::Ensemble, rootdir::String)
+function write_ensemble(ense::Ensemble, rootdir::String)
     jldopen(joinpath(rootdir, "ensemble.jld2"), "w") do f
-        f["ens"] = ens # TODO maybe serialize 
+        f["ense"] = ense # TODO maybe serialize 
     end
 end
 
-function enssize(ens::Ensemble); return length(ens.memlist); end # overloads the size method
+function enssize(ense::Ensemble); return length(ense.memlist); end # overloads the size method
 
-function extend_ensemble!(ens::Ensemble, scores::AbstractScorecard, algpar::AbstractAlgoParams, physpar::AbstractPhysicsParams)
+function extend_ensemble!(ense::Ensemble, scrd::AbstractScorecard, alpa::AbstractAlgoParams, phpa::AbstractPhysicsParams)
     return error("Every subtype of Ensemble needs a function extend_ensemble!")
 end
 
-function write_scorecard(scores::AbstractScorecard, rootdir::String)
+function integrate(fdic::AbstractMemberFDIC, Nsnap::Int64,)
+    return error("Need an integrate! function")
+end
+
+function write_scorecard(scrd::AbstractScorecard, rootdir::String)
     jldopen(joinpath(rootdir, "scorecard.jld2"), "w") do f
-        f["scores"] = scores # TODO maybe serialize 
+        f["scrd"] = scrd # TODO maybe serialize 
     end
 end
 # ------- for the DS "algorithm" ----------------
