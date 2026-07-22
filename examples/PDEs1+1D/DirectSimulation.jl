@@ -52,6 +52,7 @@ function extend_ensemble!(ens::Ensemble, scores::TBHDSScorecard, dspar::TBHDSPar
                                  )
     end
     synchronize!(sim, tbhpar)
+    @infiltrate
     integrate!(sim, tbhpar; clock_first_snap=fdic_newmem.clock_first_snap, Nsnap=fdic_newmem.Nsnap, Nstep_persnap=fdic_newmem.Nstep_persnap, outfile=fdic_newmem.history_filepath) 
     # Update the databases
     Graphs.add_vertex!(ens.famtree)
@@ -71,16 +72,26 @@ function run_direct_simulation()
                              "compute_extreme_stats" => 1,
                             )
 
+    computer = "dsicluster"
     NFr = Float32
     tbhpar = TBHParams{NFr}(kmax=32)
     clock_init = Clock(tbhpar)
     dclock_spinup = Clock(tbhpar)
     dclock_spinup.positions .= [12, 0]
     Nstep_persnap = div(tbhpar.dtstep_inv, 20) # (1/dt) / (1/(snapshot interval))
-    Nsnap_perchunk = Ref(5 * tbhpar.dtstep_inv)
+    dtsnap = Nstep_persnap / tbhpar.dtstep_inv
+    Nsnap_perchunk = Ref(round(Integer, 100 * tbhpar.dtstep_inv / Nstep_persnap))
     dspar = TBHDSParams(clock_init, dclock_spinup, Nstep_persnap, Nsnap_perchunk)
+    exptdir = let
+        if computer == "jflaptop"
+            "/Users/justinfinkel/Documents/postdoc_uchicago/resemble_data/PDEs1+1D/TruncatedBurgersHopf/2026-07-21/2"
+        elseif computer == "dsicluster"
+            "/net/scratch/jfinkel/resemble/PDEs1+1D/TruncatedBurgersHopf/2026-07-21/2"
+        end
+    end
+
     rootdir = joinpath(
-                       "/Users/justinfinkel/Documents/postdoc_uchicago/resemble_data/PDEs1+1D/TruncatedBurgersHopf/2026-07-21/2",
+                       exptdir,
                        strrep(tbhpar),
                        strrep(dspar),
                       )

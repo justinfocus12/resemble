@@ -193,6 +193,7 @@ function timestep!(sim::TBHSim{NFr}, par::TBHParams{NFr}) where NFr<:Real
 end
 
 function integrate!(sim::TBHSim{NFr}, par::TBHParams{NFr}; clock_first_snap::Clock{2}, Nsnap::Integer, Nstep_persnap::Integer, outfile::Ornt{String}=nothing) where {NFr<:Real}
+    #println("Starting integration with Nsnap=$(Nsnap), Nstep_persnap=$(Nstep_persnap), total=$(Nsnap*Nstep_persnap)")
     Nstep_until_first_snap = totaltimesteps(subtractclocks(clock_first_snap, sim.clock))
     uoft = zeros(NFr, (2*par.kmax+1, Nsnap+1))
     cloft = zeros(Int64, (2,Nsnap+1))
@@ -215,6 +216,7 @@ function integrate!(sim::TBHSim{NFr}, par::TBHParams{NFr}; clock_first_snap::Clo
             f["clockbases"] = [sim.clock.bases...]
         end
     end
+    #println("Ending integration with Nsnap=$(Nsnap), Nstep_persnap=$(Nstep_persnap), total=$(Nsnap*Nstep_persnap)")
     return (uoft,cloft)
 end
 

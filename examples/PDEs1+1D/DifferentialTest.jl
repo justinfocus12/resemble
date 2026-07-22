@@ -1,7 +1,7 @@
 include("./TruncatedBurgersHopf.jl")
 
 #using Enzyme: autodiff, Forward, ForwardWithPrimal, Const, Duplicated
-using ForwardDiff: Dual, derivative
+#using ForwardDiff: Dual, derivative
 
 Base.@kwdef struct TBHDifParams{NFr<:Real} <: AbstractAlgoParams
     clock_init::Clock{2}
@@ -80,7 +80,9 @@ function extend_ensemble!(ens::Ensemble, scores::TBHDifScorecard, difpar::TBHDif
         uatx = trajectorize(u->spec2gridpoint(u,NFr(pi)))(uoft)
         return uatx
     end
+    println("Pre-integrate_with_observables")
     uatx = integrate_with_observables(fdic_newmem.pert[1])
+    println("Post--integrate_with_observables")
     uatx_dif = 0.0 #derivative(uatxattfun, fdic_newmem.pert[1])
     
     #duatxatt_dphi, uatxatt = autodiff(ForwardWithPrimal, Const(uatxattfun), Duplicated(fdic_newmem.pert[1], NFr(1.0)))
@@ -105,20 +107,28 @@ function run_differential_test()
                              "plot" =>                  1,
                             )
 
+    computer = "dsicluster"
     NFr = Float32
     tbhpar = TBHParams{NFr}(kmax=32)
     clock_init = Clock(tbhpar)
     dclock_spinup = Clock(tbhpar)
     dclock_spinup.positions .= [12, 0]
     dtsnap = 1//20
-    Nstep_persnap = div(tbhpar.dtstep_inv, dtsnap)  # (1/dt) / (1/(snapshot interval))
-    Nsnap_trunk = round(Int64, 3/dtsnap)
-    Nsnap_branch = round(Int64, 2/dtsnap)
+    Nstep_persnap = round(Integer, dtsnap * tbhpar.dtstep_inv)  # (1/dt) / (1/(snapshot interval))
+    Nsnap_trunk = round(Int64, 7/dtsnap)
+    Nsnap_branch = round(Int64, 5/dtsnap)
     Nbranch = Ref{Int64}(32)
     snap_targets = [1,2,4,8,16]
     difpar = TBHDifParams(; (; clock_init, dclock_spinup, Nstep_persnap, Nsnap_trunk, Nsnap_branch, Nbranch, snap_targets)...)
+    exptdir = let
+        if computer == "jflaptop"
+            "/Users/justinfinkel/Documents/postdoc_uchicago/resemble_data/PDEs1+1D/TruncatedBurgersHopf/2026-07-21/2"
+        elseif computer == "dsicluster"
+            "/net/scratch/jfinkel/resemble/PDEs1+1D/TruncatedBurgersHopf/2026-07-21/2"
+        end
+    end
     rootdir = joinpath(
-                       "/Users/justinfinkel/Documents/postdoc_uchicago/resemble_data/PDEs1+1D/TruncatedBurgersHopf/2026-07-21/2",
+                       exptdir,
                        strrep(tbhpar),
                        strrep(difpar),
                       )
@@ -162,7 +172,7 @@ function run_differential_test()
                       lout[itgt,1]; 
                       theme_ax()...,
                       xlabel=@sprintf("δϕ%s", subscr(difpar.pert_wavenum)), 
-                      ylabel=@sprintf("%s1/%d",itgt==1 ? "𝑡 = \n" : "", round(Integer,dtsnap*snap_targets[itgt])), 
+                      ylabel=@sprintf("%s1/%d",itgt==1 ? "𝑡 = \n" : "", round(Integer,1/(dtsnap*snap_targets[itgt]))), 
                       title=@sprintf("δ𝑢(π,𝑡)"),
                       ylabelrotation=0,yticklabelrotation=0,
                       xlabelvisible=(itgt==Ntgt), xticklabelsvisible=(itgt==Ntgt), titlevisible=(itgt==1),
