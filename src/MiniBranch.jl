@@ -12,20 +12,41 @@ function strrep(par::MiniBranchParams)
     return s
 end
 
-mutable struct MiniBranchScorecard{NFr<:Real} <: AbstractScorecard
+mutable struct MiniBranchScorecard{NFr<:Real,PT<:AbstractPerturbation} <: AbstractScorecard
     rng::Random.AbstractRNG
     obs_vals::Vector{Vector{NFr}}  # values of observable function along trajectories (only one allowed) 
-    init_perts::Vector{NFr} # scalar perturbations only 
-    function MiniBranchScorecard{NFr}(alpa::AbstractAlgoParams, seed::Int64) where NFr<:Real
+    init_perts::Vector{AbstractPerturbation} # scalar perturbations only 
+    function MiniBranchScorecard{NFr,PT}(alpa::AbstractAlgoParams, seed::Int64) where {NFr<:Real,PT<:AbstractPerturbation}
         rng = Random.MersenneTwister(seed)
-        target_observables = Vector{Vector{NFr}}([])
-        initial_perturbations = Vector{NFr}([])
-        return new(rng, target_observables, initial_perturbations)
+        obs_vals = Vector{Vector{NFr}}([])
+        init_perts = Vector{PT}([])
+        return new(rng, obs_vals, init_perts)
     end
 end
 
 function extend_ensemble!(ense::Ensemble, scrd::MiniBranchScoreCard, alpm::MiniBranchParams, phpm::AbstractPhysicsParams)
-    Nmem = enssize(ens)
+    Nmem = enssize(ense)
+    if Nmem == 0
+        # Create the ancestor from other initial condition file, or spinup
+        sime_init = alpm.sime_init
+        Nsnap = alpm.Nsnap_trunk
+        fdic = build_fdic_from_scratch(sime_init, Nsnap) # the only information needed from alpm is the initial time 
+    else
+        i_branch = Nmem
+        sime_init = alpm.sime_init + alpm.Nsnap_trunk
+        Nsnap = alpm.Nsnap_branch
+        fdic = build_fdic_from_ancestor(ense.memlist[1].fdic, split_sime, Nsnap_branch)
+        init_pert = build_perturbation(i_branch, alpm, phpm)
+        perturb_fdic!(fdic, init_pert) 
+    end
+    # ---------- the main computation happens here ---------
+    obs_val = integrate(phpm, fdic)
+    # ------------------------------------------------------
+    push!(scrd.obs_vals, obs_val)
+    add_member!(ense, EnsembleMember(fdic, sime_init, Nsnap); parent=(Nmem==0 ? nothing : Nmem))
+end
+
+
 
 
 

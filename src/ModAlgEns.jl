@@ -46,20 +46,27 @@ end
 
 
 # ------ Abstract definitions -------
-abstract type AbstractAlgoParams end
-abstract type AbstractMemberFDIC end # forcing, directories, and initial condition
-abstract type AbstractScorecard end # performance
 abstract type AbstractPhysicsParams end # the underlying simulation 
+abstract type AbstractMemberFDIC end # forcing, directories, and initial condition
+abstract type AbstractAlgoParams end # things essential to the algorithm that don't depend on the physics 
+abstract type AbstractScorecard end  # progress of ensemble members etc 
+abstract type AbstractPerturbation end 
 
-function get_timespan(fdic::AbstractMemberFDIC)
-    return error("Every subtype of AbstractMemberFDIC needs a function get_timespan to return Duration and Initial Conditions. This rule applies to fdic, which is of type $(typeof(fdic)).")
+function build_fdic_from_ancestor(fdic_anc::AbstractMemberFDIC, split_sime::Int64, phpm::AbstractPhysicsParams)
+    return error("Need a function to clone an ancestor")
 end
+
+function perturb_fdic!(fdic::AbstractMemberFDIC, pert::AbstractPerturbation)
+    return error("Need a function to perturb the forcing or initial conditions")
+end
+
 
 struct EnsembleMember
     # Timing doesn't have to correlate with numerical timestep or physical time units 
-    snap_init::Int64
-    Nsnap::Int64 # how many time intervals are in this trajectory segment
     fdic::AbstractMemberFDIC 
+    # Although FDIC typically has the timespan as attributes of its own, there are some algorithms that call for stopping the simulation upon crossing some threshold, which means the final time might not be known in advance and so can't go into FDIC. The sime_init and Nsnap fields of EnsembleMember should be created only after the integration is finished. 
+    sime_init::Int64
+    Nsnap::Int64 # how many time intervals are in this trajectory segment
 end
 
 struct Ensemble
@@ -71,6 +78,15 @@ struct Ensemble
         famtree = Graphs.SimpleDiGraph(0)
         return new(rootdir, memlist, famtree)
     end
+end
+
+function add_member!(ense::Ensemble, memb::EnsembleMember; parent::Ornt{Int64}=nothing)
+    Nmem = enssize(ense)
+    add_vertex!(ense.famtree, Nmem+1)
+    if !isnothing(parent)
+        add_edge!(ense.famtree, parent, Nmem+1)
+    end
+    push!(ense.memlist, memb)
 end
 
 function read_ensemble_scorecard(rootdir::String)
@@ -95,8 +111,8 @@ function extend_ensemble!(ense::Ensemble, scrd::AbstractScorecard, alpa::Abstrac
     return error("Every subtype of Ensemble needs a function extend_ensemble!")
 end
 
-function integrate(fdic::AbstractMemberFDIC, Nsnap::Int64,)
-    return error("Need an integrate! function")
+function integrate(phpm::AbstractPhysicsParams, fdic::AbstractMemberFDIC)
+    return error("Need an integrate function")
 end
 
 function write_scorecard(scrd::AbstractScorecard, rootdir::String)
