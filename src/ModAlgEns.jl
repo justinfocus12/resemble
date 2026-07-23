@@ -56,6 +56,12 @@ function build_fdic_from_ancestor(fdic_anc::AbstractMemberFDIC, split_sime::Int6
     return error("Need a function to clone an ancestor")
 end
 
+function build_null_perturbation(phpm::AbstractPhysicsParams)
+    return error("Need a way to non-perturb")
+end
+function build_perturbation(scrd::AbstractScorecard, alpm::AbstractAlgoParams, phpm::AbstractPhysicsParams)
+    return error("Need a way to build perturbations depending on algorithm state")
+end
 function perturb_fdic!(fdic::AbstractMemberFDIC, pert::AbstractPerturbation)
     return error("Need a function to perturb the forcing or initial conditions")
 end

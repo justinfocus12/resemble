@@ -11,8 +11,8 @@ include("../../src/ModAlgEns.jl")
 include("../../src/displayfuns.jl")
 
 Base.@kwdef struct TBHParams{NFr<:Real} <: AbstractPhysicsParams
-    kmax::Integer = 16
-    dtstep_inv::Integer = 1000  # how many numerical timesteps per physical time unit. 
+    kmax::Int64= 16
+    dtstep::Rational{Int64} = 1//1000  
 end
 
 # -------- Clock logic ----------
@@ -83,6 +83,8 @@ struct TBHFDIC{NFr<:Real} <: AbstractMemberFDIC
     pert::Vector{NFr}
     history_filepath::String
 end
+
+function TBHFDIC(dtsnap::Rational{Int64}, , 
     
 function strrep(tbhpar::TBHParams)
     s = @sprintf("K%d", tbhpar.kmax)
@@ -191,6 +193,11 @@ function timestep!(sim::TBHSim{NFr}, par::TBHParams{NFr}) where NFr<:Real
     synchronize!(sim, par)
     incrementclock!(sim.clock)
 end
+
+function integrate(phpm::TBHParams, fdic::TBHFDIC)
+    clock_init = Clock(phpm)
+    clock_init.positions .= 
+    sim = TBHSim(phpm)
 
 function integrate!(sim::TBHSim{NFr}, par::TBHParams{NFr}; clock_first_snap::Clock{2}, Nsnap::Integer, Nstep_persnap::Integer, outfile::Ornt{String}=nothing) where {NFr<:Real}
     #println("Starting integration with Nsnap=$(Nsnap), Nstep_persnap=$(Nstep_persnap), total=$(Nsnap*Nstep_persnap)")
