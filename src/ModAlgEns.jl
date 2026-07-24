@@ -6,6 +6,7 @@ export Ornt,
        AbstractMemberFDIC,
        AbstractScorecard, 
        AbstractPhysicsParams,
+       AbstractPerturbation,
        EnsembleMember,
        Ensemble,
        get_timespan,
@@ -25,7 +26,6 @@ using Infiltrator: @infiltrate
 
 
 # ------ For convenience ---------
-const Ornt{T}=Union{T,Nothing}
 
 # ------ Statistics and probability --------
 function van_der_corput(NF::Type{<:Real}, N)
@@ -47,7 +47,7 @@ end
 
 # ------ Abstract definitions -------
 abstract type AbstractPhysicsParams end # the underlying simulation 
-abstract type AbstractMemberFDIC end # forcing, directories, and initial condition
+abstract type AbstractMemberFDIC end # files, duration, and initial condition
 abstract type AbstractAlgoParams end # things essential to the algorithm that don't depend on the physics 
 abstract type AbstractScorecard end  # progress of ensemble members etc 
 abstract type AbstractPerturbation end 
@@ -120,6 +120,8 @@ end
 function integrate(phpm::AbstractPhysicsParams, fdic::AbstractMemberFDIC)
     return error("Need an integrate function")
 end
+
+function timestep() # TODO; how prescriptive to be ... 
 
 function write_scorecard(scrd::AbstractScorecard, rootdir::String)
     jldopen(joinpath(rootdir, "scorecard.jld2"), "w") do f

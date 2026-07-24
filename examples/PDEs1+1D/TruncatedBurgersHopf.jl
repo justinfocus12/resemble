@@ -7,95 +7,18 @@ using CairoMakie
 import Random
 using StaticArrays: MVector
 
-include("../../src/ModAlgEns.jl")
-include("../../src/displayfuns.jl")
+include("../../src/utils.jl")
 
 Base.@kwdef struct TBHParams{NFr<:Real} <: AbstractPhysicsParams
-    kmax::Int64= 16
-    dtstep::Rational{Int64} = 1//1000  
+    kmax::Int64 = 16
+    dtstep_default::NFr = 1/1000
 end
-
-# -------- Clock logic ----------
-struct Clock{Ngears}
-    bases::NTuple{Ngears,Int64} 
-    positions::MVector{Ngears,Int64}
-end
-function Clock(bases::NTuple{Ngears,Int64}) where Ngears 
-    positions = MVector{Ngears,Int64}([0 for _=1:Ngears])
-    return Clock{Ngears}(bases, positions)
-end
-function Clock(bases::NTuple{Ngears,Int64}, positions::NTuple{Ngears,Int64}) where Ngears
-    return Clock{Ngears}(bases, MVector{Ngears,Int64}([positions...]))
-end
-function Clock(par::TBHParams)
-    return Clock((typemax(Int64), par.dtstep_inv))
-end
-function addclocks!(A::Clock{Ngears}, B::Clock{Ngears}) where Ngears
-    @assert all(A.bases .== B.bases)
-    A.positions .+= B.positions
-    carryoverflow!(A)
-end
-function incrementclock!(A::Clock{Ngears}) where Ngears
-    A.positions[Ngears] += 1
-    carryoverflow!(A)
-end
-function carryoverflow!(A::Clock{Ngears}) where Ngears
-    for n = Ngears:-1:1
-        overflow = A.positions[n] - (A.bases[n] - 1)
-        if overflow >= 1
-            if n == 1; error("Overflow!"); end
-            A.positions[n-1] += div(overflow-1, A.bases[n]) + 1
-            A.positions[n] = mod(overflow-1, A.bases[n]) 
-        end
-    end
-end
-function addclocks(A::Clock{Ngears}, B::Clock{Ngears}) where Ngears
-    C = Clock(A.bases, A.positions)
-    addclocks!(C, B)
-    return C
-end
-function subtractclocks!(A::Clock{Ngears}, B::Clock{Ngears}) where Ngears
-    @assert all(A.bases .== B.bases)
-    A.positions .-= B.positions
-    carryunderflow!(A)
-end
-function carryunderflow!(A::Clock{Ngears}) where Ngears
-    for n = Ngears:-1:1
-        if A.positions[n] < 0
-            if n == 1; error("Underflow!"); end
-            A.positions[n-1] -= div(-(A.positions[n]-1), A.bases[n]) + 1
-            A.positions[n] = A.bases[n] - mod(-A.positions[n], A.bases[n])
-        end
-    end
-end
-function subtractclocks(A::Clock{Ngears}, B::Clock{Ngears}) where Ngears
-    C = Clock(A.bases, A.positions)
-    subtractclocks!(C, B)
-    return C
-end
-# -----------------------------------------------------------
-
-struct TBHFDIC{NFr<:Real} <: AbstractMemberFDIC
-    clock_first_snap::Clock{2}
-    Nstep_persnap::Integer 
-    Nsnap::Integer # how many numerical timesteps per snapshot (a snapshot is a saved-out state) 
-    init_cond_filepath::Union{Nothing,String}
-    pert::Vector{NFr}
-    history_filepath::String
-end
-
-function TBHFDIC(dtsnap::Rational{Int64}, , 
-    
-function strrep(tbhpar::TBHParams)
-    s = @sprintf("K%d", tbhpar.kmax)
-    return s
-end
-
+function strrep(tbhpar::TBHParams); return @sprintf("K%d", tbhpar.kmax); end
 struct TBHSim{NFr<:Real}
     # All information needed to timestep 
     # State vector
     u::Vector{NFr}
-    clock::Clock{2}
+    t::NFr
     # Tendency
     dtu::Vector{NFr}
     usq::Vector{NFr}
@@ -104,36 +27,24 @@ struct TBHSim{NFr<:Real}
     usqrks::Vector{Vector{NFr}}  
     dturks::Vector{Vector{NFr}}
     usteprk::Vector{NFr} # the total accumulated 
-    function TBHSim(par::TBHParams{NFr},clock_init::Clock{2}) where {NFr<:Real}
+    function TBHSim(par::TBHParams{NFr}) where {NFr<:Real}
         u,dtu,usq,usteprk = ntuple(_->zeros(NFr,2*par.kmax+1), 4)
         urks,usqrks,dturks = ntuple(_->collect(map(_->zeros(NFr,2*par.kmax+1), 1:4)), 3)
-        return new{NFr}(u,clock_init,dtu,usq,urks,usqrks,dturks,usteprk)
+        t = Rational{Int64}(0)
+        return new{NFr}(u,t,dtu,usq,urks,usqrks,dturks,usteprk)
     end
 end
-function currenttime(sim::TBHSim,par::TBHParams{NFr}) where NFr<:Real
-    return NFr(sim.clock.positions[1] + sim.clock.positions[2]/par.dtstep_inv)
-end
-function clockfloor(t::NFr, bases::NTuple{Ngears,Int64}, dt::NFr) where {NFr<:Real,Ngears<:Integer}
-    C = Clock(bases) 
-    tremain = t
-    for n = 1:Ngears
-        C.positions[n] = div(tremain, dts[n])
-        tremain -= mod(tremain, dts[n])
-    end
-    return C
-end
-function clockfloor(t::NFr, par::TBHParams{NFr}) where NFr<:Real
-    C = Clock(par)
-    bases = (NFr(1.0), NFr(1/par.dtstep_inv))
-    return clockfloor(t, bases)
-end
 
-function totaltimesteps(dclock::Clock{2})
-    return dclock.bases[2]*dclock.positions[1] + dclock.positions[2]
+struct TBHFDIC{NFr<:Real} <: AbstractMemberFDIC # TODO make this a property of the algorithm, not of basic physics, 
+    t_init::NFr
+    init_cond_filepath::Union{Nothing,String} # this might be perturbed before running the simulation
+    traj_filepath::String # trajectory (maybe reduced version) 
+    term_cond_filepath::String # Restart file 
+    # We don't specify the time step or number of steps here, since both might be adaptively determined in simulation. 
 end
-
 
 function synchronize!(sim::TBHSim, par::TBHParams)
+    # Make sure all scratch fields are consistent with each other 
     tendency!(sim.dtu, sim.usq, sim.u, currenttime(sim, par), par.kmax)
 end
 
@@ -154,7 +65,7 @@ function tendency!(dtu::Vector{NFr}, usq::Vector{NFr}, u::Vector{NFr}, t::NFr, k
 
     usq .= 0
     dtu .= 0
-    # Fill in the usq array
+    # Manually convolve u with itself toget the u^2 array  
     usq0[1] = u0[1]^2 + 2*(sum(ure.^2) + sum(uim.^2))
     for k = 1:kmax
         for m = 1:k-1
@@ -173,31 +84,45 @@ function tendency!(dtu::Vector{NFr}, usq::Vector{NFr}, u::Vector{NFr}, t::NFr, k
     return
 end
 
-function timestep!(sim::TBHSim{NFr}, par::TBHParams{NFr}) where NFr<:Real
+function convolve!(uv::AbstractVector{NFr}, ure::AbstractVector{NFr}, uim::AbstractVector{NFr}, vre::AbstractVector{NFr}, vim::AbstractVector{NFr}) where NFr<:Real
+    # TODO
+end
+
+function timestep!(sim::TBHSim{NFr}, par::TBHParams{NFr}, dt::Rational{Int64}) where NFr<:Real
     for i=1:4
         copyto!(sim.urks[i], sim.u)
     end
-    t = currenttime(sim,par)
-    dt = NFr(1/par.dtstep_inv)
+    t = sim.t
+    dt = sim.dtstep
     dthalf = dt/2
     tendency!(sim.dturks[1], sim.usqrks[1], sim.urks[1], t, par.kmax)
     sim.urks[2] .+= dthalf.*sim.dturks[1]
-    tendency!(sim.dturks[2], sim.usqrks[2], sim.urks[2], t+dt/2, par.kmax)
+    tendency!(sim.dturks[2], sim.usqrks[2], sim.urks[2], t+dthalf, par.kmax)
     sim.urks[3] .+= dthalf.*sim.dturks[2]
-    tendency!(sim.dturks[3], sim.usqrks[3], sim.urks[3], t+dt/2, par.kmax)
+    tendency!(sim.dturks[3], sim.usqrks[3], sim.urks[3], t+dthalf, par.kmax)
     sim.urks[4] .+= dt.*sim.dturks[3]
     tendency!(sim.dturks[4], sim.usqrks[4], sim.urks[4], t+dt, par.kmax)
     # Collect the total increment
     sim.usteprk .= (dt/6).*((sim.dturks[1] .+ sim.dturks[4]) .+ 2 .* (sim.dturks[2] .+ sim.dturks[3]))
     sim.u .+= sim.usteprk
+    sim.t += dt
     synchronize!(sim, par)
-    incrementclock!(sim.clock)
 end
 
-function integrate(phpm::TBHParams, fdic::TBHFDIC)
-    clock_init = Clock(phpm)
-    clock_init.positions .= 
+function integrate(phpm::TBHParams{NFr}, fdic::TBHFDIC{NFr}, dt::Float64, Nstep::Int64, it_snaps::Vector{Int64})
+    # no adaptive timestepping here 
+    @assert 1 <= it_snaps[1] 
+    @assert minimum(diff(it_snaps)) >= 1
+    @assert it_snaps[end] <= Nstep+1
     sim = TBHSim(phpm)
+    sim.t = fdic.t_init
+    Nsnap = length(itsnaps)
+    usnaps = zeros(NFr,(2*phpm.kmax+1, Nsnap))
+    i_snap = 1
+    for it_step = 1:Nstep
+        # TODO
+
+
 
 function integrate!(sim::TBHSim{NFr}, par::TBHParams{NFr}; clock_first_snap::Clock{2}, Nsnap::Integer, Nstep_persnap::Integer, outfile::Ornt{String}=nothing) where {NFr<:Real}
     #println("Starting integration with Nsnap=$(Nsnap), Nstep_persnap=$(Nstep_persnap), total=$(Nsnap*Nstep_persnap)")

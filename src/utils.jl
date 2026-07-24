@@ -1,4 +1,8 @@
+# ----------- Type tricks -------------
+const Ornt{T}=Union{T,Nothing}
 
+
+# ---------- Printing and plotting --------
 function supscr(k::Int64)
     sss_onedigit = ["⁰","¹","²","³","⁴","⁵","⁶","⁷","⁸","⁹"]
     kdigs = reverse(digits(abs(k)))
