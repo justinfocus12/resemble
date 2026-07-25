@@ -20,6 +20,14 @@ function strrep(difpar::TBHMiniBranchParams)
     return s
 end
 
+struct TBHFDIC{NFr<:Real} <: AbstractMemberFDIC 
+    t_init::NFr
+    init_cond_filepath::Union{Nothing,String} # this might be perturbed before running the simulation
+    traj_filepath::String # trajectory (maybe reduced version) 
+    term_cond_filepath::String # Restart file 
+    # We don't specify the time step or number of steps here, since both might be adaptively determined in simulation. 
+end
+
 mutable struct TBHMiniBranchScorecard{NFr<:Real} <: AbstractScorecard 
     rng::Random.AbstractRNG
     uatxs::Vector{Vector{NFr}} # values of u at x=pi/2 (middle of channel)

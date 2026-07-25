@@ -1,4 +1,3 @@
-
 using JLD2: jldopen, @load
 using Infiltrator: @infiltrate
 using Statistics: quantile, median, mean
@@ -8,17 +7,18 @@ import Random
 using StaticArrays: MVector
 
 include("../../src/utils.jl")
+include("../../src/ModPhys.jl")
 
 Base.@kwdef struct TBHParams{NFr<:Real} <: AbstractPhysicsParams
     kmax::Int64 = 16
-    dtstep_default::NFr = 1/1000
+    dtstep_default::Rational{Int64} = 1//1000
 end
-function strrep(tbhpar::TBHParams); return @sprintf("K%d", tbhpar.kmax); end
+function strrep(phpm::TBHParams); return @sprintf("K%d", phpm.kmax); end
 struct TBHSim{NFr<:Real}
     # All information needed to timestep 
     # State vector
     u::Vector{NFr}
-    t::NFr
+    t::Ref{NFr}
     # Tendency
     dtu::Vector{NFr}
     usq::Vector{NFr}
@@ -27,25 +27,17 @@ struct TBHSim{NFr<:Real}
     usqrks::Vector{Vector{NFr}}  
     dturks::Vector{Vector{NFr}}
     usteprk::Vector{NFr} # the total accumulated 
-    function TBHSim(par::TBHParams{NFr}) where {NFr<:Real}
-        u,dtu,usq,usteprk = ntuple(_->zeros(NFr,2*par.kmax+1), 4)
-        urks,usqrks,dturks = ntuple(_->collect(map(_->zeros(NFr,2*par.kmax+1), 1:4)), 3)
-        t = Rational{Int64}(0)
+    function TBHSim(phpm::TBHParams{NFr}) where {NFr<:Real}
+        u,dtu,usq,usteprk = ntuple(_->zeros(NFr,2*phpm.kmax+1), 4)
+        urks,usqrks,dturks = ntuple(_->collect(map(_->zeros(NFr,2*phpm.kmax+1), 1:4)), 3)
+        t = Ref{NFr}(0)
         return new{NFr}(u,t,dtu,usq,urks,usqrks,dturks,usteprk)
     end
 end
 
-struct TBHFDIC{NFr<:Real} <: AbstractMemberFDIC # TODO make this a property of the algorithm, not of basic physics, 
-    t_init::NFr
-    init_cond_filepath::Union{Nothing,String} # this might be perturbed before running the simulation
-    traj_filepath::String # trajectory (maybe reduced version) 
-    term_cond_filepath::String # Restart file 
-    # We don't specify the time step or number of steps here, since both might be adaptively determined in simulation. 
-end
-
-function synchronize!(sim::TBHSim, par::TBHParams)
+function synchronize!(sim::TBHSim, phpm::TBHParams)
     # Make sure all scratch fields are consistent with each other 
-    tendency!(sim.dtu, sim.usq, sim.u, currenttime(sim, par), par.kmax)
+    tendency!(sim.dtu, sim.usq, sim.u, sim.t[], phpm.kmax)
 end
 
 function tendency!(dtu::Vector{NFr}, usq::Vector{NFr}, u::Vector{NFr}, t::NFr, kmax::Integer) where NFr<:Real
@@ -88,68 +80,53 @@ function convolve!(uv::AbstractVector{NFr}, ure::AbstractVector{NFr}, uim::Abstr
     # TODO
 end
 
-function timestep!(sim::TBHSim{NFr}, par::TBHParams{NFr}, dt::Rational{Int64}) where NFr<:Real
+function timestep!(sim::TBHSim{NFr}, phpm::TBHParams{NFr}, dt::NFr) where NFr<:Real
     for i=1:4
         copyto!(sim.urks[i], sim.u)
     end
-    t = sim.t
-    dt = sim.dtstep
     dthalf = dt/2
-    tendency!(sim.dturks[1], sim.usqrks[1], sim.urks[1], t, par.kmax)
+    tendency!(sim.dturks[1], sim.usqrks[1], sim.urks[1], sim.t[], phpm.kmax)
     sim.urks[2] .+= dthalf.*sim.dturks[1]
-    tendency!(sim.dturks[2], sim.usqrks[2], sim.urks[2], t+dthalf, par.kmax)
+    tendency!(sim.dturks[2], sim.usqrks[2], sim.urks[2], sim.t[]+dthalf, phpm.kmax)
     sim.urks[3] .+= dthalf.*sim.dturks[2]
-    tendency!(sim.dturks[3], sim.usqrks[3], sim.urks[3], t+dthalf, par.kmax)
+    tendency!(sim.dturks[3], sim.usqrks[3], sim.urks[3], sim.t[]+dthalf, phpm.kmax)
     sim.urks[4] .+= dt.*sim.dturks[3]
-    tendency!(sim.dturks[4], sim.usqrks[4], sim.urks[4], t+dt, par.kmax)
+    tendency!(sim.dturks[4], sim.usqrks[4], sim.urks[4], sim.t[]+dt, phpm.kmax)
     # Collect the total increment
     sim.usteprk .= (dt/6).*((sim.dturks[1] .+ sim.dturks[4]) .+ 2 .* (sim.dturks[2] .+ sim.dturks[3]))
     sim.u .+= sim.usteprk
-    sim.t += dt
-    synchronize!(sim, par)
+    sim.t[] += dt
+    synchronize!(sim, phpm)
 end
 
-function integrate(phpm::TBHParams{NFr}, fdic::TBHFDIC{NFr}, dt::Float64, Nstep::Int64, it_snaps::Vector{Int64})
+function integrate(phpm::TBHParams{NFr}, t_init::NFr, dt::NFr, Nstep::Int64, ts_snap::Vector{NFr}) where NFr<:Real
     # no adaptive timestepping here 
-    @assert 1 <= it_snaps[1] 
-    @assert minimum(diff(it_snaps)) >= 1
-    @assert it_snaps[end] <= Nstep+1
+    @assert t_init <= ts_snap[1]
+    @assert minimum(diff(ts_snap)) >= dt
+    @assert ts_snap[end] <= t_init + dt*Nstep
+    
+    # Initialize the simulation
     sim = TBHSim(phpm)
-    sim.t = fdic.t_init
-    Nsnap = length(itsnaps)
+    sim.t = t_init
+
+    Nsnap = length(ts_snap)
     usnaps = zeros(NFr,(2*phpm.kmax+1, Nsnap))
-    i_snap = 1
+    weight_prev = NFr(0.0) 
+
+    i_snap_next = 1
     for it_step = 1:Nstep
-        # TODO
-
-
-
-function integrate!(sim::TBHSim{NFr}, par::TBHParams{NFr}; clock_first_snap::Clock{2}, Nsnap::Integer, Nstep_persnap::Integer, outfile::Ornt{String}=nothing) where {NFr<:Real}
-    #println("Starting integration with Nsnap=$(Nsnap), Nstep_persnap=$(Nstep_persnap), total=$(Nsnap*Nstep_persnap)")
-    Nstep_until_first_snap = totaltimesteps(subtractclocks(clock_first_snap, sim.clock))
-    uoft = zeros(NFr, (2*par.kmax+1, Nsnap+1))
-    cloft = zeros(Int64, (2,Nsnap+1))
-    for itstep = 1:Nstep_until_first_snap
-        timestep!(sim, par)
-    end
-    uoft[:,1] .= sim.u
-    cloft[:,1] .= sim.clock.positions
-    for itsnap = 2:(Nsnap+1)
-        for itstep = 1:Nstep_persnap
-            timestep!(sim, par)
+        record_this_step = (i_snap_next<=Nsnap) && (t_prev <= ts_snap[i_snap_next] <= t_prev+dt)
+        if record_this_step
+            weight_prev = (ts_snap[i_snap_next] - sim.t)/dt
+            usnaps[:,i_snap_next] .= weight_prev.*sim.u
         end
-        uoft[:,itsnap] .= sim.u
-        cloft[:,itsnap] .= sim.clock.positions
-    end
-    if !isnothing(outfile)
-        jldopen(outfile,"w") do f
-            f["uoft"] = uoft
-            f["clockpositions"] = cloft
-            f["clockbases"] = [sim.clock.bases...]
+        timestep!(sim, phpm, dt)
+        if record_this_step
+            usnaps[:,i_snap_next] .+= (1-weight_prev).*sim.u
+            i_snap_next += 1
         end
     end
-    #println("Ending integration with Nsnap=$(Nsnap), Nstep_persnap=$(Nstep_persnap), total=$(Nsnap*Nstep_persnap)")
-    return (uoft,cloft)
+    return usnaps
 end
 
 # ------------- begin Observables -----------------
@@ -189,8 +166,8 @@ function spec2grid(u::Vector{NFr}, Nx::Integer) where NFr<:Real
     return ug
 end
 
-function spec2grid(uhist::Matrix{NF}, Nx::Integer) where NF<:Real
-    return mapslices(u->spec2grid(u,Nx), uhist; dims=1) 
+function spec2grid(usnaps::Matrix{NF}, Nx::Integer) where NF<:Real
+    return mapslices(u->spec2grid(u,Nx), usnaps; dims=1) 
 end
 
 #
@@ -199,30 +176,28 @@ end
 # -------------- begin plotting ----------------------------
 #
 function plot_hov_trace(history_filepath::String, figure_filepath::String)
-    uoft,cloft,clockbases = jldopen(history_filepath, "r") do f
-        return f["uoft"],f["clockpositions"],f["clockbases"]
+    usnaps,tsnaps = jldopen(history_filepath, "r") do f
+        return f["usnaps"],f["tsnaps"]
     end
-    NFr = eltype(uoft)
-    toft = NFr.((cloft[1,:]*clockbases[2] .+ cloft[2,:])./clockbases[2])
-    plot_hov_trace(uoft,toft,figure_filepath)
+    plot_hov_trace(usnaps,tsnaps,figure_filepath)
 end
 
-function plot_hov_trace(uoft::Matrix{NFr}, toft::Vector{NFr}, outfilepath::String; duration_plot::NFr=100, obsfun::Ornt{Function}=nothing, obsfunlims::Ornt{NTuple{2,NFr}}=nothing, x_target::NFr=pi) where NFr<:Real
-    _,Nt = size(uoft)
+function plot_hov_trace(usnaps::Matrix{NFr}, tsnaps::Vector{NFr}, outfilepath::String; duration_plot::NFr=100, obsfun::Ornt{Function}=nothing, obsfunlims::Ornt{NTuple{2,NFr}}=nothing, x_target::NFr=pi) where NFr<:Real
+    _,Nt = size(usnaps)
     Nx = 251
-    ugoft = spec2grid(uoft, Nx)
-    uglimits = [-1,1].*maximum(abs.(ugoft))
+    ugsnaps = spec2grid(usnaps, Nx)
+    uglimits = [-1,1].*maximum(abs.(ugsnaps))
     xs = collect(range(0, 2pi; length=Nx))
 
     # Local observable: u measured at a specific x (uatx)
     ix = argmin(abs.(xs .- x_target)) # location where the observable is measured 
-    uatx = ugoft[ix,:]
+    uatx = ugsnaps[ix,:]
     Rofu,Rlimits = let
         if isnothing(obsfun)
-            Rofu = energy(uoft) 
+            Rofu = energy(usnaps) 
             Rlimits = [0, 2*maximum(Rofu)]
         else
-            Rofu = obsfun(uoft)
+            Rofu = obsfun(usnaps)
             if isnothing(obsfunlims)
                 Rlimits = [minimum(Rofu), maximum(Rofu)]
             end
@@ -231,28 +206,28 @@ function plot_hov_trace(uoft::Matrix{NFr}, toft::Vector{NFr}, outfilepath::Strin
     end
     thmax = theme_ax()
     xlimits = (0, 2pi)
-    dt = toft[2]-toft[1]
-    tlimits = (toft[1]-dt/2, min(toft[end],toft[1]+duration_plot)+dt/2)
+    dt = tsnaps[2]-tsnaps[1]
+    tlimits = (tsnaps[1]-dt/2, min(tsnaps[end],tsnaps[1]+duration_plot)+dt/2)
     fig = Figure(size=(600,300))
     lout = fig[1,1] = GridLayout()
 
     axhov = Axis(lout[1,1]; thmax..., xticklabelsvisible=false, ylabel="𝑥", yticks=([0,pi,2pi], ["0","π", "2π"]), limits=(tlimits,xlimits), title="𝑢(𝑥,𝑡)")
-    heatmap!(axhov, toft, xs, ugoft'; colormap=:coolwarm, colorrange=uglimits)
+    heatmap!(axhov, tsnaps, xs, ugsnaps'; colormap=:coolwarm, colorrange=uglimits)
     hlines!(axhov, xs[ix]; color=:black, linestyle=(:dash,:dense))
 
     axmean = Axis(lout[1,2]; thmax..., xlabel="⟨𝑢⟩", ylabel="𝑥", ylabelvisible=false, yticklabelsvisible=false, limits=(tuple(uglimits...),xlimits))
-    #band!(axmean, Point2f.(map(q->mapslices(u->quantile(u,q), ugoft; dims=2)[:,1], (0.25, 0.75)))...; color=:grey79, )
-    lines!(axmean, mean(ugoft; dims=2)[:,1], xs; color=:black)
+    #band!(axmean, Point2f.(map(q->mapslices(u->quantile(u,q), ugsnaps; dims=2)[:,1], (0.25, 0.75)))...; color=:grey79, )
+    lines!(axmean, mean(ugsnaps; dims=2)[:,1], xs; color=:black)
 
     utickvalues = [uglimits[1], 0, uglimits[2]]
     uticklabels = (uval->@sprintf("%.1f", uval)).(utickvalues)
     axuatx = Axis(lout[2,1]; thmax..., ylabel="𝑢(π,𝑡)", xlabel="𝑡", limits=(tlimits, tuple(uglimits...)), yticks=(utickvalues, uticklabels), xlabelvisible=false, xticklabelsvisible=false)
-    lines!(axuatx, toft, uatx; color=:black)
+    lines!(axuatx, tsnaps, uatx; color=:black)
 
     Rtickvalues = [Rlimits[1],(Rlimits[1]+Rlimits[2])/2, Rlimits[2]]
     Rticklabels = (R->@sprintf("%.1f", R)).(Rtickvalues)
     axRofu = Axis(lout[3,1]; thmax..., ylabel="𝑅[𝑢](𝑡)", xlabel="𝑡", limits=(tlimits, tuple(Rlimits...)), yticks=(Rtickvalues, Rticklabels), )
-    lines!(axRofu, toft, Rofu; color=:black)
+    lines!(axRofu, tsnaps, Rofu; color=:black)
 
     linkxaxes!(axhov, axuatx, axRofu)
     linkyaxes!(axhov, axmean)
@@ -268,26 +243,25 @@ end
 # -------------- end plotting ------------------------------
 
 
-function test_timestep()
+function test_timestep(seed::Int64=3910)
     todo = Dict{String,Bool}(
                              "tendency" =>           1,
                             )
     NFr = Float32
     if todo["tendency"]
-        seed = 9678
         rng = Random.MersenneTwister(seed)
-        par = TBHParams{NFr}(dtstep_inv=1000)
-        Ntout = 2*par.dtstep_inv
-        @show par
-        sim = TBHSim(par)
-        sim.u[2:3] .= 0.5
-        synchronize!(sim, par)
-        u_init,dtu_init = copy.((sim.u,sim.dtu))
+        phpm = TBHParams{NFr}()
+        Nsnap::Int64 = 1/phpm.dtstep_default
+        dt = NFr(phpm.dtstep_default)
+        sim = TBHSim(phpm)
+        Random.rand!(rng, @view(sim.u[2:3]))
+        synchronize!(sim, phpm)
+        u_init,dtu_init = deepcopy.((sim.u,sim.dtu))
         e_init,dte_init = energy(sim), energy_tendency(sim)
-        for it = 1:(duration*par.dtstep_inv)
-            timestep!(sim, par)
+        for it = 1:(Nsnap-1)
+            timestep!(sim, phpm, dt)
         end
-        u_fin,dtu_fin = copy.((sim.u,sim.dtu))
+        u_fin,dtu_fin = deepcopy.((sim.u,sim.dtu))
         e_fin,dte_fin = energy(sim), energy_tendency(sim)
         println("u_init, u_fin, dtu_init, dtu_fin")
         display(hcat(u_init, u_fin, dtu_init, dtu_fin))
@@ -296,4 +270,3 @@ function test_timestep()
     end
 end
 
-    
