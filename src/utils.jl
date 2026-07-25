@@ -1,6 +1,37 @@
 # ----------- Type tricks -------------
 const Ornt{T}=Union{T,Nothing}
 
+# ------ Statistics and probability --------
+function van_der_corput(NF::Type{<:Real}, n::Int64)
+    # Return only the nth term 
+    # j
+    # n                     # of bits needed
+    # ---------------------------------------
+    # 1                     1
+    # 2-3                   2
+    # 4-7                   3
+    # 8-15                  4
+    # ...                   ...
+    # 2^(k-1) - (2^k)-1     k
+    bit_depth = 1 + floor(Int64, log2(n))
+    k = n - (2^(bit_depth-1)-1)
+    return NF((2*k-1) // (2^bit_depth))
+end
+function van_der_corput_seq(NF::Type{<:Real}, N)
+    # Generate the first N points of the van der corput sequence 
+    max_bit_length = floor(Int, 1+log2(N))
+    xs = zeros(NF, N)
+    n = 2
+    for bit_length = 1:max_bit_length
+        for k = 1:(2^(bit_length-1))
+            if n <= N
+                xs[n] = (2*k-1)//(2^bit_length)
+            end
+            n += 1
+        end
+    end
+    return xs
+end
 
 # ---------- Printing and plotting --------
 function supscr(k::Int64)

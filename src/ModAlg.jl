@@ -18,27 +18,12 @@ using Printf: @sprintf
 import Random
 using Infiltrator: @infiltrate
 
+include("./utils.jl")
 include("./ModPhys.jl")
 include("./ModEns.jl")
 
 # ------ For convenience ---------
 
-# ------ Statistics and probability --------
-function van_der_corput(NF::Type{<:Real}, N)
-    # Generate the first N points of the van der corput sequence 
-    max_bit_length = floor(Int, 1+log2(N))
-    xs = zeros(NF, N)
-    n = 1
-    for bit_length = 1:max_bit_length
-        for k = 1:(2^(bit_length-1))
-            if n <= N
-                xs[n] = (2*k-1)/(2^bit_length)
-            end
-            n += 1
-        end
-    end
-    return xs
-end
 
 
 # ------ Type definitions -------
