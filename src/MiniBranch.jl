@@ -12,19 +12,26 @@ function slug(par::MiniBranchParams)
     return s
 end
 
-mutable struct MiniBranchScorecard{NFr<:Real} <: AbstractScorecard
-    rng::Random.AbstractRNG
-    obs_vals::Vector{Vector{NFr}}  # values of observable function along trajectories (only one allowed) 
-    init_perts::Vector{AbstractPerturbation{NFr}} # scalar perturbations only 
-    function MiniBranchScorecard{NFr}(alpa::AbstractAlgoParams, seed::Int64) where NFr<:Real
-        rng = Random.MersenneTwister(seed)
-        obs_vals = Vector{Vector{NFr}}([])
-        init_perts = Vector{NFr}([])
-        return new(rng, obs_vals, init_perts)
+struct MiniBranchScorecard{NFr} <: AbstractScorecard{NFr}
+    perts::Vector{NFr} # scalar perturbations (will also go into forming the FDICs)
+    intensities::Vector{Vector{NFr}} # function of time ("intensity", e.g., rainfall per day)
+    severities::Vector{NFr} # scalar scores that are computable from Roft alone (e.g., peak value or time average) 
+    function MiniBranchScorecard(NFr::Type{<:Real})
+        perts = Vector{NFr}(0)
+        intensities = Vector{Vector{NFr}}([])
+        severities = Vector{NFr}([])
+        return new{NFr}(perts, intensities, severities)
     end
 end
 
+function severity_from_intensity(intensity)
+    # if this depends on additional parameters of the specific application, capture those dependencies from the local scope 
+    return error("must implement this function")
+end
+
 function initialize_ensemble(fdic_root::AbstractMemberFDIC, alpm::MiniBranchParams{NFr}, phpm::AbstractPhysicsParams{NFr}) where NFr<:Real
+    ense = Ensemble()
+    scrd = MiniBranchScorecard{NFr}(NFr)
     obs_val = integrate(phpm, fdic_root) #
     push!(scrd.obs_vals, obs_val)
     add_member!(ense, EnsembleMember(fdic, sime_init, Nsnap); parent=(Nmem==0 ? nothing : Nmem))

@@ -46,34 +46,8 @@ function write_scorecard(scrd::AbstractScorecard, rootdir::String)
     end
 end
 
-# -------- MiniBranch algorithm --------
-struct MiniBranchParams <: AbstractAlgoParams
-    sime_init::Int64
-    Nsnap_trunk::Int64
-    Nsnap_branch::Int64
-    Nbranch::Ref{Int64}
-end
-
-struct MiniBranchScorecard{NFr} <: AbstractScorecard{NFr}
-    intensities::Vector{Vector{NFr}} # function of time ("intensity", e.g., rainfall per day)
-    severities::Vector{NFr} # scalar scores that are computable from Roft alone (e.g., peak value or time average) 
-    function MiniBranchScorecard(NFr::Type{<:Real})
-        intensities = Vector{Vector{NFr}}([])
-        severities = Vector{NFr}([])
-        return new{NFr}(intensities, severities)
-    end
-end
-
-function severity_from_intensity(intensity)
-    # if this depends on additional parameters of the specific application, capture those dependencies from the local scope 
-    return error("must implement this function")
-end
 
 
-function initialize_algorithm(alpm::MiniBranchParams, phpm::AbstractPhysicsParams{NFr}) where NFr<:Real
-    ense = Ensemble()
-    scrd = MiniBranchScorecard{NFr}(NFr)
-end
 
 
 #end # module ModAlgEns
