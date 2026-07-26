@@ -14,51 +14,52 @@ end
 
 struct MiniBranchScorecard{NFr} <: AbstractScorecard{NFr}
     perts::Vector{NFr} # scalar perturbations (will also go into forming the FDICs)
-    intensities::Vector{Vector{NFr}} # function of time ("intensity", e.g., rainfall per day)
-    severities::Vector{NFr} # scalar scores that are computable from Roft alone (e.g., peak value or time average) 
+    Rs::Vector{Vector{NFr}} # function of time ("intensity", e.g., Rain); some kind of "reduction" of the full state vector 
+    Ss::Vector{NFr} # scalar scores that are computable from R(t) alone ("severity", e.g., "storm")
     function MiniBranchScorecard(NFr::Type{<:Real})
         perts = Vector{NFr}(0)
-        intensities = Vector{Vector{NFr}}([])
-        severities = Vector{NFr}([])
-        return new{NFr}(perts, intensities, severities)
+        Rs = Vector{Vector{NFr}}([])
+        Ss = Vector{NFr}([])
+        return new{NFr}(perts, Rs, Ss)
     end
 end
 
 function initialize_ensemble(fdic_root::AbstractMemberFDIC, alpm::MiniBranchParams{NFr}, phpm::AbstractPhysicsParams{NFr}) where NFr<:Real
     ense = Ensemble()
     scrd = MiniBranchScorecard{NFr}(NFr)
-    obs_val = integrate(phpm, fdic_root) #
-    push!(scrd.obs_vals, obs_val)
-    add_member!(ense, EnsembleMember(fdic, sime_init, Nsnap); parent=(Nmem==0 ? nothing : Nmem))
+    # ------------ the main computation happens here ----
+    R = integrate_and_observe(phpm, fdic_root) #
+    # ----------------------------------------------
+    S = severity_from_intensity(R)
+    push!(scrd.Rs, R)
+    push!(scrd.Ss, S)
+    add_member!(ense, EnsembleMember(fdic, sime_init, Nsnap); parent=nothing)
+    return ense, scrd
 end
 
 
 
 function extend_ensemble!(ense::Ensemble, scrd::MiniBranchScoreCard{NFr}, alpm::MiniBranchParams{NFr}, phpm::AbstractPhysicsParams{NFr}) where NFr<:Real
     Nmem = enssize(ense)
-    if Nmem == 0
-        # Create the ancestor from other initial condition file, or spinup
-        sime_init = alpm.sime_root
-        fdic = build_fdic_from_scratch(sime_init, alpm, phpm) # the only information needed from alpm is the initial time 
-    else
-        i_branch = Nmem
-        sime_init = alpm.sime_root + alpm.Nsnap_trunk
-        pert = van_der_corput(NFr, i_branch)
-        fdic = build_fdic_from_ancestor(ense.memlist[1].fdic, sime_init, pert, alpm, phpm) # more generally, make this a function of scrd, e.g., for adaptive optimization  
-    end
-    perturb_fdic!(fdic, init_pert) 
+    @assert Nmem>0
+    i_branch = Nmem
+    sime_init = alpm.sime_root + alpm.Nsnap_trunk
+    pert = van_der_corput(NFr, i_branch)
+    fdic = build_fdic_from_ancestor(ense.memlist[1].fdic, sime_init, pert, alpm, phpm) # more generally, make this a function of scrd, e.g., for adaptive optimization  
     # ---------- the main computation happens here ---------
-    obs_val = integrate(phpm, fdic) #
+    R = integrate_and_observe(phpm, fdic) 
     # ------------------------------------------------------
-    push!(scrd.obs_vals, obs_val)
+    S = severity_from_intensity(R)
+    push!(scrd.Rs, R)
+    push!(scrd.Ss, S)
     add_member!(ense, EnsembleMember(fdic, sime_init, Nsnap); parent=(Nmem==0 ? nothing : Nmem))
 end
 
 
 # ----------- Post-analysis methods --------------
-function severity_from_intensity(intensity_values::Vector{NFr}) where NFr<:Real
+function severity_from_intensity(R::Vector{NFr}) where NFr<:Real
     # if this depends on additional parameters of the specific application, capture those dependencies from the local scope 
-    return error("must implement this function")
+    return error("must implement severity function")
 end
 
 

@@ -30,6 +30,11 @@ include("./ModEns.jl")
 abstract type AbstractAlgoParams end # things essential to the algorithm that don't depend on the physics 
 abstract type AbstractScorecard{NFr<:Real} end  # progress of ensemble members etc 
 
+function save_algo_state(ense::Ensemble, scrd::AbstractScorecard, rootdir::String)
+    write_ensemble(ense, rootdir)
+    write_scorecard(scrd, rootdir)
+end
+
 function load_algo_state(rootdir::String)
     ense = jldopen(joinpath(rootdir, "ensemble.jld2"), "r") do f
         return f["ense"] # TODO maybe serialize 

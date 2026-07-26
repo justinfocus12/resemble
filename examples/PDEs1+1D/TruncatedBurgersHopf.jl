@@ -99,25 +99,26 @@ function timestep!(sim::TBHSim{NFr}, phpm::TBHParams{NFr}, dt::NFr) where NFr<:R
     synchronize!(sim, phpm)
 end
 
-function integrate(phpm::TBHParams{NFr}, t_init::NFr, dt::NFr, Nstep::Int64, ts_snap::Vector{NFr}) where NFr<:Real
+function integrate(u_init::Vector{NFr}, t_init::NFr, dt::NFr, Nstep::Int64, tsnaps::Vector{NFr}, phpm::TBHParams{NFr}) where NFr<:Real
     # no adaptive timestepping here 
-    @assert t_init <= ts_snap[1]
-    @assert minimum(diff(ts_snap)) >= dt
-    @assert ts_snap[end] <= t_init + dt*Nstep
+    @assert t_init <= tsnaps[1]
+    @assert minimum(diff(tsnaps)) >= dt
+    @assert tsnaps[end] <= t_init + dt*Nstep
     
     # Initialize the simulation
     sim = TBHSim(phpm)
-    sim.t = t_init
+    sim.t[] = t_init
+    sim.u .= u_init
 
-    Nsnap = length(ts_snap)
+    Nsnap = length(tsnaps)
     usnaps = zeros(NFr,(2*phpm.kmax+1, Nsnap))
     weight_prev = NFr(0.0) 
 
     i_snap_next = 1
     for it_step = 1:Nstep
-        record_this_step = (i_snap_next<=Nsnap) && (t_prev <= ts_snap[i_snap_next] <= t_prev+dt)
+        record_this_step = (i_snap_next<=Nsnap) && (t_prev <= tsnaps[i_snap_next] <= t_prev+dt)
         if record_this_step
-            weight_prev = (ts_snap[i_snap_next] - sim.t)/dt
+            weight_prev = (tsnaps[i_snap_next] - sim.t)/dt
             usnaps[:,i_snap_next] .= weight_prev.*sim.u
         end
         timestep!(sim, phpm, dt)
@@ -126,7 +127,7 @@ function integrate(phpm::TBHParams{NFr}, t_init::NFr, dt::NFr, Nstep::Int64, ts_
             i_snap_next += 1
         end
     end
-    return usnaps
+    return sim,usnaps
 end
 
 # ------------- begin Observables -----------------
@@ -152,6 +153,14 @@ function spec2gridpoint(u::Vector{NFr}, x::NFr) where {NFr<:Real}
     # x between 0 and 2pi 
     kmax = div(length(u), 2)
     uatx = u[1] + 2*(sum(u[2:kmax+1].*cos.((1:kmax).*x)) - sum(u[(kmax+2):(2*kmax+1)].*sin.((1:kmax).*x)))
+    return uatx
+end
+function spec2gridpoint(u::Matrix{NFr}, x::NFr) where NFr<:Real
+    kmax = div(size(u,1), 2)
+    uatx = u[1,:] .+ 2 .* (
+                           cos.((1:kmax).*x)' * u[2:kmax+1,:] 
+                           - sin.((1:kmax).*x)' * u[(kmax+2):(2*kmax+1),:]
+                          )[1,:]
     return uatx
 end
 

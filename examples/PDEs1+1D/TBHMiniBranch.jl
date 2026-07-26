@@ -4,39 +4,79 @@ include("../../src/MiniBranch.jl")
 #using Enzyme: autodiff, Forward, ForwardWithPrimal, Const, Duplicated
 #using ForwardDiff: Dual, derivative
 
-struct TBHMiniBranchFDIC{NFr<:Real} <: AbstractMemberFDIC 
+Base.@kwdef struct TBHMiniBranchFDIC{NFr<:Real} <: AbstractMemberFDIC 
+    # forcing, duration
+    pert::NFr 
+    pert_wavenum::Int64
+    Nsnap::Int64
+    dtsnap::Rational{Int64}
+    # initial conditions 
     t_init::NFr
     init_cond_filepath::Union{Nothing,String} # this might be perturbed before running the simulation
     traj_filepath::String # trajectory (maybe reduced version) 
     term_cond_filepath::String # Restart file 
-    pert::NFr 
-    # We don't specify the time step or number of steps here, since both might be adaptively determined in simulation. 
 end
 
-function integrate(phpm::TBHParams, fdic::TBHMiniBranchPBDIC)
+function integrate_and_observe(phpm::TBHParams, fdic::TBHMiniBranchFDIC)
+    u_init = jldopen(init_cond_filepath,"r") do f; return f["u"]; end
+    perturb!(u_init, fdic.pert, fdic.pert_wavenum)
+    Nstep = ceil(Int64, ((fdic.Nsnap-1)*fdic.dtsnap) // phpm.dtstep_default)
+    tsnaps = fdic.t_init .+ fdic.dtsnap.*collect(0:(fdic.Nsnap-1))
+    # ---------- run the simulation ---------------
+    sim,usnaps = integrate(u_init, fdic.t_init, phpm.dtsnap_default, fdic.Nstep, tsnaps, phpm)
+    # ---------- save the simulation --------------
+    mkpath(dirname(fdic.traj_filepath))
+    jldopen(fdic.traj_filepath, "w") do f
+        f["usnaps"] = usnaps
+        f["tsnaps"] = tsnaps
+    end
+    # ---------- save the end state --------------
+    mkpath(dirname(fdic.term_cond_filepath))
+    jldopen(fdic.term_cond_filepath, "w") do f
+        f["u"] = sim.u
+        f["t"] = sim.t[]
+    end
+    R = spec2gridpoint(usnaps, pi*1.0)
+    return R
+end
+
+function severity_from_intensity(R::Vector{NFr}) where NFr<:Real
+    return maximum(R)
+end
+
+function perturb!(u::Vector{Int64}, pert::NFr, pert_wavenum::Int64)
+    # perturb the initial condition 
+    kmax = div(length(u),2)
+    dphi = 2*pi*fdic.pert
+    sintheta,costheta = sincos(2pi*dphi)
+    uold = u[1+pert_wavenum.+[0,kmax]]
+    unew = [costheta -sintheta; sintheta costheta]*uold
+    u[1+pert_wavenum.+[0,kmax]] .= unew
+    return 
+end
+
+function build_fdic_from_ancestor(fdic_anc::TBHFDIC, sime_init::Integer, pert::NFr, alpm::MiniBatchParams, phpm::TBHParams)
     # TODO
 end
 
-function run_differential_test()
+function run_MiniBranch_TBH()
     todo = Dict{String,Bool}(
-                             "overwrite" =>             0,
-                             "run" =>                   0,
+                             "overwrite" =>             1,
+                             "run" =>                   1,
                              "plot" =>                  1,
                             )
 
     computer = "jflaptop"
     NFr = Float32
-    tbhpar = TBHParams{NFr}(kmax=32)
-    clock_init = Clock(tbhpar)
-    dclock_spinup = Clock(tbhpar)
-    dclock_spinup.positions .= [12, 0]
+    phpm = TBHParams{NFr}(kmax=32)
     dtsnap = 1//20
-    Nstep_persnap = round(Int64, dtsnap * tbhpar.dtstep_inv)
-    Nsnap_trunk = round(Int64, 7/dtsnap)
-    Nsnap_branch = round(Int64, 10/dtsnap)
-    Nbranch = Ref{Int64}(32)
-    snap_targets = round.(Int64, [1/20,1/10,1/5,1,1.5,2.0]./dtsnap)
-    difpar = TBHMiniBranchParams(; (; clock_init, dclock_spinup, Nstep_persnap, Nsnap_trunk, Nsnap_branch, Nbranch, snap_targets)...)
+    duration_trunk = 12
+    duration_branch = 3
+    alpm = (MiniBranchParams{NFr}
+            (sime_root=0, 
+             Nsnap_trunk=Int64(duration_trunk/dtsnap),
+             Nsnap_branch=Int64(duration_branch/dtsnap), 
+             Nbranch=Ref{Int64}(32)))
     exptdir = let
         if computer == "jflaptop"
             "/Users/justinfinkel/Documents/postdoc_uchicago/resemble_data/PDEs1+1D/TruncatedBurgersHopf/2026-07-22/1"
@@ -44,27 +84,34 @@ function run_differential_test()
             "/net/scratch/jfinkel/resemble/PDEs1+1D/TruncatedBurgersHopf/2026-07-21/2"
         end
     end
-    rootdir = joinpath(
-                       exptdir,
-                       strrep(tbhpar),
-                       strrep(difpar),
-                      )
+    rootdir = joinpath(exptdir, slug(phpm), slug(alpm))
     mkpath(rootdir)
     trajdir = joinpath(rootdir, "traj")
     mkpath(trajdir)
     plotdir = joinpath(rootdir, "plot")
     mkpath(plotdir)
     if (!todo["overwrite"]) && isfile(joinpath(rootdir, "ensemble.jld2")) && isfile(joinpath(rootdir,"scorecard.jld2"))
-        ens,scores = read_ensemble_scores(rootdir)
+        ense,scrd = load_algo_state(rootdir)
     else
-        ens = Ensemble(rootdir)
-        scores = TBHMiniBranchScorecard{NFr}(difpar, 7921)
+        # TODO find an initial condition from a DS, for example 
+        fdic_root = (TBHMiniBranchFDIC
+                     (pert=0.0, 
+                      pert_wavenum=4, 
+                      Nsnap=alpm.Nsnap_trunk, 
+                      dtsnap=dtsnap, 
+                      t_init=0.0, 
+                      init_cond_filepath=nothing, 
+                      traj_filepath=joinpath(trajdir,"memb1","traj.jld2"),
+                      term_cond_filepath=joinpath(trajdir,"memb1","term_cond.jld2")))
+        ense,scrd = initialize_ensemble(fdic_root, alpm, phpm)
+        save_algo_state(ense, scrd, rootdir)
     end
 
     if todo["run"]
-        while enssize(ens) < difpar.Nbranch[] + 1
-            @show enssize(ens)
-            extend_ensemble!(ens, scores, difpar, tbhpar)
+        while enssize(ense) < alpm.Nbranch[] + 1
+            @show enssize(ense)
+            extend_ensemble!(ense, scrd, alpm, phpm)
+            save_algo_state(ense, scrd, rootdir)
         end
     end
 
@@ -127,64 +174,5 @@ function run_differential_test()
 
 end
 
-function uatxattfun(dphi,u,wn,kmax,ix)
-    # Perturb the relevant wavenumber
-    sintheta,costheta = sincos(2pi*dphi)
-    uold = u[1+wn.+[0,kmax]]
-    unew = [costheta -sintheta; sintheta costheta]*uold
-    u[1+wn.+[0,kmax]] .= unew
-    #u .-= mean(u)
-    uatxatt = u[ix]
-    #sim.u[1+difpar.pert_wavenum.+[0,tbhpar.kmax]] .= unew
-    #synchronize!(sim, tbhpar)
-    #uoft,toft = integrate!(sim, t_init, tbhpar, difpar.duration_branch; outfile=fdic_newmem.history_filepath) 
-    #uatx = trajectorize(u->spec2gridpoint(u,NFr(pi)))(uoft)
-    #push!(scores.uatxs, uatx)
-    #uatxatt = uatx[1] #round(Integer,difpar.ast_autodiff/tbhpar.dt)]
-    return uatxatt
-end
 
 
-function smalldifftest()
-    xs = collect(range(0,2pi; length=33))
-    u = sin.(xs) .+ sin.(3 .* xs)
-    wn = 3
-    kmax = 16
-    ix = argmin(abs.(xs .- pi))
-    f = dphi->uatxattfun(dphi,u,wn,kmax,ix)
-
-    p = 0.1
-    dp = 0.001
-    du_dp_ad = ForwardDiff.derivative(f, p)
-    du_dp_fd = (f(p+dp)-f(p-dp))/(2*dp)
-    println("du_dp_ad = $(du_dp_ad), du_dp_fd = $(du_dp_fd)")
-    return u, du_dp_ad, du_dp_fd
-end
-
-
-function mutfun(x,u,mutate=false)
-    println("u' = ")
-    display(u')
-    if mutate
-        v = u |> copy
-        v .+= 72*x
-        return v[3]
-    else
-        return u[3] + 72*x
-    end
-end
-
-function muttest(mutate::Bool)
-    u = collect(Real, range(0, 1; length=5))
-    f = x->mutfun(x,u,mutate)
-    z = Real(3.7)
-    dz = Real(0.001)
-    fofz = f(z)
-    println("fofz = $(fofz)")
-    dffd = (f(z+dz)-f(z-dz))/(2*dz)
-    println("dffd = $(dffd)")
-    dfad_ForwardDiff = ForwardDiff.derivative(f, z)
-    println("f = $(fofz), dffd = $(dffd), dfad_ForwardDiff = $(dfad_ForwardDiff))")
-    #dfad_Enzyme,f_Enzyme = autodiff(ForwardWithPrimal, Const(f), Duplicated(z,1.0))
-    #println("dfad_Enzyme = $(dfad_Enzyme), f_Enzyme = $(f_Enzyme)")
-end
