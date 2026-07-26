@@ -9,7 +9,7 @@ using StaticArrays: MVector
 include("../../src/utils.jl")
 include("../../src/ModPhys.jl")
 
-Base.@kwdef struct TBHParams{NFr<:Real} <: AbstractPhysicsParams
+Base.@kwdef struct TBHParams{NFr} <: AbstractPhysicsParams{NFr}
     kmax::Int64 = 16
     dtstep_default::Rational{Int64} = 1//1000
 end
@@ -116,9 +116,9 @@ function integrate(u_init::Vector{NFr}, t_init::NFr, dt::NFr, Nstep::Int64, tsna
 
     i_snap_next = 1
     for it_step = 1:Nstep
-        record_this_step = (i_snap_next<=Nsnap) && (t_prev <= tsnaps[i_snap_next] <= t_prev+dt)
+        record_this_step = (i_snap_next<=Nsnap) && (sim.t[] <= tsnaps[i_snap_next] <= sim.t[]+dt)
         if record_this_step
-            weight_prev = (tsnaps[i_snap_next] - sim.t)/dt
+            weight_prev = (tsnaps[i_snap_next] - sim.t[])/dt
             usnaps[:,i_snap_next] .= weight_prev.*sim.u
         end
         timestep!(sim, phpm, dt)

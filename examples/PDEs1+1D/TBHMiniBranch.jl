@@ -17,13 +17,15 @@ Base.@kwdef struct TBHMiniBranchFDIC{NFr<:Real} <: AbstractMemberFDIC
     term_cond_filepath::String # Restart file 
 end
 
-function integrate_and_observe(phpm::TBHParams, fdic::TBHMiniBranchFDIC)
-    u_init = jldopen(init_cond_filepath,"r") do f; return f["u"]; end
+function integrate_and_observe(phpm::TBHParams{NFr}, fdic::TBHMiniBranchFDIC{NFr}) where NFr<:Real
+    u_init = jldopen(fdic.init_cond_filepath,"r") do f
+        return f["u"]
+    end
     perturb!(u_init, fdic.pert, fdic.pert_wavenum)
     Nstep = ceil(Int64, ((fdic.Nsnap-1)*fdic.dtsnap) // phpm.dtstep_default)
     tsnaps = fdic.t_init .+ fdic.dtsnap.*collect(0:(fdic.Nsnap-1))
     # ---------- run the simulation ---------------
-    sim,usnaps = integrate(u_init, fdic.t_init, phpm.dtsnap_default, fdic.Nstep, tsnaps, phpm)
+    sim,usnaps = integrate(u_init, fdic.t_init, NFr(phpm.dtstep_default), Nstep, tsnaps, phpm)
     # ---------- save the simulation --------------
     mkpath(dirname(fdic.traj_filepath))
     jldopen(fdic.traj_filepath, "w") do f
@@ -36,7 +38,7 @@ function integrate_and_observe(phpm::TBHParams, fdic::TBHMiniBranchFDIC)
         f["u"] = sim.u
         f["t"] = sim.t[]
     end
-    R = spec2gridpoint(usnaps, pi*1.0)
+    R = spec2gridpoint(usnaps, NFr(pi))
     return R
 end
 
@@ -44,10 +46,10 @@ function severity_from_intensity(R::Vector{NFr}) where NFr<:Real
     return maximum(R)
 end
 
-function perturb!(u::Vector{Int64}, pert::NFr, pert_wavenum::Int64)
+function perturb!(u::Vector{NFr}, pert::NFr, pert_wavenum::Int64) where NFr<:Real
     # perturb the initial condition 
     kmax = div(length(u),2)
-    dphi = 2*pi*fdic.pert
+    dphi = 2*pi*pert
     sintheta,costheta = sincos(2pi*dphi)
     uold = u[1+pert_wavenum.+[0,kmax]]
     unew = [costheta -sintheta; sintheta costheta]*uold
@@ -55,31 +57,41 @@ function perturb!(u::Vector{Int64}, pert::NFr, pert_wavenum::Int64)
     return 
 end
 
-function build_fdic_from_ancestor(fdic_anc::TBHFDIC, sime_init::Integer, pert::NFr, alpm::MiniBatchParams, phpm::TBHParams)
-    # TODO
+function build_fdic_from_ancestor(fdic_anc::TBHMiniBranchFDIC{NFr}, Nmem::Int64, pert::NFr, alpm::MiniBranchParams{NFr}, phpm::TBHParams{NFr}) where NFr<:Real
+    args = (;
+            pert=pert, 
+            pert_wavenum=fdic_anc.pert_wavenum,
+            Nsnap=alpm.Nsnap_branch,
+            dtsnap=fdic_anc.dtsnap,
+            t_init=fdic_anc.t_init + (alpm.Nsnap_trunk-1)*fdic_anc.dtsnap,
+            init_cond_filepath=fdic_anc.term_cond_filepath,
+            traj_filepath=joinpath(dirname(fdic_anc.traj_filepath), "memb$(Nmem+1).jld2"),
+            term_cond_filepath=joinpath(dirname(fdic_anc.term_cond_filepath), "memb$(Nmem+1).jld2")
+           )
+    return TBHMiniBranchFDIC{NFr}(; args...)
 end
 
 function run_MiniBranch_TBH()
     todo = Dict{String,Bool}(
                              "overwrite" =>             1,
                              "run" =>                   1,
-                             "plot" =>                  1,
+                             "plot" =>                  0,
                             )
 
     computer = "jflaptop"
     NFr = Float32
     phpm = TBHParams{NFr}(kmax=32)
     dtsnap = 1//20
-    duration_trunk = 12
-    duration_branch = 3
-    alpm = (MiniBranchParams{NFr}
-            (sime_root=0, 
-             Nsnap_trunk=Int64(duration_trunk/dtsnap),
-             Nsnap_branch=Int64(duration_branch/dtsnap), 
-             Nbranch=Ref{Int64}(32)))
+    args = (;
+            sime_root=0,
+            Nsnap_trunk=Int64(12/dtsnap) + 1,
+            Nsnap_branch=Int64(3/dtsnap) + 1, 
+            Nbranch=Ref{Int64}(4)
+           )
+    alpm = MiniBranchParams{NFr}(; args...)
     exptdir = let
         if computer == "jflaptop"
-            "/Users/justinfinkel/Documents/postdoc_uchicago/resemble_data/PDEs1+1D/TruncatedBurgersHopf/2026-07-22/1"
+            "/Users/justinfinkel/Documents/postdoc_uchicago/resemble_data/PDEs1+1D/TruncatedBurgersHopf/2026-07-26/1"
         elseif computer == "dsicluster"
             "/net/scratch/jfinkel/resemble/PDEs1+1D/TruncatedBurgersHopf/2026-07-21/2"
         end
@@ -94,15 +106,25 @@ function run_MiniBranch_TBH()
         ense,scrd = load_algo_state(rootdir)
     else
         # TODO find an initial condition from a DS, for example 
-        fdic_root = (TBHMiniBranchFDIC
-                     (pert=0.0, 
-                      pert_wavenum=4, 
-                      Nsnap=alpm.Nsnap_trunk, 
-                      dtsnap=dtsnap, 
-                      t_init=0.0, 
-                      init_cond_filepath=nothing, 
-                      traj_filepath=joinpath(trajdir,"memb1","traj.jld2"),
-                      term_cond_filepath=joinpath(trajdir,"memb1","term_cond.jld2")))
+        init_cond_filepath = joinpath(trajdir,"preroot.jld2")
+        rng = Random.MersenneTwister(4766)
+        u_init = zeros(NFr, 2*phpm.kmax+1)
+        Random.rand!(rng, @view(u_init[2:3]))
+        jldopen(init_cond_filepath,"w") do f
+            f["u"] = u_init
+            f["t"] = NFr(0.0)
+        end
+        args = (;
+                pert=NFr(0),
+                pert_wavenum=4, 
+                Nsnap=alpm.Nsnap_trunk, 
+                dtsnap=dtsnap, 
+                t_init=NFr(0), 
+                init_cond_filepath=init_cond_filepath, 
+                traj_filepath=joinpath(trajdir,"memb1","traj.jld2"),
+                term_cond_filepath=joinpath(trajdir,"memb1","term_cond.jld2")
+               )
+        fdic_root = TBHMiniBranchFDIC(; args...)
         ense,scrd = initialize_ensemble(fdic_root, alpm, phpm)
         save_algo_state(ense, scrd, rootdir)
     end
@@ -137,7 +159,7 @@ function run_MiniBranch_TBH()
         tlo = thi = 0.0
         for mem = vcat(2:Nmem, 1)
             lineargs = (mem==1 ? (; color=:black, linestyle=(:dash,:dense)) : (; color=:grey79))
-            toft = dtsnap .* (ens.memlist[mem].snap_init .+ collect(0:ens.memlist[mem].Nsnap))
+            toft = dtsnap .* (ens.memlist[mem].snap_init .+ collect(0:(ens.memlist[mem].Nsnap-1)))
             lines!(ax, toft, scores.uatxs[mem]; lineargs...)
             if mem==1
                 vlines!(ax, toft[end]; color=:red)
