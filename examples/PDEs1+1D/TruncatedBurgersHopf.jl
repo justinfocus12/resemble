@@ -13,7 +13,7 @@ Base.@kwdef struct TBHParams{NFr<:Real} <: AbstractPhysicsParams
     kmax::Int64 = 16
     dtstep_default::Rational{Int64} = 1//1000
 end
-function strrep(phpm::TBHParams); return @sprintf("K%d", phpm.kmax); end
+function slug(phpm::TBHParams); return @sprintf("K%d", phpm.kmax); end
 struct TBHSim{NFr<:Real}
     # All information needed to timestep 
     # State vector

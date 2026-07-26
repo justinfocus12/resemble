@@ -24,11 +24,6 @@ struct MiniBranchScorecard{NFr} <: AbstractScorecard{NFr}
     end
 end
 
-function severity_from_intensity(intensity)
-    # if this depends on additional parameters of the specific application, capture those dependencies from the local scope 
-    return error("must implement this function")
-end
-
 function initialize_ensemble(fdic_root::AbstractMemberFDIC, alpm::MiniBranchParams{NFr}, phpm::AbstractPhysicsParams{NFr}) where NFr<:Real
     ense = Ensemble()
     scrd = MiniBranchScorecard{NFr}(NFr)
@@ -59,6 +54,12 @@ function extend_ensemble!(ense::Ensemble, scrd::MiniBranchScoreCard{NFr}, alpm::
     add_member!(ense, EnsembleMember(fdic, sime_init, Nsnap); parent=(Nmem==0 ? nothing : Nmem))
 end
 
+
+# ----------- Post-analysis methods --------------
+function severity_from_intensity(intensity_values::Vector{NFr}) where NFr<:Real
+    # if this depends on additional parameters of the specific application, capture those dependencies from the local scope 
+    return error("must implement this function")
+end
 
 
 

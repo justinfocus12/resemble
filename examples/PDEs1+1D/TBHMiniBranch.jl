@@ -1,112 +1,20 @@
 include("./TruncatedBurgersHopf.jl")
+include("../../src/MiniBranch.jl")
 
 #using Enzyme: autodiff, Forward, ForwardWithPrimal, Const, Duplicated
 #using ForwardDiff: Dual, derivative
 
-Base.@kwdef struct TBHMiniBranchParams{NFr<:Real} <: AbstractAlgoParams
-    clock_init::Clock{2}
-    dclock_spinup::Clock{2}
-    Nstep_persnap::Int64
-    Nsnap_trunk::Int64
-    Nsnap_branch::Int64
-    Nbranch::Ref{Int64} # we might want to extend the number of branches 
-    pert_wavenum::Int64 = 5 # and only modify the phase, not the amplitude 
-    dphase_max::NFr = 1.0 # maximum change in a wavenumber as a fraction of the mean magnitude 
-    snap_targets::Vector{Int64} # how many steps past branch is the target time 
-end
-function strrep(difpar::TBHMiniBranchParams)
-    s = @sprintf("it%d-%d_su%d-%d_tr%d_br%d_pwn%d_dpm%.1f", difpar.clock_init.positions..., difpar.dclock_spinup.positions..., difpar.Nsnap_trunk, difpar.Nsnap_branch, difpar.pert_wavenum, difpar.dphase_max)
-    s = replace(s, "."=>"p")
-    return s
-end
-
-struct TBHFDIC{NFr<:Real} <: AbstractMemberFDIC 
+struct TBHMiniBranchFDIC{NFr<:Real} <: AbstractMemberFDIC 
     t_init::NFr
     init_cond_filepath::Union{Nothing,String} # this might be perturbed before running the simulation
     traj_filepath::String # trajectory (maybe reduced version) 
     term_cond_filepath::String # Restart file 
+    pert::NFr 
     # We don't specify the time step or number of steps here, since both might be adaptively determined in simulation. 
 end
 
-mutable struct TBHMiniBranchScorecard{NFr<:Real} <: AbstractScorecard 
-    rng::Random.AbstractRNG
-    uatxs::Vector{Vector{NFr}} # values of u at x=pi/2 (middle of channel)
-    dphases::Vector{NFr} # the perturbations 
-    uatxs_dif::Vector{NFr} # Auto-diff of uatx w.r.t. perturbations. 
-    function TBHMiniBranchScorecard{NFr}(difpar::TBHMiniBranchParams, seed::Int64) where NFr<:Real
-        rng = Random.MersenneTwister(seed)
-        uatxs = Vector{Vector{NFr}}([])
-        dphases = Vector{NFr}([])
-        uatxs_dif = zeros(NFr,length(difpar.snap_targets))
-        return new(rng, uatxs, dphases, uatxs_dif)
-    end
-end
-
-function extend_ensemble!(ens::Ensemble, scores::TBHMiniBranchScorecard, difpar::TBHMiniBranchParams, tbhpar::TBHParams{NFr}) where NFr<:Real
-    # TODO migrate and generalize this function 
-    Nmem = enssize(ens)
-    taproot = s->joinpath(ens.rootdir, "traj", s)
-    history_filename = @sprintf("mem%d.jld2", Nmem+1)
-    history_filepath = taproot(history_filename)
-    sim = TBHSim(tbhpar, deepcopy(difpar.clock_init))
-    if Nmem == 0 # spinup + trunk
-        Random.rand!(scores.rng, @view(sim.u[2:3]), Float64)
-        synchronize!(sim,tbhpar)
-        pert = zeros(NFr,1)
-        fdic_newmem = TBHFDIC{NFr}(
-                                   addclocks(difpar.clock_init, difpar.dclock_spinup), 
-                                   difpar.Nstep_persnap,
-                                   difpar.Nsnap_trunk,
-                                   nothing,
-                                   pert,
-                                   history_filepath
-                                  )
-                                   
-    else
-        init_cond_filepath = ens.memlist[1].fdic.history_filepath
-        pert = [van_der_corput(NFr,difpar.Nbranch[])[Nmem] - 0.5]
-        jldopen(init_cond_filepath, "r") do f
-            sim.u .= f["uoft"][:,end]
-            sim.clock.positions .= f["clockpositions"][:,end]
-        end
-        fdic_newmem = TBHFDIC{NFr}(
-                                   sim.clock,
-                                   difpar.Nstep_persnap,
-                                   difpar.Nsnap_branch,
-                                   init_cond_filepath,
-                                   pert,
-                                   history_filepath
-                                  )
-    end
-    function integrate_with_observables(dphase)
-        # Perturb the relevant wavenumber
-        sintheta,costheta = sincos(2pi*dphase)
-        uold = sim.u[1+difpar.pert_wavenum.+[0,tbhpar.kmax]]
-        unew = [costheta -sintheta; sintheta costheta]*uold
-        sim.u[1+difpar.pert_wavenum.+[0,tbhpar.kmax]] .= unew
-        synchronize!(sim, tbhpar)
-        uoft,cloft = integrate!(sim, tbhpar; clock_first_snap=fdic_newmem.clock_first_snap, Nsnap=fdic_newmem.Nsnap, Nstep_persnap=fdic_newmem.Nstep_persnap, outfile=fdic_newmem.history_filepath) 
-        uatx = trajectorize(u->spec2gridpoint(u,NFr(pi)))(uoft)
-        return uatx
-    end
-    println("Pre-integrate_with_observables")
-    uatx = integrate_with_observables(fdic_newmem.pert[1])
-    println("Post--integrate_with_observables")
-    uatx_dif = 0.0 # derivative(integrate_with_observables, fdic_newmem.pert[1])
-    
-    #duatxatt_dphi, uatxatt = autodiff(ForwardWithPrimal, Const(uatxattfun), Duplicated(fdic_newmem.pert[1], NFr(1.0)))
-
-    # Update the databases
-    push!(scores.uatxs, uatx)
-    push!(scores.uatxs_dif, uatx_dif)
-    push!(scores.dphases, fdic_newmem.pert[1])
-    Graphs.add_vertex!(ens.famtree)
-    if Nmem > 0; Graphs.add_edge!(ens.famtree, Nmem, Nmem+1); end
-    snap_init = (Nmem == 0 ? 0 : ens.memlist[1].snap_init+ens.memlist[1].Nsnap)
-    newmem = EnsembleMember(snap_init, fdic_newmem.Nsnap, fdic_newmem)
-    push!(ens.memlist, newmem) 
-    write_ensemble(ens, ens.rootdir)
-    write_scorecard(scores, ens.rootdir)
+function integrate(phpm::TBHParams, fdic::TBHMiniBranchPBDIC)
+    # TODO
 end
 
 function run_differential_test()
