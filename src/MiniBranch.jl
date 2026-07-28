@@ -60,7 +60,7 @@ function extend_ensemble!(ense::Ensemble, scrd::MiniBranchScorecard{NFr}, alpm::
     function Sfunc(qert::NFr)
         fdic = build_fdic_from_ancestor(ense.memlist[1].fdic, Nmemb, qert, alpm, phpm) # more generally, make this a function of scrd, e.g., for adaptive optimization  
         # ---------- the main computation happens here ---------
-        R = integrate_and_observe(phpm, u_init, fdic) 
+        dR,R = integrate_and_observe(phpm, u_init, fdic) 
         # ------------------------------------------------------
         S = severity_from_intensity(R)
         push!(scrd.perts, qert)

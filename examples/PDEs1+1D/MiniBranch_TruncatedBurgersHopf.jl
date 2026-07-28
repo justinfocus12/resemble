@@ -17,16 +17,22 @@ Base.@kwdef struct TBHMiniBranchFDIC{NFr<:Real} <: AbstractMemberFDIC
     term_cond_filepath::String # Restart file 
 end
 
-function integrate_and_observe(phpm::TBHParams{NFr}, u_init::Vector{NFr}, fdic::TBHMiniBranchFDIC{NFr}) where NFr<:Real
-    #u_init = jldopen(fdic.init_cond_filepath,"r") do f
-    #    return f["u"]
-    #end
+function integrate_and_observe(phpm::TBHParams{NFr}, fdic::TBHMiniBranchFDIC{NFr}) where NFr<:Real
+    u_init = jldopen(fdic.init_cond_filepath,"r") do f
+        return f["u"]
+    end
     tsnaps = fdic.t_init .+ fdic.dtsnap.*collect(0:(fdic.Nsnap-1))
     Nstep_persnap = ceil(Int64, fdic.dtsnap/phpm.dtstep_default)
-    Nstep = ceil(Int64, ((fdic.Nsnap-1)*fdic.dtsnap) // phpm.dtstep_default)
-    # ---------- run the simulation ---------------
-    perturb!(u_init, fdic.pert, fdic.pert_wavenum)
-    sim,usnaps = integrate(u_init, fdic.t_init, NFr(phpm.dtstep_default), Nstep, Nstep_persnap, 0, phpm)
+    usnaps = zeros(NF, (2*phpm.kmax+1,fdic.Nsnap))
+    if true
+        u_init_pert = perturb(u_init, fdic.pert, fdic.pert_wavenum)
+        integrate!(usnaps, u_init_pert, fdic.t_init, NFr(phpm.dtstep_default), Nstep_persnap, 0, phpm)
+    else
+        Nstep = ceil(Int64, ((fdic.Nsnap-1)*fdic.dtsnap) // phpm.dtstep_default)
+        # ---------- run the simulation ---------------
+        u_init_pert = perturb(u_init, fdic.pert, fdic.pert_wavenum)
+        sim,usnaps = integrate(u_init_pert, fdic.t_init, NFr(phpm.dtstep_default), Nstep, Nstep_persnap, 0, phpm)
+    end
     # ---------- save the simulation --------------
     mkpath(dirname(fdic.traj_filepath))
     jldopen(fdic.traj_filepath, "w") do f
@@ -39,8 +45,8 @@ function integrate_and_observe(phpm::TBHParams{NFr}, u_init::Vector{NFr}, fdic::
         f["u"] = sim.u
         f["t"] = sim.t[]
     end
-    R = spec2gridpoint(usnaps, NFr(pi))
-    return R
+    #R = spec2gridpoint(usnaps, NFr(pi))
+    return dR,R
 end
 
 function severity_from_intensity(R::Vector{NFr}) where NFr<:Real
@@ -63,6 +69,12 @@ function perturb!(u::Vector{NFr}, pert::NFr, pert_wavenum::Int64) where NFr<:Rea
     uold = u[(1+pert_wavenum).+[0,kmax]]
     unew = [costheta -sintheta; sintheta costheta]*uold
     u[(1+pert_wavenum).+[0,kmax]] .= unew
+end
+
+function perturb(u::Vector{NFr}, pert::NFr, pert_wavenum::Int64) where NFr<:Real
+    unew = deepcopy(u)
+    perturb!(unew, pert, pert_wavenum)
+    return unew
 end
 
 function build_fdic_from_ancestor(fdic_anc::TBHMiniBranchFDIC{NFr}, Nmemb::Int64, pert::NFr, alpm::MiniBranchParams{NFr}, phpm::TBHParams{NFr}) where NFr<:Real

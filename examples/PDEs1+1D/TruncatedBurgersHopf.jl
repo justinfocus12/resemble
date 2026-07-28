@@ -99,6 +99,27 @@ function timestep!(sim::TBHSim{NFr}, phpm::TBHParams{NFr}, dt::NFr) where NFr<:R
     synchronize!(sim, phpm)
 end
 
+function integrate!(usnaps::Matrix{NFr}, u_init::Vector{NFr}, t_init::NFr, dt::NFr, Nstep_persnap::Int64, step_first_snap::Int64, phpm::TBHParams{NFr}) where NFr<:Real
+    sim = TBHSim(phpm)
+    sim.t[] = t_init
+    sim.u .= u_init
+    Nstep = step_first_snap + Nstep_persnap*(Nsnap-1)
+    i_snap = 1
+    if step_first_snap == 0
+        usnaps[:,i_snap] .= sim.u
+        i_snap += 1
+    end
+    for i_step = 1:Nstep
+        timestep!(sim, phpm, dt)
+        if mod(i_step-step_first_snap, Nstep_persnap) == 0
+            usnaps[:,i_snap] .= sim.u
+            i_snap += 1
+        end
+    end
+    return sim
+end
+    
+
 function integrate(u_init::Vector{NFr}, t_init::NFr, dt::NFr, Nstep::Int64, Nstep_persnap::Int64, step_first_snap::Int64, phpm::TBHParams{NFr}) where NFr<:Real
     # no adaptive timestepping here 
     

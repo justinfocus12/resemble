@@ -1,17 +1,7 @@
 import Enzyme
 import ForwardDiff
+using JLD2: jldopen
 
-function mutfun(x,u,mutate=false)
-    println("u' = ")
-    display(u')
-    if mutate
-        v = u #|> copy
-        v .+= 72*x
-        return v[3]
-    else
-        return u[3] + 72*x
-    end
-end
 
 function fnomut(x::NF) where NF<:Real
     u = collect(NF, range(0,1;length=5))
@@ -32,7 +22,6 @@ function gmut(x::NF, u::Vector{NF}) where NF<:Real
     u .*= x
     return u[3]
 end
-
 function diftest_u(mut::Bool)
     x = Float64(4.0)
     g = mut ? gmut : gnomut
@@ -72,4 +61,54 @@ function diftest(mut::Bool)
         println("---------\nEnzyme did not work\n------------")
     end
 end
+
+
+# file-reading? 
+#
+function writemat(A::Matrix{NF}) where NF<:Real
+    jldopen("A.jld2", "w") do f
+        f["A"] = A
+    end
+end
+function matmul_fromfile(x::Vector{NF}) where NF<:Real
+    A = jldopen("A.jld2","r") do f
+        return f["A"]
+    end
+    y = A*x
+end
+function matmul_notfromfile(x::Vector{NF}, A::Matrix{NF}) where NF<:Real
+    y = A*x
+end
+function diftest_Ax()
+    NF = Float64
+    A = Matrix{NF}([1.0 -2.0; -2.0 1.0])
+    writemat(A)
+    dx1 = Vector{NF}([1.0, 0.0])
+    dx2 = Vector{NF}([0.0, 1.0])
+    try
+        dy1,y = Enz.autodiff(Enz.ForwardWithPrimal, matmul_notfromfile, Enz.Duplicated(x,dx1), Enz.Const(A))
+        println("--------------notfromfile----------- \n (y,dy1) = ")
+        display(hcat(y,dy1))
+    catch e
+        showerror(stdout, e, catch_backtrace())
+        println("---------------\nFAILED: matmul_notfromfile\n-----------------")
+    end
+    try
+        dy1,y = Enz.autodiff(Enz.ForwardWithPrimal, matmul_fromfile, Enz.Duplicated(x,dx1))
+        println("-----------fromfile---------- \n (y,dy1) = ")
+        display(hcat(y,dy1))
+    catch e
+        showerror(stdout, e, catch_backtrace())
+        println("---------------\nFAILED: matmul_fromfile\n-----------------")
+    end
+end
+
+output = open("output.txt", "w") do io
+    redirect_stdout(io) do
+        diftest_Ax()
+    end
+end
+
+
+    
 
