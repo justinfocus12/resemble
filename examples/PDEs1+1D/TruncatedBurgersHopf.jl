@@ -11,7 +11,7 @@ include("../../src/ModPhys.jl")
 
 Base.@kwdef struct TBHParams{NFr} <: AbstractPhysicsParams{NFr}
     kmax::Int64 = 16
-    dtstep_default::Rational{Int64} = 1//1000
+    dtstep_default::Rational{Int64} = 1//240
 end
 function slug(phpm::TBHParams); return @sprintf("K%d", phpm.kmax); end
 struct TBHSim{NFr<:Real}
@@ -99,32 +99,27 @@ function timestep!(sim::TBHSim{NFr}, phpm::TBHParams{NFr}, dt::NFr) where NFr<:R
     synchronize!(sim, phpm)
 end
 
-function integrate(u_init::Vector{NFr}, t_init::NFr, dt::NFr, Nstep::Int64, tsnaps::Vector{NFr}, phpm::TBHParams{NFr}) where NFr<:Real
+function integrate(u_init::Vector{NFr}, t_init::NFr, dt::NFr, Nstep::Int64, Nstep_persnap::Int64, step_first_snap::Int64, phpm::TBHParams{NFr}) where NFr<:Real
     # no adaptive timestepping here 
-    @assert t_init <= tsnaps[1]
-    @assert minimum(diff(tsnaps)) >= dt
-    @assert tsnaps[end] <= t_init + dt*Nstep
     
     # Initialize the simulation
     sim = TBHSim(phpm)
     sim.t[] = t_init
     sim.u .= u_init
 
-    Nsnap = length(tsnaps)
+    # Determine the snapshot contributions ahead of time 
+    Nsnap = div(Nstep-step_first_snap, Nstep_persnap) + 1
     usnaps = zeros(NFr,(2*phpm.kmax+1, Nsnap))
-    weight_prev = NFr(0.0) 
-
-    i_snap_next = 1
-    for it_step = 1:Nstep
-        record_this_step = (i_snap_next<=Nsnap) && (sim.t[] <= tsnaps[i_snap_next] <= sim.t[]+dt)
-        if record_this_step
-            weight_prev = (tsnaps[i_snap_next] - sim.t[])/dt
-            usnaps[:,i_snap_next] .= weight_prev.*sim.u
-        end
+    i_snap = 1
+    if step_first_snap == 0
+        usnaps[:,i_snap] .= sim.u
+        i_snap += 1
+    end
+    for i_step = 1:Nstep
         timestep!(sim, phpm, dt)
-        if record_this_step
-            usnaps[:,i_snap_next] .+= (1-weight_prev).*sim.u
-            i_snap_next += 1
+        if mod(i_step-step_first_snap, Nstep_persnap) == 0
+            usnaps[:,i_snap] .= sim.u
+            i_snap += 1
         end
     end
     return sim,usnaps

@@ -1,25 +1,11 @@
-function smalldifftest()
-    xs = collect(range(0,2pi; length=33))
-    u = sin.(xs) .+ sin.(3 .* xs)
-    wn = 3
-    kmax = 16
-    ix = argmin(abs.(xs .- pi))
-    f = dphi->uatxattfun(dphi,u,wn,kmax,ix)
-
-    p = 0.1
-    dp = 0.001
-    du_dp_ad = ForwardDiff.derivative(f, p)
-    du_dp_fd = (f(p+dp)-f(p-dp))/(2*dp)
-    println("du_dp_ad = $(du_dp_ad), du_dp_fd = $(du_dp_fd)")
-    return u, du_dp_ad, du_dp_fd
-end
-
+import Enzyme
+import ForwardDiff
 
 function mutfun(x,u,mutate=false)
     println("u' = ")
     display(u')
     if mutate
-        v = u |> copy
+        v = u #|> copy
         v .+= 72*x
         return v[3]
     else
@@ -27,18 +13,63 @@ function mutfun(x,u,mutate=false)
     end
 end
 
-function muttest(mutate::Bool)
-    u = collect(Real, range(0, 1; length=5))
-    f = x->mutfun(x,u,mutate)
-    z = Real(3.7)
-    dz = Real(0.001)
-    fofz = f(z)
-    println("fofz = $(fofz)")
-    dffd = (f(z+dz)-f(z-dz))/(2*dz)
-    println("dffd = $(dffd)")
-    dfad_ForwardDiff = ForwardDiff.derivative(f, z)
-    println("f = $(fofz), dffd = $(dffd), dfad_ForwardDiff = $(dfad_ForwardDiff))")
-    #dfad_Enzyme,f_Enzyme = autodiff(ForwardWithPrimal, Const(f), Duplicated(z,1.0))
-    #println("dfad_Enzyme = $(dfad_Enzyme), f_Enzyme = $(f_Enzyme)")
+function fnomut(x::NF) where NF<:Real
+    u = collect(NF, range(0,1;length=5))
+    return u[3]*x
+end
+
+function fmut(x::NF) where NF<:Real
+    u = collect(NF, range(0,1;length=5))
+    u .*= x
+    return u[3]
+end
+
+function gnomut(x::NF, u::Vector{NF}) where NF<:Real
+    return u[3]*x
+end
+
+function gmut(x::NF, u::Vector{NF}) where NF<:Real
+    u .*= x
+    return u[3]
+end
+
+function diftest_u(mut::Bool)
+    x = Float64(4.0)
+    g = mut ? gmut : gnomut
+    u = collect(Float64, range(0,1;length=5))
+    try
+        dgad_FD = ForwardDiff.derivative(z->g(z,u), x)
+        println("dgad_FD = $(dgad_FD))")
+    catch
+        println("--------\nForwardDiff did not work\n-----------")
+    end
+
+    #u = collect(Float64, range(0,1;length=5))
+    try
+        dgad_EZ,g_EZ = Enzyme.autodiff(Enzyme.ForwardWithPrimal, g, Enzyme.Duplicated(x,1.0), Enzyme.Const(u))
+        println("dgad_EZ = $(dgad_EZ), g_EZ = $(g_EZ)")
+    catch
+        println("---------\nEnzyme did not work\n------------")
+    end
+end
+
+function diftest(mut::Bool)
+    x = Float64(4.0)
+    f = mut ? fmut : fnomut
+    fofx = f(x)
+    println("f(x) = $(fofx)")
+    try
+        dfad_FD = ForwardDiff.derivative(f, x)
+        println("dfad_FD = $(dfad_FD))")
+    catch
+        println("--------\nForwardDiff did not work\n-----------")
+    end
+
+    try
+        dfad_EZ,f_EZ = Enzyme.autodiff(Enzyme.ForwardWithPrimal, f, Enzyme.Duplicated(x,1.0))
+        println("dfad_EZ = $(dfad_EZ), f_EZ = $(f_EZ)")
+    catch
+        println("---------\nEnzyme did not work\n------------")
+    end
 end
 

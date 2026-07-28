@@ -30,10 +30,10 @@ end
 function enssize(ense::Ensemble); return length(ense.memlist); end # overloads the size method
 
 function add_member!(ense::Ensemble, memb::EnsembleMember; parent::Ornt{Int64}=nothing)
-    Nmem = enssize(ense)
+    Nmemb = enssize(ense)
     Graphs.add_vertex!(ense.famtree)
     if !isnothing(parent)
-        Graphs.add_edge!(ense.famtree, parent, Nmem+1)
+        Graphs.add_edge!(ense.famtree, parent, Nmemb+1)
     end
     push!(ense.memlist, memb)
 end
