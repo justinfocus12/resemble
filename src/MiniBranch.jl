@@ -1,4 +1,5 @@
 include("./ModAlg.jl")
+import Enzyme as Enz
 
 Base.@kwdef struct MiniBranchParams{NFr<:Real} <: AbstractAlgoParams
     pert_scale::NFr # perturbations will be in the interval (-pert_scale/2, pert_scale/2), the first one being 0 
@@ -17,11 +18,13 @@ struct MiniBranchScorecard{NFr} <: AbstractScorecard{NFr}
     perts::Vector{NFr} # scalar perturbations (will also go into forming the FDICs)
     Rs::Vector{Vector{NFr}} # function of time ("intensity", e.g., Rain); some kind of "reduction" of the full state vector 
     Ss::Vector{NFr} # scalar scores that are computable from R(t) alone ("severity", e.g., "storm")
+    dSs::Vector{NFr} # predicted derivatives 
     function MiniBranchScorecard(NFr::Type{<:Real})
         perts = Vector{NFr}([])
         Rs = Vector{Vector{NFr}}([])
         Ss = Vector{NFr}([])
-        return new{NFr}(perts, Rs, Ss)
+        dSs = Vector{NFr}([])
+        return new{NFr}(perts, Rs, Ss, dSs)
     end
 end
 
@@ -35,9 +38,11 @@ function initialize_ensemble(fdic_root::AbstractMemberFDIC, alpm::MiniBranchPara
     R = integrate_and_observe(phpm, u_init, fdic_root) #
     # ----------------------------------------------
     S = severity_from_intensity(R)
+    dS = 0.0 # TODO 
     push!(scrd.perts, fdic_root.pert)
     push!(scrd.Rs, R)
     push!(scrd.Ss, S)
+    push!(scrd.dSs, dS)
     add_member!(ense, EnsembleMember(fdic_root, alpm.sime_root, alpm.Nsnap_trunk); parent=nothing)
     return ense, scrd
 end
@@ -60,12 +65,13 @@ function extend_ensemble!(ense::Ensemble, scrd::MiniBranchScorecard{NFr}, alpm::
         S = severity_from_intensity(R)
         push!(scrd.perts, qert)
         push!(scrd.Rs, R)
-        push!(scrd.Ss, S)
         add_member!(ense, EnsembleMember(fdic, sime_init, alpm.Nsnap_branch); parent=1)
         return S
     end
     pert = alpm.pert_scale * NFr(van_der_corput(i_branch) - 1//2)
-    S = Sfunc(pert)
+    dS,S = Enz.autodiff(Enz.ForwardWithPrimal, Enz.Const(Sfunc), Enz.Duplicated(pert, NFr(1)))
+    push!(scrd.Ss, S)
+    push!(scrd.dSs, dS)
 end
 
 

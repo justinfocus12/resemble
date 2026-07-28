@@ -44,7 +44,7 @@ function integrate_and_observe(phpm::TBHParams{NFr}, u_init::Vector{NFr}, fdic::
 end
 
 function severity_from_intensity(R::Vector{NFr}) where NFr<:Real
-    return maximum(R)
+    return R[1] #maximum(R)
 end
 
 function snaps_of_member(memb::EnsembleMember)
@@ -93,14 +93,14 @@ function run_MiniBranch_TBH()
     args = (;
             pert_scale=NFr(0.05),
             sime_root=0,
-            Nsnap_trunk=Int64(7/dtsnap) + 1,
+            Nsnap_trunk=2, #Int64(7/dtsnap) + 1,
             Nsnap_branch=Int64(3/dtsnap) + 1, 
             Nbranch=Ref{Int64}(32)
            )
     alpm = MiniBranchParams{NFr}(; args...)
     exptdir = let
         if computer == "jflaptop"
-            "/Users/justinfinkel/Documents/postdoc_uchicago/resemble_data/PDEs1+1D/TruncatedBurgersHopf/2026-07-27/3"
+            "/Users/justinfinkel/Documents/postdoc_uchicago/resemble_data/PDEs1+1D/TruncatedBurgersHopf/2026-07-28/2"
         elseif computer == "dsicluster"
             "/net/scratch/jfinkel/resemble/PDEs1+1D/TruncatedBurgersHopf/2026-07-21/2"
         end
@@ -176,34 +176,48 @@ function run_MiniBranch_TBH()
 
         if true 
             Ntresp = length(sidx_resp)
-            dRs = reduce(hcat, scrd.Rs[2:Nmemb]) .- scrd.Rs[2]
-            dSs = scrd.Ss[2:Nmemb] .- scrd.Ss[2]
-            dRlims = extrema(dRs)
+            Rs = reduce(hcat, scrd.Rs[2:Nmemb])# .- scrd.Rs[2]
+            Ss = scrd.Ss[2:Nmemb] #.- scrd.Ss[2]
+            dRs = Rs .- Rs[:,1]
+            dRlims = maximum(abs.(dRs)) .* (-1,1)
+            dSs = Ss .- Ss[1]
             dphases = scrd.perts[2:Nmemb]./25 # TODO make the scaling factor global
             pertlims = extrema(dphases)
 
-            fig = Figure(size=(400,100*Ntresp))
+            fig = Figure(size=(400,100*(1+Ntresp)))
             lout = fig[1,1] = GridLayout()
             for itresp = 1:Ntresp
                 ax = Axis(
                           lout[itresp,1]; 
                           theme_ax()...,
-                          xlabel=@sprintf("δϕ%s", subscr(ense.memlist[1].fdic.pert_wavenum)), 
                           ylabel=@sprintf("%s%.2f",itresp==1 ? "𝑡 = \n" : "", tsnaps_branch[sidx_resp[itresp]]), 
+                          xlabel=@sprintf("δϕ%s", subscr(pert_wavenum)), 
                           title=@sprintf("δ𝑢(π,𝑡)"),
                           ylabelrotation=0,yticklabelrotation=0,
-                          xlabelvisible=(itresp==Ntresp), xticklabelsvisible=(itresp==Ntresp), titlevisible=(itresp==1),
+                          xticklabelsvisible=(itresp==Ntresp), xlabelvisible=(itresp==Ntresp), titlevisible=(itresp==1),
                           limits=(pertlims,dRlims)
                          )
 
-                scatter!(ax, dphases, dRs[sidx_resp[itresp],:]; color=:red, markersize=5)
-                order = sortperm(dphases)
-                scatter!(ax, dphases[order], dSs[order]; color=:dodgerblue)
+                scatter!(ax, dphases, dRs[sidx_resp[itresp],:]; color=:red, markersize=6)
+                hlines!(ax, 0; linestyle=:solid, color=:red, alpha=0.5)
+                vlines!(ax, 0; linestyle=:solid, color=:grey79)
             end
+            # Now the maximum 
+            ax = Axis(lout[Ntresp+1,1]; theme_ax()...,
+                      xlabel=@sprintf("δϕ%s", subscr(pert_wavenum)), 
+                      title="δ𝑢(π,𝑡*)",
+                      ylabel=@sprintf("𝑡*"), ylabelrotation=0, yticklabelrotation=0,
+                      limits=(pertlims,extrema(Ss)))
+
+            scatter!(ax, dphases, Ss; color=:red, markersize=6)
+            hlines!(ax, Ss[1]; color=:red, linestyle=:solid, alpha=0.5)
+            vlines!(ax, 0; linestyle=:solid, color=:grey79)
+
             for itresp=1:Ntresp-1
                 rowgap!(lout, itresp, 0)
             end
-            save(joinpath(plotdir,"response_Rs.png"), fig)
+            rowgap!(lout, Ntresp, 10)
+            save(joinpath(plotdir,"response_RsSs.png"), fig)
         end
     end
 end
