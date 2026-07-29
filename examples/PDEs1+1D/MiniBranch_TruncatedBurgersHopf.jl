@@ -24,10 +24,18 @@ function integrate_and_observe(phpm::TBHParams{NFr}, fdic::TBHMiniBranchFDIC{NFr
     tsnaps = fdic.t_init .+ fdic.dtsnap.*collect(0:(fdic.Nsnap-1))
     Nstep_persnap = ceil(Int64, fdic.dtsnap/phpm.dtstep_default)
     usnaps = zeros(NF, (2*phpm.kmax+1,fdic.Nsnap))
-    if true
-        u_init_pert = perturb(u_init, fdic.pert, fdic.pert_wavenum)
-        integrate!(usnaps, u_init_pert, fdic.t_init, NFr(phpm.dtstep_default), Nstep_persnap, 0, phpm)
-    else
+    u_term = zeros(NFr, 2*phpm.kmax+1)
+    t_term = Ref{NFr}(0)
+    function RsnapsSfun(pert)
+        u_init_pert = perturb(u_init, pert, fdic.pert_wavenum)
+        Rsnaps,sim = integrate_and_observe!(usnaps, u->spec2gridpoint(u,NFr(pi)), u_init_pert, fdic.t_init, NFr(phpm.dtstep_default), Nstep_persnap, 0, phpm)
+        S = severity_from_intensity(Rsnaps)
+        u_term .= sim.u
+        t_term[] = sim.t[]
+        return vcat(Rsnaps,S)
+    end
+    dRsnapsS,RsnapsS = Enz.autodiff(Enz.ForwardWithPrimal, RsnapsSfun, Enz.Duplicated(fdic.pert, 1.0))
+    if false
         Nstep = ceil(Int64, ((fdic.Nsnap-1)*fdic.dtsnap) // phpm.dtstep_default)
         # ---------- run the simulation ---------------
         u_init_pert = perturb(u_init, fdic.pert, fdic.pert_wavenum)
@@ -42,11 +50,11 @@ function integrate_and_observe(phpm::TBHParams{NFr}, fdic::TBHMiniBranchFDIC{NFr
     # ---------- save the end state --------------
     mkpath(dirname(fdic.term_cond_filepath))
     jldopen(fdic.term_cond_filepath, "w") do f
-        f["u"] = sim.u
-        f["t"] = sim.t[]
+        f["u"] = u_term
+        f["t"] = t_term[] 
     end
     #R = spec2gridpoint(usnaps, NFr(pi))
-    return dR,R
+    return dRsnapsS[1:end-1],RsnapsS[1:end-1],dRsnapsS[end],RsnapsS[end]
 end
 
 function severity_from_intensity(R::Vector{NFr}) where NFr<:Real
@@ -112,7 +120,7 @@ function run_MiniBranch_TBH()
     alpm = MiniBranchParams{NFr}(; args...)
     exptdir = let
         if computer == "jflaptop"
-            "/Users/justinfinkel/Documents/postdoc_uchicago/resemble_data/PDEs1+1D/TruncatedBurgersHopf/2026-07-28/2"
+            "/Users/justinfinkel/Documents/postdoc_uchicago/resemble_data/PDEs1+1D/TruncatedBurgersHopf/2026-07-29/1"
         elseif computer == "dsicluster"
             "/net/scratch/jfinkel/resemble/PDEs1+1D/TruncatedBurgersHopf/2026-07-21/2"
         end
@@ -193,7 +201,7 @@ function run_MiniBranch_TBH()
             dRs = Rs .- Rs[:,1]
             dRlims = maximum(abs.(dRs)) .* (-1,1)
             dSs = Ss .- Ss[1]
-            dphases = scrd.perts[2:Nmemb]./25 # TODO make the scaling factor global
+            dphases = scrd.perts[2:Nmemb]
             pertlims = extrema(dphases)
 
             fig = Figure(size=(400,100*(1+Ntresp)))

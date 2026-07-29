@@ -17,11 +17,13 @@ end
 struct MiniBranchScorecard{NFr} <: AbstractScorecard{NFr}
     perts::Vector{NFr} # scalar perturbations (will also go into forming the FDICs)
     Rs::Vector{Vector{NFr}} # function of time ("intensity", e.g., Rain); some kind of "reduction" of the full state vector 
+    dRs::Vector{Vector{NFr}} 
     Ss::Vector{NFr} # scalar scores that are computable from R(t) alone ("severity", e.g., "storm")
     dSs::Vector{NFr} # predicted derivatives 
     function MiniBranchScorecard(NFr::Type{<:Real})
         perts = Vector{NFr}([])
         Rs = Vector{Vector{NFr}}([])
+        dRs = Vector{Vector{NFr}}([])
         Ss = Vector{NFr}([])
         dSs = Vector{NFr}([])
         return new{NFr}(perts, Rs, Ss, dSs)
@@ -31,16 +33,12 @@ end
 function initialize_ensemble(fdic_root::AbstractMemberFDIC, alpm::MiniBranchParams{NFr}, phpm::AbstractPhysicsParams{NFr}) where NFr<:Real
     ense = Ensemble()
     scrd = MiniBranchScorecard(NFr)
-    u_init = jldopen(fdic_root.init_cond_filepath, "r") do f
-        return f["u"]
-    end
     # ------------ the main computation happens here ----
-    R = integrate_and_observe(phpm, u_init, fdic_root) #
+    dRsnaps,Rsnaps,dS,S = integrate_and_observe(phpm, fdic_root) #
     # ----------------------------------------------
-    S = severity_from_intensity(R)
-    dS = 0.0 # TODO 
     push!(scrd.perts, fdic_root.pert)
-    push!(scrd.Rs, R)
+    push!(scrd.Rsnaps, Rsnaps)
+    push!(scrd.dRsnaps, dRsnaps)
     push!(scrd.Ss, S)
     push!(scrd.dSs, dS)
     add_member!(ense, EnsembleMember(fdic_root, alpm.sime_root, alpm.Nsnap_trunk); parent=nothing)
@@ -54,24 +52,16 @@ function extend_ensemble!(ense::Ensemble, scrd::MiniBranchScorecard{NFr}, alpm::
     @assert Nmemb>0
     i_branch = Nmemb
     sime_init = alpm.sime_root + alpm.Nsnap_trunk - 1
-    u_init = jldopen(ense.memlist[1].fdic.term_cond_filepath, "r") do f
-        return f["u"]
-    end
-    function Sfunc(qert::NFr)
-        fdic = build_fdic_from_ancestor(ense.memlist[1].fdic, Nmemb, qert, alpm, phpm) # more generally, make this a function of scrd, e.g., for adaptive optimization  
-        # ---------- the main computation happens here ---------
-        dR,R = integrate_and_observe(phpm, u_init, fdic) 
-        # ------------------------------------------------------
-        S = severity_from_intensity(R)
-        push!(scrd.perts, qert)
-        push!(scrd.Rs, R)
-        add_member!(ense, EnsembleMember(fdic, sime_init, alpm.Nsnap_branch); parent=1)
-        return S
-    end
-    pert = alpm.pert_scale * NFr(van_der_corput(i_branch) - 1//2)
-    dS,S = Enz.autodiff(Enz.ForwardWithPrimal, Enz.Const(Sfunc), Enz.Duplicated(pert, NFr(1)))
+    fdic = build_fdic_from_ancestor(ense.memlist[1].fdic, Nmemb, pert, alpm, phpm) # more generally, make this a function of scrd, e.g., for adaptive optimization  
+    # ---------- the main computation happens here ---------
+    dRsnaps,Rsnaps,dS,S = integrate_and_observe(phpm, fdic) 
+    # ------------------------------------------------------
+    push!(scrd.perts, fdic.pert)
+    push!(scrd.Rsnaps, Rsnaps)
+    push!(scrd.dRsnaps, dRsnaps)
     push!(scrd.Ss, S)
     push!(scrd.dSs, dS)
+    add_member!(ense, EnsembleMember(fdic, sime_init, alpm.Nsnap_branch); parent=1)
 end
 
 
