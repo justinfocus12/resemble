@@ -26,23 +26,26 @@ function integrate_and_observe(phpm::TBHParams{NFr}, fdic::TBHMiniBranchFDIC{NFr
     usnaps = zeros(NFr, (2*phpm.kmax+1,fdic.Nsnap))
     u_term = zeros(NFr, 2*phpm.kmax+1)
     t_term = Ref{NFr}(0)
+    function Rfun(u::Vector{NFr}) where {NFr<:Real}
+        return spec2gridpoint(u,NFr(pi))
+    end
     function Rsnaps_S_fun(pert)
         u_init_pert = perturb(u_init, pert, fdic.pert_wavenum)
-        Rsnaps,sim = integrate_and_observe!(usnaps, u->spec2gridpoint(u,NFr(pi)), u_init_pert, fdic.t_init, NFr(phpm.dtstep_default), Nstep_persnap, 0, phpm)
+        Rsnaps,sim = integrate_and_observe!(usnaps, Rfun, u_init_pert, fdic.t_init, NFr(phpm.dtstep_default), Nstep_persnap, 0, phpm)
         S = severity_from_intensity(Rsnaps)
         u_term .= sim.u
         t_term[] = sim.t[]
         return vcat(Rsnaps,S)
     end
-    Rsnaps_S = Rsnaps_S_fun(fdic.pert)
-    dRsnaps_dS = zeros(fdic.Nsnap+1)
-    #dRsnaps_dS,Rsnaps_S = Enz.autodiff(Enz.ForwardWithPrimal, Enz.Const(Rsnaps_S_fun), Enz.Duplicated(fdic.pert, NFr(1)))
-    if false
-        Nstep = ceil(Int64, ((fdic.Nsnap-1)*fdic.dtsnap) // phpm.dtstep_default)
-        # ---------- run the simulation ---------------
-        u_init_pert = perturb(u_init, fdic.pert, fdic.pert_wavenum)
-        sim,usnaps = integrate(u_init_pert, fdic.t_init, NFr(phpm.dtstep_default), Nstep, Nstep_persnap, 0, phpm)
+    use_Enz::Bool = 1
+    if use_Enz
+        dRsnaps_dS,Rsnaps_S = Enz.autodiff(Enz.ForwardWithPrimal, Enz.Const(Rsnaps_S_fun), Enz.Duplicated(fdic.pert, NFr(1)))
+    else
+        Rsnaps_S = Rsnaps_S_fun(fdic.pert)
+        dRsnaps_dS = zeros(fdic.Nsnap+1)
     end
+    #@infiltrate
+    #error()
     # ---------- save the simulation --------------
     mkpath(dirname(fdic.traj_filepath))
     jldopen(fdic.traj_filepath, "w") do f
@@ -56,11 +59,16 @@ function integrate_and_observe(phpm::TBHParams{NFr}, fdic::TBHMiniBranchFDIC{NFr
         f["t"] = t_term[] 
     end
     #R = spec2gridpoint(usnaps, NFr(pi))
-    return dRsnaps_dS[1:fdic.Nsnap],Rsnaps_S[1:fdic.Nsnap],dRsnaps_dS[fdic.Nsnap],Rsnaps_S[fdic.Nsnap]
+    return (
+            dRsnaps_dS[1:fdic.Nsnap],
+            Rsnaps_S[1:fdic.Nsnap],
+            dRsnaps_dS[fdic.Nsnap+1],
+            Rsnaps_S[fdic.Nsnap+1]
+           )
 end
 
 function severity_from_intensity(R::Vector{NFr}) where NFr<:Real
-    return R[1] #maximum(R)
+    return maximum(R)
 end
 
 function snaps_of_member(memb::EnsembleMember)
@@ -82,7 +90,8 @@ function perturb!(u::Vector{NFr}, pert::NFr, pert_wavenum::Int64) where NFr<:Rea
 end
 
 function perturb(u::Vector{NFr}, pert::NFr, pert_wavenum::Int64) where NFr<:Real
-    unew = deepcopy(u)
+    unew = zero(u)
+    unew .= u
     perturb!(unew, pert, pert_wavenum)
     return unew
 end
@@ -115,14 +124,14 @@ function run_MiniBranch_TBH()
     args = (;
             pert_scale=NFr(0.05),
             sime_root=0,
-            Nsnap_trunk=Int64(7/dtsnap) + 1,
+            Nsnap_trunk=Int64((7+1//12)/dtsnap) + 1,
             Nsnap_branch=Int64(3/dtsnap) + 1, 
             Nbranch=Ref{Int64}(32)
            )
     alpm = MiniBranchParams{NFr}(; args...)
     exptdir = let
         if computer == "jflaptop"
-            "/Users/justinfinkel/Documents/postdoc_uchicago/resemble_data/PDEs1+1D/TruncatedBurgersHopf/2026-07-29/1"
+            "/Users/justinfinkel/Documents/postdoc_uchicago/resemble_data/PDEs1+1D/TruncatedBurgersHopf/2026-07-29/3"
         elseif computer == "dsicluster"
             "/net/scratch/jfinkel/resemble/PDEs1+1D/TruncatedBurgersHopf/2026-07-21/2"
         end
@@ -177,7 +186,7 @@ function run_MiniBranch_TBH()
         # Plot responses to perturbations at various lead times 
         ssnaps_trunk,tsnaps_trunk = snaps_of_member(ense.memlist[1])
         ssnaps_branch,tsnaps_branch= snaps_of_member(ense.memlist[2])
-        sidx_resp = round.(Int64,collect(range(1, alpm.Nsnap_branch; length=5)))
+        sidx_resp = round.(Int64,collect(range(1, alpm.Nsnap_branch; length=8)))
         # Timeseries
         fig = Figure(size=(400,200))
         lout = fig[1,1] = GridLayout()
@@ -205,6 +214,7 @@ function run_MiniBranch_TBH()
             dSs = Ss .- Ss[1]
             dphases = scrd.perts[2:Nmemb]
             pertlims = extrema(dphases)
+            ddphase = alpm.pert_scale/20
 
             fig = Figure(size=(400,100*(1+Ntresp)))
             lout = fig[1,1] = GridLayout()
@@ -217,23 +227,31 @@ function run_MiniBranch_TBH()
                           title=@sprintf("δ𝑢(π,𝑡)"),
                           ylabelrotation=0,yticklabelrotation=0,
                           xticklabelsvisible=(itresp==Ntresp), xlabelvisible=(itresp==Ntresp), titlevisible=(itresp==1),
-                          limits=(pertlims,dRlims)
+                          limits=(pertlims,extrema(dRs[sidx_resp[itresp],:]))
                          )
 
                 scatter!(ax, dphases, dRs[sidx_resp[itresp],:]; color=:red, markersize=6)
                 hlines!(ax, 0; linestyle=:solid, color=:red, alpha=0.5)
                 vlines!(ax, 0; linestyle=:solid, color=:grey79)
+                for i_branch = 1:alpm.Nbranch[]
+                    i_memb = i_branch + 1
+                    lines!(ax, dphases[i_branch].+ddphase.*[-1,1], dRs[sidx_resp[itresp],i_branch].+(ddphase*scrd.dRs[i_memb][sidx_resp[itresp]]).*[-1,1]; color=:firebrick, linewidth=0.5)
+                end
             end
             # Now the maximum 
             ax = Axis(lout[Ntresp+1,1]; theme_ax()...,
                       xlabel=@sprintf("δϕ%s", subscr(pert_wavenum)), 
                       title="δ𝑢(π,𝑡*)",
-                      ylabel=@sprintf("𝑡*"), ylabelrotation=0, yticklabelrotation=0,
+                      ylabel=@sprintf("𝑡 = 𝑡*"), ylabelrotation=0, yticklabelrotation=0,
                       limits=(pertlims,extrema(Ss)))
 
             scatter!(ax, dphases, Ss; color=:red, markersize=6)
             hlines!(ax, Ss[1]; color=:red, linestyle=:solid, alpha=0.5)
             vlines!(ax, 0; linestyle=:solid, color=:grey79)
+            for i_branch = 1:alpm.Nbranch[]
+                i_memb = i_branch + 1
+                lines!(ax, dphases[i_branch].+ddphase.*[-1,1], scrd.Ss[i_memb].+(ddphase*scrd.dSs[i_memb]).*[-1,1]; color=:firebrick, linewidth=0.5)
+            end
 
             for itresp=1:Ntresp-1
                 rowgap!(lout, itresp, 0)

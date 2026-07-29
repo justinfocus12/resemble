@@ -5,6 +5,7 @@ using Printf: @sprintf
 using CairoMakie
 import Random
 using StaticArrays: MVector
+import Enzyme as Enz
 
 include("../../src/utils.jl")
 include("../../src/ModPhys.jl")
@@ -71,8 +72,8 @@ function tendency!(dtu::Vector{NFr}, usq::Vector{NFr}, u::Vector{NFr}, t::NFr, k
             usqim[k] += 2 * (ure[m] * (-uim[m-k]) + uim[m] * ure[m-k])
         end
     end
-    dture .= (1/2) .* (1:kmax) .* usqim
-    dtuim .= -(1/2) .* (1:kmax) .* usqre
+    dture .= (1/2) .* NFr.(1:kmax) .* usqim
+    dtuim .= -(1/2) .* NFr.(1:kmax) .* usqre
     return
 end
 
@@ -272,15 +273,29 @@ end
 # -------------- end plotting ------------------------------
 
 
+function simpert(du2::NFr) where NFr<:Real
+    phpm = TBHParams{NFr}(kmax=2)
+    Nsnap = Int64(1/phpm.dtstep_default)
+    dt = NFr(phpm.dtstep_default)
+    sim = TBHSim(phpm)
+    sim.u[2] += du2
+    synchronize!(sim, phpm)
+    for it = 1:(Nsnap-1)
+        timestep!(sim, phpm, dt)
+    end
+    return sim.u
+end
+
 function test_timestep(seed::Int64=3910)
     todo = Dict{String,Bool}(
-                             "tendency" =>           1,
+                             "tendency" =>           0,
+                             "diff_tendency" =>      1,
                             )
     NFr = Float32
     if todo["tendency"]
         rng = Random.MersenneTwister(seed)
         phpm = TBHParams{NFr}()
-        Nsnap::Int64 = 1/phpm.dtstep_default
+        Nsnap = Int64(1/phpm.dtstep_default)
         dt = NFr(phpm.dtstep_default)
         sim = TBHSim(phpm)
         Random.rand!(rng, @view(sim.u[2:3]))
@@ -297,5 +312,26 @@ function test_timestep(seed::Int64=3910)
         println("e_init, e_fin, dte_init, dte_fin")
         display([e_init,e_fin,dte_init,dte_fin]')
     end
+
+    if todo["diff_tendency"]
+        v2,dv2 = NFr(0.1),NFr(0.001)
+        use_Enz = Bool(1)
+        dv,v = let
+            if use_Enz
+                Enz.autodiff(Enz.ForwardWithPrimal, Enz.Const(simpert), Enz.Duplicated(v2,dv2))
+            else
+                v = simpert(v2)
+                dv = simpert(v2+dv2) .- v
+                dv,v
+            end
+        end
+        println("v' = ")
+        display(v')
+        println("dv' = ")
+        display(dv')
+        println("maxabsdv = $(maximum(abs.(dv)))")
+    end
 end
+
+
 
