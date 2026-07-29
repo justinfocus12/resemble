@@ -23,10 +23,10 @@ function integrate_and_observe(phpm::TBHParams{NFr}, fdic::TBHMiniBranchFDIC{NFr
     end
     tsnaps = fdic.t_init .+ fdic.dtsnap.*collect(0:(fdic.Nsnap-1))
     Nstep_persnap = ceil(Int64, fdic.dtsnap/phpm.dtstep_default)
-    usnaps = zeros(NF, (2*phpm.kmax+1,fdic.Nsnap))
+    usnaps = zeros(NFr, (2*phpm.kmax+1,fdic.Nsnap))
     u_term = zeros(NFr, 2*phpm.kmax+1)
     t_term = Ref{NFr}(0)
-    function RsnapsSfun(pert)
+    function Rsnaps_S_fun(pert)
         u_init_pert = perturb(u_init, pert, fdic.pert_wavenum)
         Rsnaps,sim = integrate_and_observe!(usnaps, u->spec2gridpoint(u,NFr(pi)), u_init_pert, fdic.t_init, NFr(phpm.dtstep_default), Nstep_persnap, 0, phpm)
         S = severity_from_intensity(Rsnaps)
@@ -34,7 +34,9 @@ function integrate_and_observe(phpm::TBHParams{NFr}, fdic::TBHMiniBranchFDIC{NFr
         t_term[] = sim.t[]
         return vcat(Rsnaps,S)
     end
-    dRsnapsS,RsnapsS = Enz.autodiff(Enz.ForwardWithPrimal, RsnapsSfun, Enz.Duplicated(fdic.pert, 1.0))
+    Rsnaps_S = Rsnaps_S_fun(fdic.pert)
+    dRsnaps_dS = zeros(fdic.Nsnap+1)
+    #dRsnaps_dS,Rsnaps_S = Enz.autodiff(Enz.ForwardWithPrimal, Enz.Const(Rsnaps_S_fun), Enz.Duplicated(fdic.pert, NFr(1)))
     if false
         Nstep = ceil(Int64, ((fdic.Nsnap-1)*fdic.dtsnap) // phpm.dtstep_default)
         # ---------- run the simulation ---------------
@@ -54,7 +56,7 @@ function integrate_and_observe(phpm::TBHParams{NFr}, fdic::TBHMiniBranchFDIC{NFr
         f["t"] = t_term[] 
     end
     #R = spec2gridpoint(usnaps, NFr(pi))
-    return dRsnapsS[1:end-1],RsnapsS[1:end-1],dRsnapsS[end],RsnapsS[end]
+    return dRsnaps_dS[1:fdic.Nsnap],Rsnaps_S[1:fdic.Nsnap],dRsnaps_dS[fdic.Nsnap],Rsnaps_S[fdic.Nsnap]
 end
 
 function severity_from_intensity(R::Vector{NFr}) where NFr<:Real
@@ -113,7 +115,7 @@ function run_MiniBranch_TBH()
     args = (;
             pert_scale=NFr(0.05),
             sime_root=0,
-            Nsnap_trunk=2, #Int64(7/dtsnap) + 1,
+            Nsnap_trunk=Int64(7/dtsnap) + 1,
             Nsnap_branch=Int64(3/dtsnap) + 1, 
             Nbranch=Ref{Int64}(32)
            )

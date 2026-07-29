@@ -125,7 +125,7 @@ end
     
 
 function integrate(u_init::Vector{NFr}, t_init::NFr, dt::NFr, Nstep::Int64, Nstep_persnap::Int64, step_first_snap::Int64, phpm::TBHParams{NFr}) where NFr<:Real
-    # no adaptive timestepping here 
+    # This function should be made diferentiable 
     
     # Initialize the simulation
     sim = TBHSim(phpm)

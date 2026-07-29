@@ -26,7 +26,7 @@ struct MiniBranchScorecard{NFr} <: AbstractScorecard{NFr}
         dRs = Vector{Vector{NFr}}([])
         Ss = Vector{NFr}([])
         dSs = Vector{NFr}([])
-        return new{NFr}(perts, Rs, Ss, dSs)
+        return new{NFr}(perts, Rs, dRs, Ss, dSs)
     end
 end
 
@@ -37,8 +37,8 @@ function initialize_ensemble(fdic_root::AbstractMemberFDIC, alpm::MiniBranchPara
     dRsnaps,Rsnaps,dS,S = integrate_and_observe(phpm, fdic_root) #
     # ----------------------------------------------
     push!(scrd.perts, fdic_root.pert)
-    push!(scrd.Rsnaps, Rsnaps)
-    push!(scrd.dRsnaps, dRsnaps)
+    push!(scrd.Rs, Rsnaps)
+    push!(scrd.dRs, dRsnaps)
     push!(scrd.Ss, S)
     push!(scrd.dSs, dS)
     add_member!(ense, EnsembleMember(fdic_root, alpm.sime_root, alpm.Nsnap_trunk); parent=nothing)
@@ -52,13 +52,14 @@ function extend_ensemble!(ense::Ensemble, scrd::MiniBranchScorecard{NFr}, alpm::
     @assert Nmemb>0
     i_branch = Nmemb
     sime_init = alpm.sime_root + alpm.Nsnap_trunk - 1
+    pert = alpm.pert_scale * NFr(van_der_corput(i_branch) - 1//2)
     fdic = build_fdic_from_ancestor(ense.memlist[1].fdic, Nmemb, pert, alpm, phpm) # more generally, make this a function of scrd, e.g., for adaptive optimization  
     # ---------- the main computation happens here ---------
     dRsnaps,Rsnaps,dS,S = integrate_and_observe(phpm, fdic) 
     # ------------------------------------------------------
     push!(scrd.perts, fdic.pert)
-    push!(scrd.Rsnaps, Rsnaps)
-    push!(scrd.dRsnaps, dRsnaps)
+    push!(scrd.Rs, Rsnaps)
+    push!(scrd.dRs, dRsnaps)
     push!(scrd.Ss, S)
     push!(scrd.dSs, dS)
     add_member!(ense, EnsembleMember(fdic, sime_init, alpm.Nsnap_branch); parent=1)
