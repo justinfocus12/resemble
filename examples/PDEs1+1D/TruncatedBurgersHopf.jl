@@ -207,12 +207,15 @@ end
 #
 function plot_hov_trace(history_filepath::String, figure_filepath::String)
     usnaps,tsnaps = jldopen(history_filepath, "r") do f
+        if !("usnaps" in keys(f))
+            @infiltrate
+        end
         return f["usnaps"],f["tsnaps"]
     end
     plot_hov_trace(usnaps,tsnaps,figure_filepath)
 end
 
-function plot_hov_trace(usnaps::Matrix{NFr}, tsnaps::Vector{NFr}, outfilepath::String; duration_plot::NFr=100, obsfun::Ornt{Function}=nothing, obsfunlims::Ornt{NTuple{2,NFr}}=nothing, x_target::NFr=pi) where NFr<:Real
+function plot_hov_trace(usnaps::Matrix{NFr}, tsnaps::Vector{NFr}, outfilepath::String; duration_plot=100.0, obsfun=nothing, obsfunlims=nothing, x_target=pi) where NFr<:Real
     _,Nt = size(usnaps)
     Nx = 251
     ugsnaps = spec2grid(usnaps, Nx)

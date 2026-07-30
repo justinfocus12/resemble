@@ -27,7 +27,7 @@ function integrate_and_observe(phpm::TBHParams{NFr}, fdic::TBHMiniBranchFDIC{NFr
     u_term = zeros(NFr, 2*phpm.kmax+1)
     t_term = Ref{NFr}(0)
     function Rfun(u::Vector{NFr}) where {NFr<:Real}
-        return spec2gridpoint(u,NFr(pi))
+        return spec2gridpoint(u,NFr(pi))^2
     end
     function Rsnaps_S_fun(pert)
         u_init_pert = perturb(u_init, pert, fdic.pert_wavenum)
@@ -104,7 +104,7 @@ function build_fdic_from_ancestor(fdic_anc::TBHMiniBranchFDIC{NFr}, Nmemb::Int64
             dtsnap=fdic_anc.dtsnap,
             t_init=fdic_anc.t_init + (alpm.Nsnap_trunk-1)*fdic_anc.dtsnap,
             init_cond_filepath=fdic_anc.term_cond_filepath,
-            traj_filepath=joinpath(dirname(fdic_anc.traj_filepath), "memb$(Nmemb+1).jld2"),
+            traj_filepath=joinpath(dirname(fdic_anc.traj_filepath), "..", "memb$(Nmemb+1).jld2"),
             term_cond_filepath=joinpath(dirname(fdic_anc.term_cond_filepath), "memb$(Nmemb+1).jld2")
            )
     return TBHMiniBranchFDIC{NFr}(; args...)
@@ -121,23 +121,23 @@ function run_MiniBranch_TBH()
     NFr = Float32
     phpm = TBHParams{NFr}(kmax=32)
     dtsnap = 1//60
+    # ---- bespoke parameters ------
+    pert_wavenum = 12
     args = (;
-            pert_scale=NFr(0.05),
+            pert_scale=NFr(0.1),
             sime_root=0,
-            Nsnap_trunk=Int64((7+1//12)/dtsnap) + 1,
+            Nsnap_trunk=Int64((102)/dtsnap) + 1,
             Nsnap_branch=Int64(3/dtsnap) + 1, 
             Nbranch=Ref{Int64}(32)
            )
     alpm = MiniBranchParams{NFr}(; args...)
     exptdir = let
         if computer == "jflaptop"
-            "/Users/justinfinkel/Documents/postdoc_uchicago/resemble_data/PDEs1+1D/TruncatedBurgersHopf/2026-07-29/3"
+            "/Users/justinfinkel/Documents/postdoc_uchicago/resemble_data/PDEs1+1D/TruncatedBurgersHopf/2026-07-29/5"
         elseif computer == "dsicluster"
             "/net/scratch/jfinkel/resemble/PDEs1+1D/TruncatedBurgersHopf/2026-07-21/2"
         end
     end
-    # ---- bespoke parameters ------
-    pert_wavenum = 12
     # ------------------------------
     rootdir = joinpath(exptdir, slug(phpm), slug(alpm), @sprintf("pwn%d", pert_wavenum))
     mkpath(rootdir)
@@ -182,11 +182,16 @@ function run_MiniBranch_TBH()
 
     if todo["plot"]
         Nmemb = enssize(ense)
+        # ---------------------- Hovmollers -----------------------
+        for memb = [1,2,3]
+            plot_hov_trace(ense.memlist[memb].fdic.traj_filepath, joinpath(plotdir, "hov_memb$(memb).png"))
+        end
+        # ---------------------- Responses ------------------------
         ense,scrd = load_algo_state(rootdir)
         # Plot responses to perturbations at various lead times 
         ssnaps_trunk,tsnaps_trunk = snaps_of_member(ense.memlist[1])
         ssnaps_branch,tsnaps_branch= snaps_of_member(ense.memlist[2])
-        sidx_resp = round.(Int64,collect(range(1, alpm.Nsnap_branch; length=8)))
+        sidx_resp = round.(Int64,collect(range(1, alpm.Nsnap_branch; length=6)))
         # Timeseries
         fig = Figure(size=(400,200))
         lout = fig[1,1] = GridLayout()
@@ -205,60 +210,61 @@ function run_MiniBranch_TBH()
         xlims!(ax, tlo, thi)
         save(joinpath(plotdir,"spaghetti.png"), fig)
 
-        if true 
-            Ntresp = length(sidx_resp)
-            Rs = reduce(hcat, scrd.Rs[2:Nmemb])# .- scrd.Rs[2]
-            Ss = scrd.Ss[2:Nmemb] #.- scrd.Ss[2]
-            dRs = Rs .- Rs[:,1]
-            dRlims = maximum(abs.(dRs)) .* (-1,1)
-            dSs = Ss .- Ss[1]
-            dphases = scrd.perts[2:Nmemb]
-            pertlims = extrema(dphases)
-            ddphase = alpm.pert_scale/20
+        # ------------------------------------------------------
 
-            fig = Figure(size=(400,100*(1+Ntresp)))
-            lout = fig[1,1] = GridLayout()
-            for itresp = 1:Ntresp
-                ax = Axis(
-                          lout[itresp,1]; 
-                          theme_ax()...,
-                          ylabel=@sprintf("%s%.2f",itresp==1 ? "𝑡 = \n" : "", tsnaps_branch[sidx_resp[itresp]]), 
-                          xlabel=@sprintf("δϕ%s", subscr(pert_wavenum)), 
-                          title=@sprintf("δ𝑢(π,𝑡)"),
-                          ylabelrotation=0,yticklabelrotation=0,
-                          xticklabelsvisible=(itresp==Ntresp), xlabelvisible=(itresp==Ntresp), titlevisible=(itresp==1),
-                          limits=(pertlims,extrema(dRs[sidx_resp[itresp],:]))
-                         )
+        Ntresp = length(sidx_resp)
+        Rs = reduce(hcat, scrd.Rs[2:Nmemb])# .- scrd.Rs[2]
+        Ss = scrd.Ss[2:Nmemb] #.- scrd.Ss[2]
+        dRs = Rs .- Rs[:,1]
+        dRlims = maximum(abs.(dRs)) .* (-1,1)
+        dSs = Ss .- Ss[1]
+        dphases = scrd.perts[2:Nmemb]
+        pertlims = extrema(dphases)
+        ddphase = alpm.pert_scale/20
 
-                scatter!(ax, dphases, dRs[sidx_resp[itresp],:]; color=:red, markersize=6)
-                hlines!(ax, 0; linestyle=:solid, color=:red, alpha=0.5)
-                vlines!(ax, 0; linestyle=:solid, color=:grey79)
-                for i_branch = 1:alpm.Nbranch[]
-                    i_memb = i_branch + 1
-                    lines!(ax, dphases[i_branch].+ddphase.*[-1,1], dRs[sidx_resp[itresp],i_branch].+(ddphase*scrd.dRs[i_memb][sidx_resp[itresp]]).*[-1,1]; color=:firebrick, linewidth=0.5)
-                end
-            end
-            # Now the maximum 
-            ax = Axis(lout[Ntresp+1,1]; theme_ax()...,
+        fig = Figure(size=(400,100*(1+Ntresp)))
+        lout = fig[1,1] = GridLayout()
+        for itresp = 1:Ntresp
+            ax = Axis(
+                      lout[itresp,1]; 
+                      theme_ax()...,
+                      ylabel=@sprintf("%s%.2f",itresp==1 ? "𝑡 = \n" : "", tsnaps_branch[sidx_resp[itresp]]), 
                       xlabel=@sprintf("δϕ%s", subscr(pert_wavenum)), 
-                      title="δ𝑢(π,𝑡*)",
-                      ylabel=@sprintf("𝑡 = 𝑡*"), ylabelrotation=0, yticklabelrotation=0,
-                      limits=(pertlims,extrema(Ss)))
+                      title=@sprintf("δ𝑢(π,𝑡)"),
+                      ylabelrotation=0,yticklabelrotation=0,
+                      xticklabelsvisible=(itresp==Ntresp), xlabelvisible=(itresp==Ntresp), titlevisible=(itresp==1),
+                      limits=(pertlims,extrema(dRs[sidx_resp[itresp],:]))
+                     )
 
-            scatter!(ax, dphases, Ss; color=:red, markersize=6)
-            hlines!(ax, Ss[1]; color=:red, linestyle=:solid, alpha=0.5)
+            scatter!(ax, dphases, dRs[sidx_resp[itresp],:]; color=:red, markersize=6)
+            hlines!(ax, 0; linestyle=:solid, color=:red, alpha=0.5)
             vlines!(ax, 0; linestyle=:solid, color=:grey79)
             for i_branch = 1:alpm.Nbranch[]
                 i_memb = i_branch + 1
-                lines!(ax, dphases[i_branch].+ddphase.*[-1,1], scrd.Ss[i_memb].+(ddphase*scrd.dSs[i_memb]).*[-1,1]; color=:firebrick, linewidth=0.5)
+                lines!(ax, dphases[i_branch].+ddphase.*[-1,1], dRs[sidx_resp[itresp],i_branch].+(ddphase*scrd.dRs[i_memb][sidx_resp[itresp]]).*[-1,1]; color=:firebrick, linewidth=0.5)
             end
-
-            for itresp=1:Ntresp-1
-                rowgap!(lout, itresp, 0)
-            end
-            rowgap!(lout, Ntresp, 10)
-            save(joinpath(plotdir,"response_RsSs.png"), fig)
         end
+        # Now the maximum 
+        ax = Axis(lout[Ntresp+1,1]; theme_ax()...,
+                  xlabel=@sprintf("δϕ%s", subscr(pert_wavenum)), 
+                  title="δ[maxₜ𝑢(π,𝑡)]]",
+                  ylabel=@sprintf("𝑡 = 𝑡*\n= argmaxₜ𝑢(π,t)"), ylabelrotation=0, yticklabelrotation=0,
+                  limits=(pertlims,extrema(Ss)))
+
+        scatter!(ax, dphases, Ss; color=:red, markersize=6)
+        hlines!(ax, Ss[1]; color=:red, linestyle=:solid, alpha=0.5)
+        vlines!(ax, 0; linestyle=:solid, color=:grey79)
+        for i_branch = 1:alpm.Nbranch[]
+            i_memb = i_branch + 1
+            lines!(ax, dphases[i_branch].+ddphase.*[-1,1], scrd.Ss[i_memb].+(ddphase*scrd.dSs[i_memb]).*[-1,1]; color=:firebrick, linewidth=0.5)
+        end
+
+        for itresp=1:Ntresp-1
+            rowgap!(lout, itresp, 0)
+        end
+        rowgap!(lout, Ntresp, 10)
+        save(joinpath(plotdir,"response_RsSs.png"), fig)
+        
     end
 end
 
