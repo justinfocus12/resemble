@@ -34,6 +34,11 @@ function van_der_corput_seq(NF::Type{<:Real}, N)
 end
 
 # ---------- Printing and plotting --------
+function padbounds(lo,hi;alpha=0.25)
+    mid = (lo+hi)/2
+    lopad = (1+alpha)*lo-alpha*mid
+    hipad = (1+alpha)*hi-alpha*mid
+end
 function supscr(k::Int64)
     sss_onedigit = ["⁰","¹","²","³","⁴","⁵","⁶","⁷","⁸","⁹"]
     kdigs = reverse(digits(abs(k)))

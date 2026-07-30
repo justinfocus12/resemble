@@ -26,12 +26,9 @@ function integrate_and_observe(phpm::TBHParams{NFr}, fdic::TBHMiniBranchFDIC{NFr
     usnaps = zeros(NFr, (2*phpm.kmax+1,fdic.Nsnap))
     u_term = zeros(NFr, 2*phpm.kmax+1)
     t_term = Ref{NFr}(0)
-    function Rfun(u::Vector{NFr}) where {NFr<:Real}
-        return spec2gridpoint(u,NFr(pi))^2
-    end
     function Rsnaps_S_fun(pert)
         u_init_pert = perturb(u_init, pert, fdic.pert_wavenum)
-        Rsnaps,sim = integrate_and_observe!(usnaps, Rfun, u_init_pert, fdic.t_init, NFr(phpm.dtstep_default), Nstep_persnap, 0, phpm)
+        Rsnaps,sim = integrate_and_observe!(usnaps, intensity_fun, u_init_pert, fdic.t_init, NFr(phpm.dtstep_default), Nstep_persnap, 0, phpm)
         S = severity_from_intensity(Rsnaps)
         u_term .= sim.u
         t_term[] = sim.t[]
@@ -65,6 +62,10 @@ function integrate_and_observe(phpm::TBHParams{NFr}, fdic::TBHMiniBranchFDIC{NFr
             dRsnaps_dS[fdic.Nsnap+1],
             Rsnaps_S[fdic.Nsnap+1]
            )
+end
+
+function intensity_fun(u::Vector{NFr}) where {NFr<:Real}
+    return spec2gridpoint(u,NFr(pi))^2/2
 end
 
 function severity_from_intensity(R::Vector{NFr}) where NFr<:Real
@@ -112,8 +113,8 @@ end
 
 function run_MiniBranch_TBH()
     todo = Dict{String,Bool}(
-                             "overwrite" =>             1,
-                             "run" =>                   1,
+                             "overwrite" =>             0,
+                             "run" =>                   0,
                              "plot" =>                  1,
                             )
 
@@ -122,18 +123,18 @@ function run_MiniBranch_TBH()
     phpm = TBHParams{NFr}(kmax=32)
     dtsnap = 1//60
     # ---- bespoke parameters ------
-    pert_wavenum = 12
+    pert_wavenum = 8
     args = (;
             pert_scale=NFr(0.1),
             sime_root=0,
-            Nsnap_trunk=Int64((102)/dtsnap) + 1,
+            Nsnap_trunk=Int64((36)/dtsnap) + 1,
             Nsnap_branch=Int64(3/dtsnap) + 1, 
             Nbranch=Ref{Int64}(32)
            )
     alpm = MiniBranchParams{NFr}(; args...)
     exptdir = let
         if computer == "jflaptop"
-            "/Users/justinfinkel/Documents/postdoc_uchicago/resemble_data/PDEs1+1D/TruncatedBurgersHopf/2026-07-29/5"
+            "/Users/justinfinkel/Documents/postdoc_uchicago/resemble_data/PDEs1+1D/TruncatedBurgersHopf/2026-07-30/1"
         elseif computer == "dsicluster"
             "/net/scratch/jfinkel/resemble/PDEs1+1D/TruncatedBurgersHopf/2026-07-21/2"
         end
@@ -183,8 +184,8 @@ function run_MiniBranch_TBH()
     if todo["plot"]
         Nmemb = enssize(ense)
         # ---------------------- Hovmollers -----------------------
-        for memb = [1,2,3]
-            plot_hov_trace(ense.memlist[memb].fdic.traj_filepath, joinpath(plotdir, "hov_memb$(memb).png"))
+        for memb = [1,2,argmax(scrd.Ss[2:end])+1]
+            plot_hov_trace(ense.memlist[memb].fdic.traj_filepath, joinpath(plotdir, "hov_memb$(memb).png"); obsfun=intensity_fun, obsfunlabel="(½)𝑢(π,𝑡)²", obsfunlims=(0,maximum(scrd.Ss)))
         end
         # ---------------------- Responses ------------------------
         ense,scrd = load_algo_state(rootdir)
@@ -195,7 +196,7 @@ function run_MiniBranch_TBH()
         # Timeseries
         fig = Figure(size=(400,200))
         lout = fig[1,1] = GridLayout()
-        ax = Axis(lout[1,1]; xlabel="𝑡", ylabel="𝑢(π,𝑡)")
+        ax = Axis(lout[1,1]; xlabel="𝑡", ylabel="(½)𝑢(π,𝑡)²")
         tlo = 2*tsnaps_branch[1] - tsnaps_branch[end]
         thi = tsnaps_branch[end]
         for memb = vcat(3:Nmemb, [1,2])
@@ -247,8 +248,8 @@ function run_MiniBranch_TBH()
         # Now the maximum 
         ax = Axis(lout[Ntresp+1,1]; theme_ax()...,
                   xlabel=@sprintf("δϕ%s", subscr(pert_wavenum)), 
-                  title="δ[maxₜ𝑢(π,𝑡)]]",
-                  ylabel=@sprintf("𝑡 = 𝑡*\n= argmaxₜ𝑢(π,t)"), ylabelrotation=0, yticklabelrotation=0,
+                  title="maxₜ(½)𝑢(π,𝑡)²",
+                  ylabel=@sprintf("𝑡 = 𝑡*\n= argmaxₜ(½)𝑢(π,t)²"), ylabelrotation=0, yticklabelrotation=0,
                   limits=(pertlims,extrema(Ss)))
 
         scatter!(ax, dphases, Ss; color=:red, markersize=6)

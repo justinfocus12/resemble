@@ -205,17 +205,14 @@ end
 #
 # -------------- begin plotting ----------------------------
 #
-function plot_hov_trace(history_filepath::String, figure_filepath::String)
+function plot_hov_trace(history_filepath::String, figure_filepath::String; kwargs...)
     usnaps,tsnaps = jldopen(history_filepath, "r") do f
-        if !("usnaps" in keys(f))
-            @infiltrate
-        end
         return f["usnaps"],f["tsnaps"]
     end
-    plot_hov_trace(usnaps,tsnaps,figure_filepath)
+    plot_hov_trace(usnaps,tsnaps,figure_filepath; kwargs...)
 end
 
-function plot_hov_trace(usnaps::Matrix{NFr}, tsnaps::Vector{NFr}, outfilepath::String; duration_plot=100.0, obsfun=nothing, obsfunlims=nothing, x_target=pi) where NFr<:Real
+function plot_hov_trace(usnaps::Matrix{NFr}, tsnaps::Vector{NFr}, outfilepath::String; duration_plot=100.0, obsfun=nothing, obsfunlims=nothing, obsfunlabel="⟨(½)𝑢(π,𝑡)²⟩", x_target=pi) where NFr<:Real
     _,Nt = size(usnaps)
     Nx = 251
     ugsnaps = spec2grid(usnaps, Nx)
@@ -228,12 +225,10 @@ function plot_hov_trace(usnaps::Matrix{NFr}, tsnaps::Vector{NFr}, outfilepath::S
     Rofu,Rlimits = let
         if isnothing(obsfun)
             Rofu = energy(usnaps) 
-            Rlimits = [0, 2*maximum(Rofu)]
+            Rlimits = [0, 2*maximum(abs.(Rofu))]
         else
-            Rofu = obsfun(usnaps)
-            if isnothing(obsfunlims)
-                Rlimits = [minimum(Rofu), maximum(Rofu)]
-            end
+            Rofu = trajectorize(obsfun)(usnaps)
+            Rlimits = (isnothing(obsfunlims) ? extrema(Rofu) : obsfunlims)
         end
         Rofu,Rlimits
     end
@@ -241,7 +236,7 @@ function plot_hov_trace(usnaps::Matrix{NFr}, tsnaps::Vector{NFr}, outfilepath::S
     xlimits = (0, 2pi)
     dt = tsnaps[2]-tsnaps[1]
     tlimits = (tsnaps[1]-dt/2, min(tsnaps[end],tsnaps[1]+duration_plot)+dt/2)
-    fig = Figure(size=(600,300))
+    fig = Figure(size=(300+15*(tlimits[2]-tlimits[1]),300))
     lout = fig[1,1] = GridLayout()
 
     axhov = Axis(lout[1,1]; thmax..., xticklabelsvisible=false, ylabel="𝑥", yticks=([0,pi,2pi], ["0","π", "2π"]), limits=(tlimits,xlimits), title="𝑢(𝑥,𝑡)")
@@ -254,12 +249,12 @@ function plot_hov_trace(usnaps::Matrix{NFr}, tsnaps::Vector{NFr}, outfilepath::S
 
     utickvalues = [uglimits[1], 0, uglimits[2]]
     uticklabels = (uval->@sprintf("%.1f", uval)).(utickvalues)
-    axuatx = Axis(lout[2,1]; thmax..., ylabel="𝑢(π,𝑡)", xlabel="𝑡", limits=(tlimits, tuple(uglimits...)), yticks=(utickvalues, uticklabels), xlabelvisible=false, xticklabelsvisible=false)
+    axuatx = Axis(lout[2,1]; thmax..., ylabel="𝑢(π,𝑡)", ylabelrotation=0, xlabel="𝑡", limits=(tlimits, tuple(uglimits...)), yticks=(utickvalues, uticklabels), xlabelvisible=false, xticklabelsvisible=false)
     lines!(axuatx, tsnaps, uatx; color=:black)
 
     Rtickvalues = [Rlimits[1],(Rlimits[1]+Rlimits[2])/2, Rlimits[2]]
     Rticklabels = (R->@sprintf("%.1f", R)).(Rtickvalues)
-    axRofu = Axis(lout[3,1]; thmax..., ylabel="𝑅[𝑢](𝑡)", xlabel="𝑡", limits=(tlimits, tuple(Rlimits...)), yticks=(Rtickvalues, Rticklabels), )
+    axRofu = Axis(lout[3,1]; thmax..., ylabel=obsfunlabel, ylabelrotation=0, xlabel="𝑡", limits=(tlimits, tuple(Rlimits...)), yticks=(Rtickvalues, Rticklabels), )
     lines!(axRofu, tsnaps, Rofu; color=:black)
 
     linkxaxes!(axhov, axuatx, axRofu)
@@ -268,7 +263,7 @@ function plot_hov_trace(usnaps::Matrix{NFr}, tsnaps::Vector{NFr}, outfilepath::S
     rowsize!(lout, 2, Relative(1/4))
     rowsize!(lout, 3, Relative(1/4))
     colsize!(lout, 1, Relative(4/5))
-    rowgap!(lout, 1, 10)
+    rowgap!(lout, 1, 3)
     rowgap!(lout, 2, 0)
     save(outfilepath, fig)
 end
