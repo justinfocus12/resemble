@@ -43,3 +43,64 @@ function write_ensemble(ense::Ensemble, rootdir::String)
         f["ense"] = ense # TODO maybe serialize 
     end
 end
+
+# -------- Graphs utilities ----------------
+function num_whorls_recursive(gg::Graphs.DiGraph, v::Int64)
+    d = 0
+    ancestors = Graphs.inneighbors(gg, v)
+    if isempty(ancestors)
+        return d
+    end
+    return 1 + num_whorls_recursive(gg, ancestors[1])
+end
+function num_whorls(gg::Graphs.DiGraph, node::Int64)
+    d = 0
+    ancestors = Graphs.inneighbors(gg, node)
+    while length(ancestors) > 0
+        d += 1
+        ancestors = Graphs.inneighbors(gg,ancestors[1])
+    end
+    return d
+end
+
+function num_whorls(gg::Graphs.DiGraph)
+    (Graphs.nv(gg) == 0) && error("Ill-defined depth for empty graph")
+    ancestor = 1
+    nw = 0
+    descendants = Graphs.outneighbors(gg, ancestor)
+    while !isempty(descendants)
+        nw += 1
+        descendants = Graphs.outneighbors(gg, descendants[1])
+    end
+    return nw
+end
+
+function whorl_widths(gg::Graphs.DiGraph)
+    (Graphs.nv(gg) == 0) && error("Ill-defined depth for empty graph")
+    ancestor = 1
+    widths = Vector{Int64}([])
+    descendants = Graphs.outneighbors(gg, ancestor)
+    while !isempty(descendants)
+        push!(widths, length(descendants))
+        descendants = Graphs.outneighbors(gg, descendants[1])
+    end
+    return widths
+end
+
+
+function node_sibrank(gg::Graphs.DiGraph, v::Int64)
+    siblings = Graphs.outneighbors(Graphs.inneighbors(gg,v))
+    c = sum(<=(v), siblings)
+    return c
+end
+
+function index_from_address(gg::Graphs.DiGraph, depth::Int64, sibrank::Int64)
+    ancestor = 1 # trunk
+    for d = 1:depth
+        descendants = Graphs.outneighbors(gg, ancestor)
+        ancestor = descendants[1] # need to ensure the first child is unperturbed 
+    end
+    return descendants[sibrank]
+end
+
+
