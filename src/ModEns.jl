@@ -46,9 +46,8 @@ end
 
 # -------- Graphs utilities ----------------
 
-function num_whorls(gg::Graphs.DiGraph; born_rule::Ornt{Function}=nothing)
+function num_whorls(gg::Graphs.DiGraph; born_rule=first)
     (Graphs.nv(gg) == 0) && error("Ill-defined depth for empty graph")
-    if isnothing(born_rule); born_rule = first; end
     ancestor = born_rule(Graphs.vertices(gg))
     nw = 0 # if only a single lone ancestor, will return 0
     descendants = Graphs.outneighbors(gg, ancestor)
@@ -60,7 +59,7 @@ function num_whorls(gg::Graphs.DiGraph; born_rule::Ornt{Function}=nothing)
     return nw
 end
 
-function whorl_widths(gg::Graphs.DiGraph; born_rule::Ornt{Function}=nothing)
+function whorl_widths(gg::Graphs.DiGraph; born_rule=first)
     (Graphs.nv(gg) == 0) && error("Ill-defined depth for empty graph")
     ancestor = born_rule(Graphs.vertices(gg))
     widths = Vector{Int64}([])
@@ -73,9 +72,24 @@ function whorl_widths(gg::Graphs.DiGraph; born_rule::Ornt{Function}=nothing)
     return widths
 end
 
+function whorl_members(gg::Graphs.DiGraph, whorl::Int64; born_rule=first)
+    members = [1] 
+    ancestor = born_rule(members)
+    for wh = 1:whorl
+        members = Graphs.outneighbors(gg, ancestor)
+        ancestor = born_rule(members)
+    end
+    return members
+end
+
+function siblings_of(gg::Graphs.DiGraph, v::Int64)
+    siblings = Graphs.outneighbors(gg, Graphs.inneighbors(gg,v)[1])
+    return siblings
+end
+
 
 function branch_sibrank(gg::Graphs.DiGraph, v::Int64)
-    siblings = Graphs.outneighbors(gg, Graphs.inneighbors(gg,v)[1])
+    siblings = siblings_of(gg, v)
     c = sum(<=(v), siblings)
     return c,length(siblings)
 end

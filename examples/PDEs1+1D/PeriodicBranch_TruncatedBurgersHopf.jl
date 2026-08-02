@@ -127,8 +127,8 @@ function run_PeriodicBranch_TBH()
             sime_root=0,
             Nsnap_trunk=Int64(5/dtsnap) + 1,
             Nsnap_branch=Int64(3/dtsnap) + 1, 
-            Nbranch=Ref{Int64}(4),
-            Nwhorl=Ref{Int64}(3), 
+            Nbranch=Ref{Int64}(48),
+            Nwhorl=Ref{Int64}(5), 
            )
     alpm = PeriodicBranchParams{NFr}(; args...)
     exptdir = let
@@ -194,19 +194,27 @@ function run_PeriodicBranch_TBH()
         # ---------------------- Responses ------------------------
         thmax = theme_ax()
         ense,scrd = load_algo_state(rootdir)
-        fig = Figure(size=(400,200))
+        fig = Figure(size=(600,300))
         lout = fig[1,1] = GridLayout()
         ax1 = Axis(lout[1,1]; thmax..., xlabel="𝑡", ylabel="(½)𝑢(π,𝑡)²", ylabelrotation=0, xlabelvisible=false, xticklabelsvisible=false)
         ax2 = Axis(lout[2,1]; thmax..., xlabel="𝑡", ylabel="Sibling\nrank", ylabelrotation=0)
-        for memb = 1:Nmemb
-            ssnaps,tsnaps = snaps_of_member(ense.memlist[memb])
-            @show tsnaps[[1,end]]
-            sibrank,Nsib = (memb==1 ? (1,1) : branch_sibrank(ense.famtree, memb))
-            color = (sibrank == 1 ? :black : :grey79)
-            lines!(ax1, tsnaps, scrd.Rs[memb]; color=color)
-            lines!(ax2, tsnaps, ((sibrank-1)/Nsib).*(1:length(tsnaps)); color=color)
+        Nwhorl = num_whorls(ense.famtree)
+        for whorl = 1:Nwhorl
+            whmembs = whorl_members(ense.famtree, whorl)
+            ssnaps1,tsnaps1 = snaps_of_member(ense.memlist[whmembs[1]])
+            vlines!.((ax1,ax2), tsnaps1[1]; color=:dodgerblue, alpha=0.5)
+            for memb = reverse(whmembs)
+                ssnaps,tsnaps = snaps_of_member(ense.memlist[memb])
+                @show tsnaps[[1,end]]
+                colargs = (; color=scrd.perts[memb], colormap=:coolwarm, colorrange=(alpm.pert_scale/2).*(-1,1))
+                lines!(ax1, tsnaps, scrd.Rs[memb]; colargs...)
+                scatter!(ax2, tsnaps[argmax(scrd.Rs[memb])], scrd.Ss[memb]; markersize=4, alpha=0.5, colargs...)
+                #lines!(ax2, tsnaps, ((sibrank-1)/Nsib).*(1:length(tsnaps)); color=color)
+            end
         end
         rowgap!(lout, 1, 0)
+        linkxaxes!(ax1,ax2)
+        linkyaxes!(ax1,ax2)
         save(joinpath(plotdir,"spaghetti.png"), fig)
 
         # ------------------------------------------------------
