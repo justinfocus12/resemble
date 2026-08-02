@@ -45,44 +45,30 @@ function write_ensemble(ense::Ensemble, rootdir::String)
 end
 
 # -------- Graphs utilities ----------------
-function num_whorls_recursive(gg::Graphs.DiGraph, v::Int64)
-    d = 0
-    ancestors = Graphs.inneighbors(gg, v)
-    if isempty(ancestors)
-        return d
-    end
-    return 1 + num_whorls_recursive(gg, ancestors[1])
-end
-function num_whorls(gg::Graphs.DiGraph, node::Int64)
-    d = 0
-    ancestors = Graphs.inneighbors(gg, node)
-    while length(ancestors) > 0
-        d += 1
-        ancestors = Graphs.inneighbors(gg,ancestors[1])
-    end
-    return d
-end
 
-function num_whorls(gg::Graphs.DiGraph)
+function num_whorls(gg::Graphs.DiGraph; born_rule::Ornt{Function}=nothing)
     (Graphs.nv(gg) == 0) && error("Ill-defined depth for empty graph")
-    ancestor = 1
-    nw = 0
+    if isnothing(born_rule); born_rule = first; end
+    ancestor = born_rule(Graphs.vertices(gg))
+    nw = 0 # if only a single lone ancestor, will return 0
     descendants = Graphs.outneighbors(gg, ancestor)
     while !isempty(descendants)
         nw += 1
-        descendants = Graphs.outneighbors(gg, descendants[1])
+        next_parent = born_rule(descendants)
+        descendants = Graphs.outneighbors(gg, next_parent)
     end
     return nw
 end
 
-function whorl_widths(gg::Graphs.DiGraph)
+function whorl_widths(gg::Graphs.DiGraph; born_rule::Ornt{Function}=nothing)
     (Graphs.nv(gg) == 0) && error("Ill-defined depth for empty graph")
-    ancestor = 1
+    ancestor = born_rule(Graphs.vertices(gg))
     widths = Vector{Int64}([])
     descendants = Graphs.outneighbors(gg, ancestor)
     while !isempty(descendants)
         push!(widths, length(descendants))
-        descendants = Graphs.outneighbors(gg, descendants[1])
+        next_parent = born_rule(descendants)
+        descendants = Graphs.outneighbors(gg, next_parent)
     end
     return widths
 end
@@ -91,7 +77,7 @@ end
 function branch_sibrank(gg::Graphs.DiGraph, v::Int64)
     siblings = Graphs.outneighbors(gg, Graphs.inneighbors(gg,v)[1])
     c = sum(<=(v), siblings)
-    return c
+    return c,length(siblings)
 end
 
 function index_from_address(gg::Graphs.DiGraph, whorl::Int64, sibrank::Int64)
