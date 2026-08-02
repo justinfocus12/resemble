@@ -19,9 +19,9 @@ function slug(alpm::PeriodicBranchParams)
 end
 
 struct PeriodicBranchScorecard{NFr} <: AbstractScorecard{NFr}
-    perts::Vector{Vector{NFr}} # scalar perturbations (will also go into forming the FDICs)
-    Rs::Vector{Matrix{NFr}} # observables of time ("intensity", e.g., Rain); some kind of "reduction" of the full state vector. Each column is a different observable, and each row is a different timestamp.
-    dRs::Vector{Matrix{NFr}} # Derivatives
+    perts::Vector{NFr} # scalar perturbations (will also go into forming the FDICs)
+    Rs::Vector{Vector{NFr}} # observables of time ("intensity", e.g., Rain); some kind of "reduction" of the full state vector. Each column is a different observable, and each row is a different timestamp.
+    dRs::Vector{Vector{NFr}} # Derivatives
     Ss::Vector{NFr} # scalar scores that are computable from (multivariate) R(t)s alone ("severity", e.g., "storm")
     dSs::Vector{NFr} # predicted derivatives 
 
@@ -56,17 +56,18 @@ function extend_ensemble!(ense::Ensemble, scrd::PeriodicBranchScorecard{NFr}, al
     @assert Nmemb>0
     Nwh = num_whorls(ense.famtree)
     if Nwh < alpm.Nwhorl[]
-        whorl = Nwh # which whorl to grow from 
+        whorl = Nwh + 1 # which whorl to grow from 
     else
         widths = whorl_widths(ense.famtree)
         whorl = findfirst(<(alpm.Nbranch[]+1), widths)
     end
-    ancestor = reduce((anc,_)->Graphs.outneighbors(ense.famtree, anc)[1], 1:whorl; 1)
+    ancestor = reduce((anc,_)->Graphs.outneighbors(ense.famtree, anc)[1], 1:whorl-1; init=1)
     ancEM = ense.memlist[ancestor]
-    sime_init = ancEM.sime_init + anceEM.Nsnap - 1
-    branch = Graphs.outneighbors(ancestor) 
+    sime_init = ancEM.sime_init + ancEM.Nsnap - 1
+    branch = length(Graphs.outneighbors(ense.famtree, ancestor)) 
     pert = alpm.pert_scale * NFr(van_der_corput(branch+1) - 1//2)
     Nsnap = (branch == 0 ? alpm.Nsnap_interwhorl : alpm.Nsnap_branch)
+    @show ancestor,sime_init,branch,Nsnap
     fdic = build_fdic_from_ancestor(ancEM.fdic, Nsnap, Nmemb, pert, alpm, phpm) # more generally, make this a function of scrd, e.g., for adaptive optimization  
     # ---------- the main computation happens here ---------
     dRsnaps,Rsnaps,dS,S = integrate_and_observe(phpm, fdic) 

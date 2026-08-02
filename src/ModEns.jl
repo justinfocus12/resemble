@@ -88,15 +88,16 @@ function whorl_widths(gg::Graphs.DiGraph)
 end
 
 
-function node_sibrank(gg::Graphs.DiGraph, v::Int64)
-    siblings = Graphs.outneighbors(Graphs.inneighbors(gg,v))
+function branch_sibrank(gg::Graphs.DiGraph, v::Int64)
+    siblings = Graphs.outneighbors(gg, Graphs.inneighbors(gg,v)[1])
     c = sum(<=(v), siblings)
     return c
 end
 
-function index_from_address(gg::Graphs.DiGraph, depth::Int64, sibrank::Int64)
+function index_from_address(gg::Graphs.DiGraph, whorl::Int64, sibrank::Int64)
     ancestor = 1 # trunk
-    for d = 1:depth
+    (whorl==0) && (@assert sibrank==1) && (return 1)
+    for wh = 1:whorl
         descendants = Graphs.outneighbors(gg, ancestor)
         ancestor = descendants[1] # need to ensure the first child is unperturbed 
     end

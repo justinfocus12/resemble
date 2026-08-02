@@ -16,7 +16,7 @@ Base.@kwdef struct TBHPeriodicBranchFDIC{NFr<:Real} <: AbstractMemberFDIC
 end
 
 
-function integrate_and_observe(phpm::TBHParams{NFr}, fdic::TBHMiniBranchFDIC{NFr}) where NFr<:Real
+function integrate_and_observe(phpm::TBHParams{NFr}, fdic::TBHPeriodicBranchFDIC{NFr}) where NFr<:Real
     u_init = jldopen(fdic.init_cond_filepath,"r") do f
         return f["u"]
     end
@@ -102,7 +102,7 @@ function build_fdic_from_ancestor(fdic_anc::TBHPeriodicBranchFDIC{NFr}, Nsnap::I
             pert_wavenum=fdic_anc.pert_wavenum,
             Nsnap=Nsnap,
             dtsnap=fdic_anc.dtsnap,
-            t_init=fdic_anc.t_init + (alpm.Nsnap_interwhorl-1)*fdic_anc.dtsnap,
+            t_init=fdic_anc.t_init + (fdic_anc.Nsnap-1)*fdic_anc.dtsnap,
             init_cond_filepath=fdic_anc.term_cond_filepath,
             traj_filepath=joinpath(dirname(fdic_anc.traj_filepath), "..", "memb$(Nmemb+1).jld2"),
             term_cond_filepath=joinpath(dirname(fdic_anc.term_cond_filepath), "memb$(Nmemb+1).jld2")
@@ -123,6 +123,7 @@ function run_PeriodicBranch_TBH()
     dtsnap = 1//60
     # ---- bespoke parameters ------
     pert_wavenum = 8
+    t_spinup = 36
     args = (;
             pert_scale=NFr(0.1),
             sime_root=0,
@@ -155,16 +156,17 @@ function run_PeriodicBranch_TBH()
         rng = Random.MersenneTwister(4766)
         u_init = zeros(NFr, 2*phpm.kmax+1)
         Random.rand!(rng, @view(u_init[2:3]))
+        sim_spinup,usnaps_spinup = integrate(u_init, NFr(0), phpm.dtstep_default, round(Int64, t_spinup/phpm.dtsnap_default), Int64(dtsnap/phpm.dtstep_default), 0, phpm)
         jldopen(init_cond_filepath,"w") do f
-            f["u"] = u_init
-            f["t"] = NFr(0.0)
+            f["u"] = sim_spinup.u
+            f["t"] = sim_spinup.t
         end
         args = (;
                 pert=NFr(0),
                 pert_wavenum=pert_wavenum, 
                 Nsnap=alpm.Nsnap_trunk, 
                 dtsnap=dtsnap, 
-                t_init=NFr(0), 
+                t_init=sim_spinup.t, 
                 init_cond_filepath=init_cond_filepath, 
                 traj_filepath=joinpath(trajdir,"memb1","traj.jld2"),
                 term_cond_filepath=joinpath(trajdir,"memb1","term_cond.jld2")
@@ -192,27 +194,16 @@ function run_PeriodicBranch_TBH()
         # ---------------------- Responses ------------------------
         # This is only for the first whorl 
         ense,scrd = load_algo_state(rootdir)
-        # Plot responses to perturbations at various lead times 
-        ssnaps_trunk,tsnaps_trunk = snaps_of_member(ense.memlist[1])
-        ssnaps_branch,tsnaps_branch= snaps_of_member(ense.memlist[2])
-        sidx_resp = round.(Int64,collect(range(1, alpm.Nsnap_branch; length=6)))
-        # Timeseries
         fig = Figure(size=(400,200))
         lout = fig[1,1] = GridLayout()
         ax = Axis(lout[1,1]; xlabel="𝑡", ylabel="(½)𝑢(π,𝑡)²")
-        tlo = 2*tsnaps_branch[1] - tsnaps_branch[end]
-        thi = tsnaps_branch[end]
-        for memb = vcat(3:(2+alpm.Nbranch[]), [1,2])
-            lineargs = (memb in [1,2] ? (; color=:black) : (; color=:grey79))
-            lines!(ax, (memb==1 ? tsnaps_trunk : tsnaps_branch), scrd.Rs[memb]; lineargs...)
-            if memb==1
-                vlines!(ax, tsnaps_trunk[end]; color=:red)
-            elseif memb==2
-                vlines!(ax, tsnaps_branch[sidx_resp]; color=:dodgerblue)
-            end
+        for memb = 1:Nmemb
+            ssnaps,tsnaps = snaps_of_member(ense.memlist[memb])
+            @show tsnaps[[1,end]]
+            color = (memb==1 ? :black : branch_sibrank(ense.famtree, memb) == 1 ? :black : :grey79)
+            lines!(ax, tsnaps, scrd.Rs[memb]; color=color)
         end
-        xlims!(ax, tlo, thi)
-        save(joinpath(plotdir,"spaghetti_whorl1.png"), fig)
+        save(joinpath(plotdir,"spaghetti.png"), fig)
 
         # ------------------------------------------------------
 
