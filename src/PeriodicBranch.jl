@@ -34,6 +34,24 @@ struct PeriodicBranchScorecard{NFr} <: AbstractScorecard{NFr}
     end
 end
 
+function assemble_responses(scrd::PeriodicBranchScorecard{NFr}, ense::Ensemble, alpm::PeriodicBranchParams{NFr}) where NFr<:Real
+    # subtract the ancestor's response
+    born_rule = first
+    Nwhorl = num_whorls(ense.famtree; born_rule)
+    Nmemb = enssize(ense)
+    DRs = NaN.*ones(NFr, (alpm.Nsnap_branch, alpm.Nbranch[], Nwhorl)) # first column is nans
+    DSs = NaN.*ones(NFr, (alpm.Nbranch[], Nwhorl))
+    for whorl = 1:Nwhorl
+        whmembs = whorl_members(ense.famtree, whorl; born_rule)
+        who = born_rule(whmembs)
+        for (i_memb,memb) in enumerate(whmembs)
+            DRs[:,i_memb,whorl] .= scrd.Rs[memb] .- scrd.Rs[who]
+            DSs[i_memb,whorl] = scrd.Ss[memb] - scrd.Ss[who]
+        end
+    end
+    return DRs,DSs
+end
+
 function initialize_ensemble(fdic_root::AbstractMemberFDIC, alpm::PeriodicBranchParams{NFr}, phpm::AbstractPhysicsParams{NFr}) where NFr<:Real
     ense = Ensemble()
     scrd = PeriodicBranchScorecard(NFr)

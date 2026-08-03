@@ -2,6 +2,12 @@
 const Ornt{T}=Union{T,Nothing}
 
 # ------ Statistics and probability --------
+function nanmax(xs::AbstractArray)
+    return maximum(filter(!isnan, xs))
+end
+function nanin(xs::AbstractArray)
+    return minimum(filter(!isnan, xs))
+end
 function van_der_corput(n::Int64)
     # Return only the nth term 
     # j

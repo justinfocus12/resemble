@@ -110,8 +110,8 @@ end
 
 function run_PeriodicBranch_TBH()
     todo = Dict{String,Bool}(
-                             "overwrite" =>             0,
-                             "run" =>                   0,
+                             "overwrite" =>             1,
+                             "run" =>                   1,
                              "plot" =>                  1,
                             )
 
@@ -120,10 +120,10 @@ function run_PeriodicBranch_TBH()
     phpm = TBHParams{NFr}(kmax=32)
     dtsnap = 1//60
     # ---- bespoke parameters ------
-    pert_wavenum = 8
+    pert_wavenum = 2
     duration_spinup = Rational{Int64}(36)
     args = (;
-            pert_scale=NFr(0.1),
+            pert_scale=NFr(0.005),
             sime_root=0,
             Nsnap_trunk=Int64(5/dtsnap) + 1,
             Nsnap_branch=Int64(3/dtsnap) + 1, 
@@ -133,7 +133,7 @@ function run_PeriodicBranch_TBH()
     alpm = PeriodicBranchParams{NFr}(; args...)
     exptdir = let
         if computer == "jflaptop"
-            "/Users/justinfinkel/Documents/postdoc_uchicago/resemble_data/PDEs1+1D/TruncatedBurgersHopf/2026-08-02/1"
+            "/Users/justinfinkel/Documents/postdoc_uchicago/resemble_data/PDEs1+1D/TruncatedBurgersHopf/2026-08-03/1"
         elseif computer == "dsicluster"
             "/net/scratch/jfinkel/resemble/PDEs1+1D/TruncatedBurgersHopf/2026-07-21/2"
         end
@@ -197,52 +197,89 @@ function run_PeriodicBranch_TBH()
         ense,scrd = load_algo_state(rootdir)
         Nwhorl = num_whorls(ense.famtree)
         Ntresp = 3
-        dphases = alpm.pert_scale*2/alpm.Nbranch[].* [-1,1]
+        dphases = alpm.pert_scale/alpm.Nbranch[].* [-1,1]
         Rlims = reduce((EE,VV)->(min(EE[1],minimum(VV)),max(EE[2],maximum(VV))), scrd.Rs; init=(Inf,-Inf))
-        fig = Figure(size=(600,600))
+        Slims = extrema(scrd.Ss)
+        DRs,DSs = assemble_responses(scrd, ense, alpm)
+        DRabslim = mapslices(nanmax, abs.(DRs); dims=(2,3))[:,1,1]
+        DSabslim = nanmax(abs.(DSs))
+        DSlims = DSabslim.*(-1,1)
+
+        fig = Figure(size=(1000,800))
         lout = fig[1,1] = GridLayout()
         for whorl = 1:Nwhorl
             whmembs = whorl_members(ense.famtree, whorl)
             ssnaps1,tsnaps1 = snaps_of_member(ense.memlist[born_rule(whmembs)])
+            t0 = tsnaps1[1]
+            tsnaps1 .-= t0
+            # Collect intensities and severities associated with this whorl only 
             Rstack = hcat(scrd.Rs[whmembs]...)
             dRstack = hcat(scrd.dRs[whmembs]...)
-            ax1 = Axis(lout[1,whorl]; thmax..., xlabel="𝑡", ylabel="𝑅(𝑡)=\n(½)𝑢(π,𝑡)²", ylabelrotation=0, ylabelvisible=(whorl==1), yticklabelsvisible=(whorl==1), xlabelvisible=false, xticklabelsvisible=false, limits=((tsnaps1[1],tsnaps1[end]), Rlims))
-            ax2 = Axis(lout[2,whorl]; thmax..., xlabel="𝑡", ylabel="𝑆=maxₜ𝑅(𝑡)", ylabelrotation=0, ylabelvisible=(whorl==1), yticklabelsvisible=(whorl==1), xlabelvisible=false, limits=((tsnaps1[1],tsnaps1[end]), Rlims))
+            DRstack = Rstack .- scrd.Rs[born_rule(whmembs)]
+            Sstack = vcat(scrd.Ss[whmembs]...)
+            dSstack = hcat(scrd.dSs[whmembs]...)
+            DSstack = Sstack .- scrd.Ss[born_rule(whmembs)]
+            pertstack = vcat(scrd.perts[whmembs])
+
+            ax1 = Axis(lout[1,whorl]; thmax..., xlabel=@sprintf("𝑡−%.1f",t0), ylabel="𝑅(𝑡)=\n(½)𝑢(π,𝑡)²", ylabelrotation=0, ylabelvisible=(whorl==1), yticklabelsvisible=(whorl==1), xlabelvisible=false, xticklabelsvisible=false, limits=((tsnaps1[1],tsnaps1[end]), Rlims))
+            ax2 = Axis(lout[2,whorl]; thmax..., xlabel=@sprintf("𝑡−%.1f",t0), ylabel="δ𝑆=\nδ[maxₜ𝑅(𝑡)]", ylabelrotation=0, ylabelvisible=(whorl==1), yticklabelsvisible=(whorl==1), xlabelvisible=true, limits=((tsnaps1[1],tsnaps1[end]), DSlims))
             tidx_resp = round.(Int64, range(1, length(tsnaps1); length=Ntresp+2)[2:end-1])
-            for memb = reverse(whmembs)
+            for i_memb = reverse(1:length(whmembs))
+                memb = whmembs[i_memb]
                 ssnaps,tsnaps = snaps_of_member(ense.memlist[memb])
+                tsnaps .-= t0
                 lineargs = (; color=(memb==whmembs[1] ? :black : :grey79))
                 lines!(ax1, tsnaps, scrd.Rs[memb]; lineargs...)
-                scatargs = (; color=scrd.perts[memb], colormap=:coolwarm, colorrange=(alpm.pert_scale/2).*(-1,1), marker=(memb==whmembs[1] ? :xcross : :circle))
-                scatter!(ax2, tsnaps[argmax(scrd.Rs[memb])], scrd.Ss[memb]; markersize=6, alpha=0.5, scatargs...)
+                scatargs = (; color=scrd.perts[memb], colormap=:coolwarm, colorrange=(alpm.pert_scale/2).*(-1,1), marker=(memb==whmembs[1] ? :xcross : :circle), markersize=10)
+                scatter!(ax2, tsnaps[argmax(scrd.Rs[memb])], DSs[i_memb,whorl]; alpha=0.5, scatargs...)
                 #lines!(ax2, tsnaps, ((sibrank-1)/Nsib).*(1:length(tsnaps)); color=color)
-                vlines!.((ax1,ax2), tsnaps1[argmax(scrd.Rs[born_rule(whmembs)])]; color=:black, linestyle=(:dash,:dense), linewidth=0.5)
             end
+            vlines!.((ax1,ax2), tsnaps1[argmax(scrd.Rs[born_rule(whmembs)])]; color=:black, linestyle=(:dash,:dense), linewidth=0.5)
+            hlines!(ax1, scrd.Ss[born_rule(whmembs)]; color=:black, linestyle=(:dash,:dense), linewidth=0.5)
+            hlines!(ax2, 0; color=:black, linestyle=(:dash,:dense), linewidth=0.5)
             for (iresp,itresp) in enumerate(tidx_resp)
+                DRlims = DRabslim[itresp].*(-1,1)
                 vlines!.((ax1,ax2), tsnaps1[itresp]; color=:deepskyblue, linewidth=0.5)
                 ax3 = Axis(lout[2+iresp,whorl]; 
                            thmax..., 
-                           xlabel="δϕ$(subscr(pert_wavenum))", xlabelvisible=(iresp==Ntresp), xticklabelsvisible=(iresp==Ntresp), 
-                           ylabel="𝑅", ylabelvisible=(whorl==1), yticklabelsvisible=(whorl==1), 
-                           limits=((alpm.pert_scale/2).*(-1,1), Rlims)
+                           xlabel="δϕ$(subscr(pert_wavenum))", xlabelvisible=false, xticklabelsvisible=false, 
+                           ylabel=@sprintf("δ𝑅(𝑡₀+%.1f)",tsnaps1[itresp]), ylabelrotation=0, ylabelvisible=(whorl==1), yticklabelsvisible=(whorl==1), 
+                           limits=((alpm.pert_scale/2).*(-1,1), DRlims)
                           )
-                scatter!(ax3, scrd.perts[whmembs], [scrd.Rs[memb][itresp] for memb=whmembs]; color=scrd.perts[whmembs], colormap=:coolwarm, colorrange=(alpm.pert_scale/2).*(-1,1), marker=:circle) 
-                for memb=whmembs
-                    lines!(ax3, scrd.perts[memb].+dphases, scrd.Rs[memb][itresp].+scrd.dRs[memb][itresp].*dphases; color=:black, linewidth=0.75)
+                scatter!(ax3, scrd.perts[whmembs], DRs[itresp,:,whorl]; color=scrd.perts[whmembs], colormap=:coolwarm, colorrange=(alpm.pert_scale/2).*(-1,1), marker=:circle) 
+                for (i_memb,memb) in enumerate(whmembs)
+                    lines!(ax3, scrd.perts[memb].+dphases, DRs[itresp,i_memb,whorl].+scrd.dRs[memb][itresp].*dphases; color=:black, linewidth=0.75)
                 end
+                hlines!(ax3, 0; color=:black, linestyle=(:dash,:dense), linewidth=0.5)
+                vlines!(ax3, 0; color=:black, linestyle=(:dash,:dense), linewidth=0.5)
             end
-            # TODO one more row for S response
+            ax4 = Axis(lout[2+Ntresp+1,whorl]; 
+                       thmax..., 
+                       xlabel="δϕ$(subscr(pert_wavenum))", xlabelvisible=true, xticklabelsvisible=true, 
+                       ylabel=@sprintf("δS"), ylabelrotation=0, ylabelvisible=(whorl==1), yticklabelsvisible=(whorl==1), 
+                       limits=((alpm.pert_scale/2).*(-1,1), DSlims)
+                      )
+            scatter!(ax4, scrd.perts[whmembs], DSs[:,whorl]; color=scrd.perts[whmembs], colormap=:coolwarm, colorrange=(alpm.pert_scale/2).*(-1,1), marker=:circle) 
+            for (i_memb,memb) in enumerate(whmembs)
+                lines!(ax4, scrd.perts[memb].+dphases, DSs[i_memb,whorl].+scrd.dSs[memb].*dphases; color=:black, linewidth=0.75)
+            end
+            hlines!(ax4, 0; color=:black, linestyle=(:dash,:dense), linewidth=0.5)
+            vlines!(ax4, 0; color=:black, linestyle=(:dash,:dense), linewidth=0.5)
         end
-        rowgap!(lout, 1, 0)
         for whorl = 1:Nwhorl-1
             colgap!(lout, whorl, 0)
         end
-        for row = 1:(2+Ntresp-1)
+        rowgap!(lout, 1, 0)
+        rowgap!(lout, 2, 20)
+        for row = 3:(1+Ntresp)
             rowgap!(lout, row, 0)
         end
+        rowgap!(lout, 2+Ntresp, 20)
 
+        nrows = 3 + Ntresp
         rowsize!(lout, 1, Relative(1/4))
-        rowsize!(lout, 2, Relative(1/4))
+        rowsize!(lout, 2, Relative(1/6))
+        rowsize!(lout, 2+Ntresp+1, Relative(1/6))
 
         save(joinpath(plotdir,"spaghetti.png"), fig)
 
