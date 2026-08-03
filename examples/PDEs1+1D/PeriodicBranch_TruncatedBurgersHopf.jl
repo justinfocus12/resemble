@@ -110,8 +110,8 @@ end
 
 function run_PeriodicBranch_TBH()
     todo = Dict{String,Bool}(
-                             "overwrite" =>             1,
-                             "run" =>                   1,
+                             "overwrite" =>             0,
+                             "run" =>                   0,
                              "plot" =>                  1,
                             )
 
@@ -185,6 +185,7 @@ function run_PeriodicBranch_TBH()
     end
 
     if todo["plot"]
+        born_rule = first
         Nmemb = enssize(ense)
         # ---------------------- Hovmollers -----------------------
         membs_to_hov = Vector{Int64}([])
@@ -194,28 +195,58 @@ function run_PeriodicBranch_TBH()
         # ---------------------- Responses ------------------------
         thmax = theme_ax()
         ense,scrd = load_algo_state(rootdir)
-        fig = Figure(size=(600,300))
-        lout = fig[1,1] = GridLayout()
-        ax1 = Axis(lout[1,1]; thmax..., xlabel="𝑡", ylabel="(½)𝑢(π,𝑡)²", ylabelrotation=0, xlabelvisible=false, xticklabelsvisible=false)
-        ax2 = Axis(lout[2,1]; thmax..., xlabel="𝑡", ylabel="Sibling\nrank", ylabelrotation=0)
         Nwhorl = num_whorls(ense.famtree)
+        Ntresp = 3
+        dphases = alpm.pert_scale*2/alpm.Nbranch[].* [-1,1]
+        Rlims = reduce((EE,VV)->(min(EE[1],minimum(VV)),max(EE[2],maximum(VV))), scrd.Rs; init=(Inf,-Inf))
+        fig = Figure(size=(600,600))
+        lout = fig[1,1] = GridLayout()
         for whorl = 1:Nwhorl
             whmembs = whorl_members(ense.famtree, whorl)
-            ssnaps1,tsnaps1 = snaps_of_member(ense.memlist[whmembs[1]])
-            vlines!.((ax1,ax2), tsnaps1[1]; color=:dodgerblue, alpha=0.5)
+            ssnaps1,tsnaps1 = snaps_of_member(ense.memlist[born_rule(whmembs)])
+            Rstack = hcat(scrd.Rs[whmembs]...)
+            dRstack = hcat(scrd.dRs[whmembs]...)
+            ax1 = Axis(lout[1,whorl]; thmax..., xlabel="𝑡", ylabel="𝑅(𝑡)=\n(½)𝑢(π,𝑡)²", ylabelrotation=0, ylabelvisible=(whorl==1), yticklabelsvisible=(whorl==1), xlabelvisible=false, xticklabelsvisible=false, limits=((tsnaps1[1],tsnaps1[end]), Rlims))
+            ax2 = Axis(lout[2,whorl]; thmax..., xlabel="𝑡", ylabel="𝑆=maxₜ𝑅(𝑡)", ylabelrotation=0, ylabelvisible=(whorl==1), yticklabelsvisible=(whorl==1), xlabelvisible=false, limits=((tsnaps1[1],tsnaps1[end]), Rlims))
+            tidx_resp = round.(Int64, range(1, length(tsnaps1); length=Ntresp+2)[2:end-1])
             for memb = reverse(whmembs)
                 ssnaps,tsnaps = snaps_of_member(ense.memlist[memb])
-                @show tsnaps[[1,end]]
-                colargs = (; color=scrd.perts[memb], colormap=:coolwarm, colorrange=(alpm.pert_scale/2).*(-1,1))
-                lines!(ax1, tsnaps, scrd.Rs[memb]; colargs...)
-                scatter!(ax2, tsnaps[argmax(scrd.Rs[memb])], scrd.Ss[memb]; markersize=4, alpha=0.5, colargs...)
+                lineargs = (; color=(memb==whmembs[1] ? :black : :grey79))
+                lines!(ax1, tsnaps, scrd.Rs[memb]; lineargs...)
+                scatargs = (; color=scrd.perts[memb], colormap=:coolwarm, colorrange=(alpm.pert_scale/2).*(-1,1), marker=(memb==whmembs[1] ? :xcross : :circle))
+                scatter!(ax2, tsnaps[argmax(scrd.Rs[memb])], scrd.Ss[memb]; markersize=6, alpha=0.5, scatargs...)
                 #lines!(ax2, tsnaps, ((sibrank-1)/Nsib).*(1:length(tsnaps)); color=color)
+                vlines!.((ax1,ax2), tsnaps1[argmax(scrd.Rs[born_rule(whmembs)])]; color=:black, linestyle=(:dash,:dense), linewidth=0.5)
             end
+            for (iresp,itresp) in enumerate(tidx_resp)
+                vlines!.((ax1,ax2), tsnaps1[itresp]; color=:deepskyblue, linewidth=0.5)
+                ax3 = Axis(lout[2+iresp,whorl]; 
+                           thmax..., 
+                           xlabel="δϕ$(subscr(pert_wavenum))", xlabelvisible=(iresp==Ntresp), xticklabelsvisible=(iresp==Ntresp), 
+                           ylabel="𝑅", ylabelvisible=(whorl==1), yticklabelsvisible=(whorl==1), 
+                           limits=((alpm.pert_scale/2).*(-1,1), Rlims)
+                          )
+                scatter!(ax3, scrd.perts[whmembs], [scrd.Rs[memb][itresp] for memb=whmembs]; color=scrd.perts[whmembs], colormap=:coolwarm, colorrange=(alpm.pert_scale/2).*(-1,1), marker=:circle) 
+                for memb=whmembs
+                    lines!(ax3, scrd.perts[memb].+dphases, scrd.Rs[memb][itresp].+scrd.dRs[memb][itresp].*dphases; color=:black, linewidth=0.75)
+                end
+            end
+            # TODO one more row for S response
         end
         rowgap!(lout, 1, 0)
-        linkxaxes!(ax1,ax2)
-        linkyaxes!(ax1,ax2)
+        for whorl = 1:Nwhorl-1
+            colgap!(lout, whorl, 0)
+        end
+        for row = 1:(2+Ntresp-1)
+            rowgap!(lout, row, 0)
+        end
+
+        rowsize!(lout, 1, Relative(1/4))
+        rowsize!(lout, 2, Relative(1/4))
+
         save(joinpath(plotdir,"spaghetti.png"), fig)
+
+        # TODO AD vs reality 
 
         # ------------------------------------------------------
         
