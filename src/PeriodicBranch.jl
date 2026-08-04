@@ -51,20 +51,23 @@ end
 
 function assemble_responses(ense::Ensemble, scrd::PeriodicBranchScorecard{NFr}, alpm::PeriodicBranchParams{NFr}; born_rule=first) where NFr<:Real
     # subtract the ancestor's response
-    born_rule = first
     Nwhorl = num_whorls(ense.famtree; born_rule)
     Nmemb = enssize(ense)
     DRs = NaN.*ones(NFr, (alpm.Nsnap_branch, alpm.Nbranch[], Nwhorl)) # first column is nans
     DSs = NaN.*ones(NFr, (alpm.Nbranch[], Nwhorl))
+    Rs_who = NaN.*ones(NFr,(alpm.Nsnap_branch,1,Nwhorl))
+    Ss_who = NaN.*ones(NFr,(1,Nwhorl))
     for whorl = 1:Nwhorl
         whmembs = whorl_members(ense.famtree, whorl; born_rule)
         who = born_rule(whmembs)
+        Rs_who[:,1,whorl] .= scrd.Rs[who]
+        Ss_who[1,whorl] = scrd.Ss[who]
         for (i_memb,memb) in enumerate(whmembs)
             DRs[:,i_memb,whorl] .= scrd.Rs[memb] .- scrd.Rs[who]
             DSs[i_memb,whorl] = scrd.Ss[memb] - scrd.Ss[who]
         end
     end
-    return DRs,DSs
+    return DRs,Rs_who,DSs,Ss_who
 end
 
 function initialize_ensemble(fdic_root::AbstractMemberFDIC, alpm::PeriodicBranchParams{NFr}, phpm::AbstractPhysicsParams{NFr}) where NFr<:Real
@@ -108,6 +111,52 @@ function severity_from_intensity(R::Vector{NFr}) where NFr<:Real
     return error("must implement severity function")
 end
 # ----------- Post-analysis methods --------------
+
+function estimate_return_periods(ense::Ensemble, scrd::PeriodicBranchScorecard{NFr}, alpm::PeriodicBranchParams{NFr}; born_rule=first) where NFr<:Real
+    _,_,DSs,Ss_who = assemble_responses(ense, scrd, alpm; born_rule)
+    Ss = DSs .+ Ss_who
+    Nwhorl = num_whorls(ense.famtree; born_rule)
+    @assert Nwhorl == length(Ss_who)
+
+    levels_who,probs_who = empirical_ccdf(@view(Ss_who[:]))
+    levels_bra,probs_bra = empirical_ccdf(@view(Ss[:]))
+
+    prob2rper = (p -> return_period_from_exceedance_probability(p, alpm.Nsnap_branch-1))
+    rpers_who = prob2rper.(probs_who)
+    rpers_bra = prob2rper.(probs_bra)
+
+    # TODO
+    # - customie this function further by weighting different branches depending on the branch number
+    # - put into a common histogram
+    # - In the EB or TEAMS or DMC versions, compare against DS 
+
+    return (
+            levels_who,probs_who,rpers_who,
+            levels_bra,probs_bra,rpers_bra
+           )
+end
+
+function plot_return_curve(ense::Ensemble, scrd::PeriodicBranchScorecard{NFr}, alpm::PeriodicBranchParams{NFr}
+        ;
+        plotdir::String, 
+        dtsnap::Rational{Int64}, 
+        born_rule=first
+    ) where NFr<:Real
+    (
+     rlevs_who,probs_who,rpers_who,
+     rlevs_bra,probs_bra,rpers_bra
+    ) = estimate_return_periods(ense, scrd, alpm; born_rule)
+    thmax = theme_ax()
+    fig = Figure(size=(200,200))
+    lout = fig[1,1] = GridLayout()
+    ax = Axis(lout[1,1]; thmax..., xlabel="Return period", ylabel="Return level", xscale=log10)
+    scatterlines!(ax, rpers_who.*dtsnap, rlevs_who; marker=:circle, markersize=5, color=:black)
+    scatterlines!(ax, rpers_bra.*dtsnap, rlevs_bra; marker=:circle, markersize=5, color=:red)
+    save(joinpath(plotdir,"return_curves.png"), fig)
+end
+
+
+
 function plot_spaghetti(ense::Ensemble, scrd::PeriodicBranchScorecard{NFr}, alpm::PeriodicBranchParams{NFr}
         ;
         plotdir::String,
@@ -121,29 +170,25 @@ function plot_spaghetti(ense::Ensemble, scrd::PeriodicBranchScorecard{NFr}, alpm
     dphases = alpm.pert_scale/alpm.Nbranch[].* [-1,1]
     Rlims = reduce((EE,VV)->(min(EE[1],minimum(VV)),max(EE[2],maximum(VV))), scrd.Rs; init=(Inf,-Inf))
     Slims = extrema(scrd.Ss)
-    DRs,DSs = assemble_responses(ense, scrd, alpm; born_rule)
+    DRs,Rs_who,DSs,Ss_who = assemble_responses(ense, scrd, alpm; born_rule)
     DRabslim = mapslices(nanmax, abs.(DRs); dims=(2,3))[:,1,1]
     DSabslim = nanmax(abs.(DSs))
     DSlims = DSabslim.*(-1,1)
 
-    fig = Figure(size=(350,600))
+    figheight = 150+100+75*(Ntresp+1)+100
+    fig = Figure(size=(350,figheight))
     lout = fig[1,1] = GridLayout()
     whmembs = whorl_members(ense.famtree, whorl)
     ssnaps1,tsnaps1 = snaps_of_member(ense.memlist[born_rule(whmembs)])
     t0 = tsnaps1[1]
     tsnaps1 .-= t0
-    # Collect intensities and severities associated with this whorl only 
-    Rstack = hcat(scrd.Rs[whmembs]...)
-    dRstack = hcat(scrd.dRs[whmembs]...)
-    DRstack = Rstack .- scrd.Rs[born_rule(whmembs)]
-    Sstack = vcat(scrd.Ss[whmembs]...)
-    dSstack = hcat(scrd.dSs[whmembs]...)
-    DSstack = Sstack .- scrd.Ss[born_rule(whmembs)]
-    pertstack = vcat(scrd.perts[whmembs])
 
     ax1 = Axis(lout[1,1]; thmax..., xlabel=@sprintf("𝑡−%.1f",t0), ylabel="𝑅(𝑡)=\n(½)𝑢(π,𝑡)²", ylabelrotation=0, xlabelvisible=false, xticklabelsvisible=false, limits=((tsnaps1[1],tsnaps1[end]), Rlims))
     ax2 = Axis(lout[2,1]; thmax..., xlabel=@sprintf("𝑡−%.1f",t0), ylabel="δ𝑆=\nδ[maxₜ𝑅(𝑡)]", ylabelrotation=0, xlabelvisible=true, limits=((tsnaps1[1],tsnaps1[end]), DSlims))
-    tidx_resp = round.(Int64, range(1, length(tsnaps1); length=Ntresp+2)[2:end-1])
+    tidx_resp = vcat(
+                     argmax(scrd.Rs[born_rule(whmembs)]),
+                     range(1, length(tsnaps1); length=Ntresp+2)[2:end-1] .|> round .|> Int64
+                    ) |> unique |> sort 
     for i_memb = reverse(1:length(whmembs))
         memb = whmembs[i_memb]
         ssnaps,tsnaps = snaps_of_member(ense.memlist[memb])
@@ -154,12 +199,11 @@ function plot_spaghetti(ense::Ensemble, scrd::PeriodicBranchScorecard{NFr}, alpm
         scatter!(ax2, tsnaps[argmax(scrd.Rs[memb])], DSs[i_memb,whorl]; alpha=0.5, scatargs...)
         #lines!(ax2, tsnaps, ((sibrank-1)/Nsib).*(1:length(tsnaps)); color=color)
     end
-    vlines!.((ax1,ax2), tsnaps1[argmax(scrd.Rs[born_rule(whmembs)])]; color=:black, linestyle=(:dash,:dense), linewidth=0.5)
     hlines!(ax1, scrd.Ss[born_rule(whmembs)]; color=:black, linestyle=(:dash,:dense), linewidth=0.5)
     hlines!(ax2, 0; color=:black, linestyle=(:dash,:dense), linewidth=0.5)
     for (iresp,itresp) in enumerate(tidx_resp)
         DRlims = DRabslim[itresp].*(-1,1)
-        vlines!.((ax1,ax2), tsnaps1[itresp]; color=:deepskyblue, linewidth=0.5)
+        vlines!.((ax1,ax2), tsnaps1[itresp]; color=:deepskyblue, linewidth=0.5, linestyle=(:dash,:dense))
         ax3 = Axis(lout[2+iresp,1]; 
                    thmax..., 
                    xlabel="δω", xlabelvisible=false, xticklabelsvisible=false, 
@@ -173,7 +217,8 @@ function plot_spaghetti(ense::Ensemble, scrd::PeriodicBranchScorecard{NFr}, alpm
         hlines!(ax3, 0; color=:black, linestyle=(:dash,:dense), linewidth=0.5)
         vlines!(ax3, 0; color=:black, linestyle=(:dash,:dense), linewidth=0.5)
     end
-    ax4 = Axis(lout[2+Ntresp+1,1]; 
+    vlines!.((ax1,ax2), tsnaps1[argmax(scrd.Rs[born_rule(whmembs)])]; color=:black, linestyle=(:dash,:dense), linewidth=0.5)
+    ax4 = Axis(lout[2+(Ntresp+1)+1,1]; 
                thmax..., 
                xlabel="δω", xlabelvisible=true, xticklabelsvisible=true, 
                ylabel=@sprintf("δS"), ylabelrotation=0, 
@@ -187,15 +232,15 @@ function plot_spaghetti(ense::Ensemble, scrd::PeriodicBranchScorecard{NFr}, alpm
     vlines!(ax4, 0; color=:black, linestyle=(:dash,:dense), linewidth=0.5)
     rowgap!(lout, 1, 0)
     rowgap!(lout, 2, 20)
-    for row = 3:(1+Ntresp)
+    for row = 3:(1+Ntresp+1)
         rowgap!(lout, row, 0)
     end
-    rowgap!(lout, 2+Ntresp, 20)
+    rowgap!(lout, 2+Ntresp+1, 20)
 
-    nrows = 3 + Ntresp
-    rowsize!(lout, 1, Relative(1/4))
-    rowsize!(lout, 2, Relative(1/6))
-    rowsize!(lout, 2+Ntresp+1, Relative(1/6))
+    nrows = 2+(Ntresp+1)+1
+    rowsize!(lout, 1, Relative(150/figheight))
+    rowsize!(lout, 2, Relative(100/figheight))
+    rowsize!(lout, nrows, Relative(100/figheight))
 
     save(joinpath(plotdir,"spaghetti_response_whorl$(whorl).png"), fig)
 end

@@ -111,10 +111,11 @@ end
 
 function run_PeriodicBranch_TBH()
     todo = Dict{String,Bool}(
-                             "overwrite" =>                     1,
-                             "run" =>                           1,
+                             "overwrite" =>                     0,
+                             "run" =>                           0,
                              "plot_hovmoller" =>                0,
-                             "plot_spaghetti" =>                1,
+                             "plot_spaghetti" =>                0,
+                             "plot_return_curve" =>             1,
                             )
 
     computer = "jflaptop"
@@ -201,8 +202,12 @@ function run_PeriodicBranch_TBH()
     if todo["plot_spaghetti"]
         ense,scrd = load_algo_state(rootdir)
         for whorl=1:5
-            plot_spaghetti(ense, scrd, alpm; plotdir, born_rule, whorl, Ntresp=5,)
+            plot_spaghetti(ense, scrd, alpm; plotdir, born_rule, whorl, Ntresp=3,)
         end
+    end
+    if todo["plot_return_curve"]
+        ense,scrd = load_algo_state(rootdir)
+        plot_return_curve(ense, scrd, alpm; plotdir, dtsnap, born_rule)
     end
 end
 
