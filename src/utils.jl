@@ -1,3 +1,6 @@
+using Statistics: mean, median, quantile 
+import Extremes as Ext 
+
 # ----------- Type tricks -------------
 const Ornt{T}=Union{T,Nothing}
 
@@ -7,6 +10,9 @@ function nanmax(xs::AbstractArray)
 end
 function nanmin(xs::AbstractArray)
     return minimum(filter(!isnan, xs))
+end
+function nanmean(xs::AbstractArray)
+    return mean(filter(!isnan, xs))
 end
 function van_der_corput(n::Int64)
     # Return only the nth term 
@@ -54,10 +60,14 @@ end
 
 
 # ---------- Printing and plotting --------
-function padbounds(lo,hi;alpha=0.25)
+function padbounds(lo, hi, alpha=0.25)
     mid = (lo+hi)/2
     lopad = (1+alpha)*lo-alpha*mid
     hipad = (1+alpha)*hi-alpha*mid
+    return lopad,hipad
+end
+function padbounds(xs::Vector{<:Real}, alpha=0.25)
+    return padbounds(extrema(xs)..., alpha)
 end
 function supscr(k::Int64)
     sss_onedigit = ["⁰","¹","²","³","⁴","⁵","⁶","⁷","⁸","⁹"]
@@ -77,6 +87,15 @@ function subscr(k::Int64)
         ss = "⁻" * ss
     end
     return ss
+end
+
+function theme_legend()
+    thmleg = (;
+              titlesize=12, labelsize=10,
+              labelfont="Menlo", titlefont="Menlo",
+              framevisible=false,
+             )
+    return thmleg
 end
 
 function theme_ax()

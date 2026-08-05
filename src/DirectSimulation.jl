@@ -59,31 +59,54 @@ function severity_from_intensity(R::Vector{NFr}) where NFr<:Real
 end
 # ----------- Post-analysis methods --------------
 
-function estimate_return_periods(ense::Ensemble, scrd::DirectSimulationScorecard{NFr}, alpm::DirectSimulationParams{NFr}, block_length::Int64) where NFr<:Real
+function estimate_return_periods_blockmax(ense::Ensemble, scrd::DirectSimulationScorecard{NFr}, alpm::DirectSimulationParams{NFr}, block_length::Int64) where NFr<:Real
     Nmemb = enssize(ense)
     Rsnaps = vcat(scrd.Rs[1][1], reduce(vcat, map(Rs->Rs[2:end], scrd.Rs)))
     ssnaps = ense.memlist[1].sime_init .+ (0:length(Rsnaps))
 
     Nblocks = div(length(Rsnaps), block_length)
     block_maxima = maximum(reshape(Rsnaps[1:(Nblocks*block_length)], (block_length,Nblocks)); dims=1)[1,:]
+
+
+
     levels,probs = empirical_ccdf(block_maxima)
     periods = return_period_from_exceedance_probability.(probs, Ref(block_length))
-    return levels,probs,periods
+    # fit with GEV
+    gevmodel = Ext.gevfit(block_maxima)
+    shape,loc,scale = Ext.shape(gevmodel)[1], Ext.location(gevmodel)[1], Ext.scale(gevmodel)[1]
+    probs_gev = 1 .- exp.(-(1 .+ shape .* (levels .- loc)./scale).^(-1/shape))
+    periods_gev = return_period_from_exceedance_probability.(probs_gev, Ref(block_length))
+    return levels,probs,periods,probs_gev,periods_gev
 end
 
-function plot_return_curve(ense::Ensemble, scrd::DirectSimulationScorecard{NFr}, alpm::DirectSimulationParams{NFr}
+function plot_return_curves(ense::Ensemble, scrd::DirectSimulationScorecard{NFr}, alpm::DirectSimulationParams{NFr}
         ;
         plotdir::String, 
         dtsnap::Rational{Int64}, 
-        block_length::Int64,
+        block_lengths::Vector{Int64},
+        threshold_ccdf_levels::Vector{NFr}
     ) where NFr<:Real
-    rlevs,probs,rpers = estimate_return_periods(ense, scrd, alpm, block_length)
+    rlevss,probss,rperss,probss_gev,rperss_gev = ntuple(_->Vector{Vector{NFr}}([]), 5)
+    for block_length = block_lengths
+        rlevs,probs,rpers,probs_gev,rpers_gev = estimate_return_periods_blockmax(ense, scrd, alpm, block_length)
+        push!(rlevss,rlevs)
+        push!(probss,probs)
+        push!(rperss,rpers)
+        push!(probss_gev,probs_gev)
+        push!(rperss_gev,rpers_gev)
+    end
     thmax = theme_ax()
-    fig = Figure(size=(200,200))
+    fig = Figure(size=(500,200))
     lout = fig[1,1] = GridLayout()
     ax = Axis(lout[1,1]; thmax..., xlabel="Return period", ylabel="Return level", xscale=log10)
-    scatterlines!(ax, rpers.*dtsnap, rlevs; marker=:circle, markersize=5, color=:black)
-    save(joinpath(plotdir,"return_curve.png"), fig)
+    for (ibl,block_length) in enumerate(block_lengths)
+        scatter!(ax, rperss[ibl].*dtsnap, rlevss[ibl]; marker=:circle, markersize=5, color=ibl, colormap=:hawaii, colorrange=(1,length(block_lengths)), label=@sprintf("%.1f",dtsnap*block_length))
+        lines!(ax, rperss_gev[ibl].*dtsnap, rlevss[ibl]; color=ibl, colormap=:hawaii, colorrange=(1,length(block_lengths)))
+    end
+    thmleg = theme_legend()
+    leg = Legend(lout[1,2], ax, "Block lengths"; thmleg..., )
+    colsize!(lout, 1, Relative(4/5))
+    save(joinpath(plotdir,"return_curves.png"), fig)
 end
 
 
@@ -93,8 +116,9 @@ function plot_spaghettus(ense::Ensemble, scrd::DirectSimulationScorecard{NFr}, a
         t_init::Rational{Int64},
         dtsnap::Rational{Int64},
         plotdir::String,
-        Rlabel::String="𝑅(𝑡)",
-        t_fin::Rational{Int64}=nothing,
+        Rlabel::Ornt{String}=nothing,
+        tmin_plot::Ornt{Rational{Int64}}=nothing,
+        tmax_plot::Ornt{Rational{Int64}}=nothing,
     ) where NFr<:Real
     # TODO
     thmax = theme_ax()
@@ -102,15 +126,31 @@ function plot_spaghettus(ense::Ensemble, scrd::DirectSimulationScorecard{NFr}, a
     Rsnaps = vcat(scrd.Rs[1][1], reduce(vcat, map(Rs->Rs[2:end], scrd.Rs)))
     #tsnaps = vcat(t_init, reduce(vcat, map(memb->snaps_of_member(ense.memlist[memb][2][2:end], 1:Nmemb))))
     tsnaps = t_init .+ dtsnap.*(0:length(Rsnaps)-1)
-    if isnothing(t_fin); t_fin = tsnaps[end]; end
+    if isnothing(tmin_plot); tmin_plot=t_init; end
+    if isnothing(tmax_plot); tmax_plot=tsnaps[end]; end
+    
+    # PDFs, both long- and short-term
+    Rlims = padbounds(Rsnaps; alpha=0.01)
+    bin_edges = collect(range(Rlims...; length=33))
+    bin_centers = (bin_edges[2:end] .+ bin_edges[1:end-1])./2
+    Rccdf = mean(Rsnaps .> bin_edges'; dims=1)[1,:]
+    Rpdf = -diff(Rccdf)./diff(bin_edges)
 
-    fig = Figure(size=(500,200))
+    fig = Figure(size=(700,200))
     lout = fig[1,1] = GridLayout()
 
-    ax1 = Axis(lout[1,1]; thmax..., xlabel=@sprintf("𝑡"), ylabel=Rlabel, ylabelrotation=0, xlabelvisible=true, xticklabelsvisible=true, limits=((t_init,t_fin), Rlims))
+    ax1 = Axis(lout[1,1]; thmax..., xlabel=@sprintf("𝑡"), ylabel=@sprintf("𝑅(𝑡)%s", (isnothing(Rlabel) ? "" : " =\n"*Rlabel)),  ylabelrotation=0, xlabelvisible=true, xticklabelsvisible=true, limits=((tmin_plot,tmax_plot), Rlims))
     lineargs = (; color=:black, linewidth=1, linestyle=:solid)
     lines!(ax1, tsnaps, Rsnaps; lineargs...)
 
+    ax2 = Axis(lout[1,2]; thmax..., xlabel="ℙ{𝑅∈𝑟 ± (½)𝑑𝑟}/𝑑𝑟", ylabel="𝑟", title="PDF", yticklabelsvisible=false, limits=(extrema(filter(>(0),Rpdf)), Rlims), xscale=log10)
+    scatterlines!(ax2, Rpdf, bin_centers; color=:black)
+    ax3 = Axis(lout[1,3]; thmax..., xlabel="ℙ{𝑅>𝑟}", title="CCDF", yticklabelsvisible=false, limits=((minimum(filter(>(0),Rccdf)),1), Rlims), xscale=log10)
+    scatterlines!(ax3, Rccdf, bin_edges; color=:black)
+
+    colsize!(lout, 1, Relative(2/3))
+    colgap!(lout, 1, 20)
+    colgap!(lout, 2, 0)
     save(joinpath(plotdir,"spaghettus.png"), fig)
 end
 

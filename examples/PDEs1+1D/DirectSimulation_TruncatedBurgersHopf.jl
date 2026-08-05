@@ -75,8 +75,8 @@ function run_DirectSimulation_TBH()
                              "overwrite" =>                     0,
                              "run" =>                           0,
                              "plot_hovmoller" =>                0,
-                             "plot_spaghettus" =>               1,
-                             "plot_return_curve" =>             1,
+                             "plot_spaghettus" =>               0,
+                             "plot_return_curves" =>            1,
                             )
 
     computer = "jflaptop"
@@ -158,12 +158,14 @@ function run_DirectSimulation_TBH()
     if todo["plot_spaghettus"]
         ense,scrd = load_algo_state(rootdir)
         t_init = ense.memlist[1].fdic.t_init
-        plot_spaghettus(ense, scrd, alpm; plotdir, dtsnap, t_init, t_fin=t_init+50, Rlabel="(½)𝑢(π,𝑡)²")
+        plot_spaghettus(ense, scrd, alpm; plotdir, t_init, dtsnap, tmin_plot=t_init, tmax_plot=t_init+50, Rlabel="(½)𝑢(π,𝑡)²")
     end
-    if todo["plot_return_curve"]
+    if todo["plot_return_curves"]
         ense,scrd = load_algo_state(rootdir)
-        # Choose block length or threshold based on the timeseries
-        plot_return_curve(ense, scrd, alpm; plotdir, dtsnap, block_length=Int64(5/dtsnap))
+        # Show return period curves estimated by both block maxima and peaks-over-threshold, using a range of block sizes and thresholds respectively. 
+        block_lengths = Int64.([5,20]./dtsnap)
+        threshold_ccdf_levels = NFr.(1 ./ 10 .^ [1,2,3,4,5])
+        plot_return_curves(ense, scrd, alpm; plotdir, dtsnap, block_lengths, threshold_ccdf_levels)
     end
 end
 
