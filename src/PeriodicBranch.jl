@@ -73,7 +73,7 @@ end
 function initialize_ensemble(fdic_root::AbstractMemberFDIC, alpm::PeriodicBranchParams{NFr}, phpm::AbstractPhysicsParams{NFr}) where NFr<:Real
     ense = Ensemble()
     scrd = PeriodicBranchScorecard(NFr)
-    update_algo_state!(ense, scrd, fdic_root, alpm.sime_root, alpm.Nsnap_trunk, nothing, alpm, phpm)
+    evolve_algo_state!(ense, scrd, fdic_root, alpm.sime_root, alpm.Nsnap_trunk, nothing, alpm, phpm)
     return ense, scrd
 end
 
@@ -87,10 +87,10 @@ function extend_ensemble!(ense::Ensemble, scrd::PeriodicBranchScorecard{NFr}, al
     branch = length(Graphs.outneighbors(ense.famtree, parent)) 
     pert = alpm.pert_scale * NFr(van_der_corput(branch+1) - 1//2)
     fdic = build_fdic_from_parent(parentEM.fdic, alpm.Nsnap_branch, Nmemb, pert, alpm, phpm, trajdir)
-    update_algo_state!(ense, scrd, fdic, sime_init, alpm.Nsnap_branch, parent, alpm, phpm)
+    evolve_algo_state!(ense, scrd, fdic, sime_init, alpm.Nsnap_branch, parent, alpm, phpm)
 end
 
-function update_algo_state!(ense::Ensemble, scrd::PeriodicBranchScorecard{NFr}, fdic::AbstractMemberFDIC, sime_init::Int64, Nsnap::Int64, parent::Ornt{Int64}, alpm::PeriodicBranchParams{NFr}, phpm::AbstractPhysicsParams{NFr}) where NFr<:Real
+function evolve_algo_state!(ense::Ensemble, scrd::PeriodicBranchScorecard{NFr}, fdic::AbstractMemberFDIC, sime_init::Int64, Nsnap::Int64, parent::Ornt{Int64}, alpm::PeriodicBranchParams{NFr}, phpm::AbstractPhysicsParams{NFr}) where NFr<:Real
     # ---------- the main computation happens here ---------
     dRsnaps,Rsnaps,dS,S = integrate_and_observe(phpm, fdic) 
     # ------------------------------------------------------
