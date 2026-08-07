@@ -113,24 +113,41 @@ end
 
 function plot_spaghettus(ense::Ensemble, scrd::DirectSimulationScorecard{NFr}, alpm::DirectSimulationParams{NFr}
         ;
+        load_observable_fun::Ornt{Function}=nothing,
         t_init::Rational{Int64},
         dtsnap::Rational{Int64},
         plotdir::String,
         Rlabel::Ornt{String}=nothing,
         tmin_plot::Ornt{Rational{Int64}}=nothing,
         tmax_plot::Ornt{Rational{Int64}}=nothing,
+        figfile_suffix::String="",
+        obsscale=identity,
     ) where NFr<:Real
     # TODO
+    Nmemb = enssize(ense)
     thmax = theme_ax()
-    Rlims = reduce((EE,VV)->(min(EE[1],minimum(VV)),max(EE[2],maximum(VV))), scrd.Rs; init=(Inf,-Inf))
-    Rsnaps = vcat(scrd.Rs[1][1], reduce(vcat, map(Rs->Rs[2:end], scrd.Rs)))
+    Rsnaps = let
+        if isnothing(load_observable_fun)
+            vcat(scrd.Rs[1][1], reduce(vcat, map(Rs->Rs[2:end], scrd.Rs)))
+        else
+            Rsnaps = zeros(NFr, ense.memlist[Nmemb].sime_init + ense.memlist[Nmemb].Nsnap - ense.memlist[1].sime_init)
+            it = 0
+            for memb = 1:Nmemb
+                Rs_memb = load_observable_fun(ense.memlist[memb].fdic)
+                if memb > 1; @assert Rs_memb[1] .== Rsnaps[it+1]; end
+                Rsnaps[it+1:it+ense.memlist[memb].Nsnap] .= Rs_memb
+                it += ense.memlist[memb].Nsnap - 1
+            end
+            Rsnaps
+        end
+    end
     #tsnaps = vcat(t_init, reduce(vcat, map(memb->snaps_of_member(ense.memlist[memb][2][2:end], 1:Nmemb))))
     tsnaps = t_init .+ dtsnap.*(0:length(Rsnaps)-1)
     if isnothing(tmin_plot); tmin_plot=t_init; end
     if isnothing(tmax_plot); tmax_plot=tsnaps[end]; end
     
     # PDFs, both long- and short-term
-    Rlims = padbounds(Rsnaps; alpha=0.01)
+    Rlims = padbounds(Rsnaps, 0.0)
     bin_edges = collect(range(Rlims...; length=33))
     bin_centers = (bin_edges[2:end] .+ bin_edges[1:end-1])./2
     Rccdf = mean(Rsnaps .> bin_edges'; dims=1)[1,:]
@@ -139,18 +156,18 @@ function plot_spaghettus(ense::Ensemble, scrd::DirectSimulationScorecard{NFr}, a
     fig = Figure(size=(700,200))
     lout = fig[1,1] = GridLayout()
 
-    ax1 = Axis(lout[1,1]; thmax..., xlabel=@sprintf("𝑡"), ylabel=@sprintf("𝑅(𝑡)%s", (isnothing(Rlabel) ? "" : " =\n"*Rlabel)),  ylabelrotation=0, xlabelvisible=true, xticklabelsvisible=true, limits=((tmin_plot,tmax_plot), Rlims))
+    ax1 = Axis(lout[1,1]; thmax..., xlabel=@sprintf("𝑡"), ylabel=@sprintf("𝑅(𝑡)%s", (isnothing(Rlabel) ? "" : " =\n"*Rlabel)),  ylabelrotation=0, xlabelvisible=true, xticklabelsvisible=true, limits=((tmin_plot,tmax_plot), Rlims), yscale=obsscale)
     lineargs = (; color=:black, linewidth=1, linestyle=:solid)
     lines!(ax1, tsnaps, Rsnaps; lineargs...)
 
-    ax2 = Axis(lout[1,2]; thmax..., xlabel="ℙ{𝑅∈𝑟 ± (½)𝑑𝑟}/𝑑𝑟", ylabel="𝑟", title="PDF", yticklabelsvisible=false, limits=(extrema(filter(>(0),Rpdf)), Rlims), xscale=log10)
+    ax2 = Axis(lout[1,2]; thmax..., xlabel="ℙ{𝑅∈𝑟±(½)𝑑𝑟}/𝑑𝑟", ylabel="𝑟", title="PDF", yticklabelsvisible=false, limits=(extrema(filter(>(0),Rpdf)), Rlims), xscale=log10, yscale=obsscale)
     scatterlines!(ax2, Rpdf, bin_centers; color=:black)
-    ax3 = Axis(lout[1,3]; thmax..., xlabel="ℙ{𝑅>𝑟}", title="CCDF", yticklabelsvisible=false, limits=((minimum(filter(>(0),Rccdf)),1), Rlims), xscale=log10)
+    ax3 = Axis(lout[1,3]; thmax..., xlabel="ℙ{𝑅>𝑟}", title="CCDF", yticklabelsvisible=false, limits=((minimum(filter(>(0),Rccdf)),1), Rlims), xscale=log10, yscale=obsscale)
     scatterlines!(ax3, Rccdf, bin_edges; color=:black)
 
     colsize!(lout, 1, Relative(2/3))
     colgap!(lout, 1, 20)
     colgap!(lout, 2, 0)
-    save(joinpath(plotdir,"spaghettus.png"), fig)
+    save(joinpath(plotdir,@sprintf("spaghettus%s.png", figfile_suffix)), fig)
 end
 

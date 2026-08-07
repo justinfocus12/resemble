@@ -12,7 +12,7 @@ include("../../src/ModPhys.jl")
 
 Base.@kwdef struct TBHParams{NFr} <: AbstractPhysicsParams{NFr}
     kmax::Int64 = 16
-    dtstep_default::Rational{Int64} = 1//240
+    dtstep_default::Rational{Int64} = 1//480
 end
 function slug(phpm::TBHParams); return @sprintf("K%d", phpm.kmax); end
 struct TBHSim{NFr<:Real}
@@ -77,8 +77,96 @@ function tendency!(dtu::Vector{NFr}, usq::Vector{NFr}, u::Vector{NFr}, t::NFr, k
     return
 end
 
-function convolve!(uv::AbstractVector{NFr}, ure::AbstractVector{NFr}, uim::AbstractVector{NFr}, vre::AbstractVector{NFr}, vim::AbstractVector{NFr}) where NFr<:Real
-    # TODO
+function square(u::AbstractVector{NFr}) where NFr<:Real
+    kmax = div(length(u), 2)
+    u0 = @view(u[1:1])
+    ure = @view(u[2:(kmax+1)])
+    uim = @view(u[(kmax+2):(2*kmax+1)])
+    usq = zeros(NFr, 2*kmax+1)
+    usq0 = @view(usq[1:1])
+    usqre = @view(usq[2:(kmax+1)])
+    usqim = @view(usq[(kmax+2):(2*kmax+1)])
+    # Manually convolve u with itself toget the u^2 array  
+    usq0[1] = u0[1]^2 + 2*(sum(ure.^2) + sum(uim.^2))
+    for k = 1:kmax
+        for m = 1:k-1
+            usqre[k] += (ure[m] * ure[k-m] - uim[m]*uim[k-m])
+            usqim[k] += (ure[m] * uim[k-m] + uim[m]*ure[k-m])
+        end
+        usqre[k] += 2 * u0[1] * ure[k] 
+        usqim[k] += 2 * u0[1] * uim[k] 
+        for m = (k+1):kmax
+            usqre[k] += 2 * (ure[m] * ure[m-k] + uim[m] * uim[m-k])
+            usqim[k] += 2 * (ure[m] * (-uim[m-k]) + uim[m] * ure[m-k])
+        end
+    end
+    return usq
+end
+    
+
+function convolve(u::AbstractVector{NFr}, v::AbstractVector{NFr}) where NFr<:Real
+    kmax = div(length(u),2)
+    @assert length(u) == length(v) == 2*kmax+1
+    u0 = @view(u[1])
+    ure = @view(u[2:(kmax+1)])
+    uim = @view(u[(kmax+2):(2*kmax+1)])
+    v0 = @view(v[1])
+    vre = @view(v[2:(kmax+1)])
+    vim = @view(v[(kmax+2):(2*kmax+1)])
+    w = zeros(NFr,2*kmax+1)
+    w0 = @view(w[1])
+    wre = @view(w[2:(kmax+1)])
+    wim = @view(w[(kmax+2):(2*kmax+1)])
+    w0[] = u0[]*v0[] + 2*(sum(ure.*vre) + sum(uim.*vim))
+    for k = 1:kmax
+        wre[k] += u0[]*vre[k] + ure[k]*v0[]
+        wim[k] += u0[]*vim[k] + uim[k]*v0[]
+        for m = (k+1):kmax
+            wre[k] += ure[m]*vre[m-k] + uim[m]*vim[m-k]
+            wim[k] += -ure[m]*vim[m-k] + uim[m]*vre[m-k]
+        end
+        for m = 1:(k-1)
+            wre[k] += ure[m]*vre[k-m] - uim[m]*vim[k-m]
+            wim[k] += ure[m]*vim[k-m] + uim[m]*vre[k-m]
+        end
+        for m = 1:(kmax-k)
+            wre[k] += ure[m]*vre[k+m] + uim[m]*vim[k+m]
+            wim[k] += ure[m]*vim[k+m] - uim[m]*vre[k+m]
+        end
+    end
+    return w
+end
+
+function test_convolve()
+    rng = Random.MersenneTwister(3110)
+    NFr = Float32
+
+    uk = Random.rand(rng, Complex{NFr}, 21)
+    uk[1] = real(uk[1])
+    vk = Random.rand(rng, Complex{NFr}, 21)
+    vk[1] = real(vk[1])
+    kmax = length(uk) - 1
+    uk[(div(kmax,2)-1):end] .= 0
+    vk[(div(kmax,2)-1):end] .= 0
+    #vk = Random.rand(rng, Complex{NFr}, kmax+1)
+    #vk[1] = real(vk[1])
+
+    Nx = 16
+    xs = NFr.(collect(range(0, 2pi; length=Nx+1))[1:Nx])
+    @show xs
+    ux = spec2gridpoint.(Ref(uk), xs)
+    vx = spec2gridpoint.(Ref(vk), xs)
+    @show ux
+    @show vx
+    uvg1 = ux.*vx
+
+    uvreim = convolve(
+                   vcat(real(uk[1]), real.(uk[2:kmax+1]), imag.(uk[2:kmax+1])),
+                   vcat(real(vk[1]), real.(vk[2:kmax+1]), imag.(vk[2:kmax+1])),
+                  )
+    @show uvreim
+    uvg2 = spec2gridpoint.(Ref(uvreim), xs)
+    display(hcat(uvg1,uvg2))
 end
 
 function timestep!(sim::TBHSim{NFr}, phpm::TBHParams{NFr}, dt::NFr) where NFr<:Real
@@ -155,6 +243,7 @@ end
 function trajectorize(F::Function)
     # F: vector -> scalar
     G = V->mapslices(F, V; dims=1)[1,:]
+    return G
 end
 function meansquare(u::Vector{NFr}) where NFr<:Real
     return u[1]^2 .+ 2*sum(abs2.(u[2:end]))
@@ -168,8 +257,23 @@ end
 function energy(sim::TBHSim)
     return energy(sim.u)
 end
-function energy_tendency(sim) return sim.u[1]*sim.dtu[1] .+ 2*sum(sim.u[2:end] .* sim.dtu[2:end])
+function energy_tendency(sim); return sim.u[1]*sim.dtu[1] .+ 2*sum(sim.u[2:end] .* sim.dtu[2:end]); end
+
+function meancube(u::Vector{NFr}) where NFr<:Real
+    # This is the Hamiltonian for the system
+    u3 = convolve(u,convolve(u,u))
+    return u3[1]
 end
+
+function spec2gridpoint(u::Vector{Complex{NFr}}, x::NFr) where {NFr<:Real}
+    kmax = length(u)-1
+    ux = real(u[1])
+    for k = 1:kmax
+        ux += 2*real(u[k+1] * exp(1im * k * x))
+    end
+    return ux
+end
+
 function spec2gridpoint(u::Vector{NFr}, x::NFr) where {NFr<:Real}
     # x between 0 and 2pi 
     kmax = div(length(u), 2)

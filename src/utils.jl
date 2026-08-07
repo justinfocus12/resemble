@@ -60,13 +60,13 @@ end
 
 
 # ---------- Printing and plotting --------
-function padbounds(lo, hi, alpha=0.25)
+function padbounds(lo, hi, alpha=0.05)
     mid = (lo+hi)/2
     lopad = (1+alpha)*lo-alpha*mid
     hipad = (1+alpha)*hi-alpha*mid
     return lopad,hipad
 end
-function padbounds(xs::Vector{<:Real}, alpha=0.25)
+function padbounds(xs::Vector{<:Real}, alpha=0.05)
     return padbounds(extrema(xs)..., alpha)
 end
 function supscr(k::Int64)
@@ -77,6 +77,10 @@ function supscr(k::Int64)
         ss = "⁻" * ss
     end
     return ss
+end
+
+function dot2p(s)
+    return replace(s,"."=>"p")
 end
 
 function subscr(k::Int64)

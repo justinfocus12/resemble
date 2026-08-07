@@ -46,10 +46,6 @@ function intensity_fun(u::Vector{NFr}) where {NFr<:Real}
     return spec2gridpoint(u,NFr(pi))^2/2
 end
 
-function severity_from_intensity(R::Vector{NFr}) where NFr<:Real
-    return maximum(R)
-end
-
 function snaps_of_member(memb::EnsembleMember)
     fdic = memb.fdic
     ssnaps = memb.sime_init .+ collect(0:(fdic.Nsnap-1))
@@ -74,9 +70,13 @@ function run_DirectSimulation_TBH()
     todo = Dict{String,Bool}(
                              "overwrite" =>                     0,
                              "run" =>                           0,
+                             # Summary plots of dynamics and statistics 
+                             # Generic plots that apply to any system
+                             "plot_spaghettus" =>               1,
+                             "plot_return_curves" =>            0,
+                             # Specific plots that apply to the TruncatedBurgersHopf system
                              "plot_hovmoller" =>                0,
-                             "plot_spaghettus" =>               0,
-                             "plot_return_curves" =>            1,
+                             "plot_spectrum" =>                 0,
                             )
 
     computer = "jflaptop"
@@ -84,24 +84,22 @@ function run_DirectSimulation_TBH()
     phpm = TBHParams{NFr}(kmax=32)
     dtsnap = 1//60
     # ---- bespoke parameters ------
-    born_rule = first
-    pert_wavenum = 4
     duration_spinup = Rational{Int64}(100)
     args = (;
             sime_root=0,
             Nsnap_chunk=Ref{Int64}(100/dtsnap+1),
-            Nchunk=Ref{Int64}(3),
+            Nchunk=Ref{Int64}(12),
            )
     alpm = DirectSimulationParams{NFr}(; args...)
     exptdir = let
         if computer == "jflaptop"
-            "/Users/justinfinkel/Documents/postdoc_uchicago/resemble_data/PDEs1+1D/TruncatedBurgersHopf/2026-08-04/2"
+            "/Users/justinfinkel/Documents/postdoc_uchicago/resemble_data/PDEs1+1D/TruncatedBurgersHopf/2026-08-06/1"
         elseif computer == "dsicluster"
             "/net/scratch/jfinkel/resemble/PDEs1+1D/TruncatedBurgersHopf/2026-07-21/2"
         end
     end
     # ------------------------------
-    rootdir = joinpath(exptdir, slug(phpm), slug(alpm), @sprintf("pwn%d", pert_wavenum))
+    rootdir = joinpath(exptdir, slug(phpm), slug(alpm))
     mkpath(rootdir)
     trajdir = joinpath(rootdir, "traj")
     mkpath(trajdir)
@@ -155,10 +153,40 @@ function run_DirectSimulation_TBH()
         # ------------------------------------------------------
         
     end
+    # DS-based extreme value analysis workflow: plot spaghetti, estimate GEV and GPD, do sensitivity analysis. Once for each observable. Then this informs what to do with EB. 
     if todo["plot_spaghettus"]
         ense,scrd = load_algo_state(rootdir)
         t_init = ense.memlist[1].fdic.t_init
-        plot_spaghettus(ense, scrd, alpm; plotdir, t_init, dtsnap, tmin_plot=t_init, tmax_plot=t_init+50, Rlabel="(½)𝑢(π,𝑡)²")
+        spaghettus_kwargs = (; t_init, dtsnap, plotdir, tmax_plot=t_init+50)
+        plot_spaghettus(ense, scrd, alpm; spaghettus_kwargs..., Rlabel="(½)𝑢(π,𝑡)²")
+        # Plot other observable functions 
+        obsfunmaker(G::Function) = fdic->jldopen(fdic.traj_filepath,"r") do f; return G(f["usnaps"]); end
+        # stretched exponential 
+        pow = 1
+        plot_spaghettus(ense, scrd, alpm; 
+                        spaghettus_kwargs..., 
+                        load_observable_fun=obsfunmaker(trajectorize(Us->exp(pow*spec2gridpoint(Us,NFr(pi))))),
+                        Rlabel=@sprintf("exp[%d𝑢(π,𝑡)]",pow), figfile_suffix=@sprintf("_exp%du",pow),
+                        obsscale=log10,
+                       )
+        # velocity not squared
+        plot_spaghettus(ense, scrd, alpm; 
+                        spaghettus_kwargs..., 
+                        load_observable_fun=obsfunmaker(Us->spec2gridpoint(Us,NFr(pi))), 
+                        Rlabel="𝑢(π,𝑡)", figfile_suffix="_u"
+                       )
+        # global energy
+        plot_spaghettus(ense, scrd, alpm; 
+                        spaghettus_kwargs..., 
+                        load_observable_fun=obsfunmaker(energy),
+                        Rlabel="𝐸(𝑡)", figfile_suffix="_E"
+                       )
+        # global velocity cubed
+        plot_spaghettus(ense, scrd, alpm; 
+                        spaghettus_kwargs..., 
+                        load_observable_fun=obsfunmaker(trajectorize(meancube)),
+                        Rlabel="⟨𝑢³⟩(𝑡)", figfile_suffix="_u3"
+                       )
     end
     if todo["plot_return_curves"]
         ense,scrd = load_algo_state(rootdir)
