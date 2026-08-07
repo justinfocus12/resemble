@@ -15,7 +15,7 @@ include("utils.jl")
 include("Ensemble.jl")
 include("AlgorithmInterface.jl")
 
-# Algorithm implementations 
+#Algorithm implementations 
 include("DirectSimulation.jl")
 include("PeriodicBranching.jl")
 
@@ -47,6 +47,7 @@ export
     extend_ensemble!,
     evolve_algo_state!,
     build_fdic_from_parent,
+    intensity_fun,
     severity_from_intensity,
 
     # algorithm-specific

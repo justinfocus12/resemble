@@ -1,14 +1,21 @@
 # TODO Decouple this from Resemble; see if we can disentangle these few functions  
-using Resemble: AbstractPhysicsParams, integrate_and_observe, slug
+#import Resemble
+using Printf: @sprintf
+using Infiltrator: @infiltrate
+using Statistics: quantile, median, mean
+import Random
+using JLD2: jldopen
+using CairoMakie
+
 import Enzyme as Enz
 
 
 
-Base.@kwdef struct TBHParams{NFr} <: Resemble.AbstractPhysicsParams{NFr}
+Base.@kwdef struct TBHParams{NFr} #<: Resemble.AbstractPhysicsParams{NFr}
     kmax::Int64 = 16
     dtstep_default::Rational{Int64} = 1//480
 end
-function slug(phpm::TBHParams); return @sprintf("K%d", phpm.kmax); end
+function slug(tbhpm::TBHParams); return @sprintf("K%d", tbhpm.kmax); end
 struct TBHSim{NFr<:Real}
     # All information needed to timestep 
     # State vector
@@ -22,17 +29,17 @@ struct TBHSim{NFr<:Real}
     usqrks::Vector{Vector{NFr}}  
     dturks::Vector{Vector{NFr}}
     usteprk::Vector{NFr} # the total accumulated 
-    function TBHSim(phpm::TBHParams{NFr}) where {NFr<:Real}
-        u,dtu,usq,usteprk = ntuple(_->zeros(NFr,2*phpm.kmax+1), 4)
-        urks,usqrks,dturks = ntuple(_->collect(map(_->zeros(NFr,2*phpm.kmax+1), 1:4)), 3)
+    function TBHSim(tbhpm::TBHParams{NFr}) where {NFr<:Real}
+        u,dtu,usq,usteprk = ntuple(_->zeros(NFr,2*tbhpm.kmax+1), 4)
+        urks,usqrks,dturks = ntuple(_->collect(map(_->zeros(NFr,2*tbhpm.kmax+1), 1:4)), 3)
         t = Ref{NFr}(0)
         return new{NFr}(u,t,dtu,usq,urks,usqrks,dturks,usteprk)
     end
 end
 
-function synchronize!(sim::TBHSim, phpm::TBHParams)
+function synchronize!(sim::TBHSim, tbhpm::TBHParams)
     # Make sure all scratch fields are consistent with each other 
-    tendency!(sim.dtu, sim.usq, sim.u, sim.t[], phpm.kmax)
+    tendency!(sim.dtu, sim.usq, sim.u, sim.t[], tbhpm.kmax)
 end
 
 function tendency!(dtu::Vector{NFr}, usq::Vector{NFr}, u::Vector{NFr}, t::NFr, kmax::Integer) where NFr<:Real
@@ -163,27 +170,27 @@ function test_convolve()
     display(hcat(uvg1,uvg2))
 end
 
-function timestep!(sim::TBHSim{NFr}, phpm::TBHParams{NFr}, dt::NFr) where NFr<:Real
+function timestep!(sim::TBHSim{NFr}, tbhpm::TBHParams{NFr}, dt::NFr) where NFr<:Real
     for i=1:4
         copyto!(sim.urks[i], sim.u)
     end
     dthalf = dt/2
-    tendency!(sim.dturks[1], sim.usqrks[1], sim.urks[1], sim.t[], phpm.kmax)
+    tendency!(sim.dturks[1], sim.usqrks[1], sim.urks[1], sim.t[], tbhpm.kmax)
     sim.urks[2] .+= dthalf.*sim.dturks[1]
-    tendency!(sim.dturks[2], sim.usqrks[2], sim.urks[2], sim.t[]+dthalf, phpm.kmax)
+    tendency!(sim.dturks[2], sim.usqrks[2], sim.urks[2], sim.t[]+dthalf, tbhpm.kmax)
     sim.urks[3] .+= dthalf.*sim.dturks[2]
-    tendency!(sim.dturks[3], sim.usqrks[3], sim.urks[3], sim.t[]+dthalf, phpm.kmax)
+    tendency!(sim.dturks[3], sim.usqrks[3], sim.urks[3], sim.t[]+dthalf, tbhpm.kmax)
     sim.urks[4] .+= dt.*sim.dturks[3]
-    tendency!(sim.dturks[4], sim.usqrks[4], sim.urks[4], sim.t[]+dt, phpm.kmax)
+    tendency!(sim.dturks[4], sim.usqrks[4], sim.urks[4], sim.t[]+dt, tbhpm.kmax)
     # Collect the total increment
     sim.usteprk .= (dt/6).*((sim.dturks[1] .+ sim.dturks[4]) .+ 2 .* (sim.dturks[2] .+ sim.dturks[3]))
     sim.u .+= sim.usteprk
     sim.t[] += dt
-    synchronize!(sim, phpm)
+    synchronize!(sim, tbhpm)
 end
 
-function integrate_and_observe!(usnaps::Matrix{NFr}, Rfun::Function, u_init::Vector{NFr}, t_init::NFr, dt::NFr, Nstep_persnap::Int64, step_first_snap::Int64, phpm::TBHParams{NFr}) where NFr<:Real
-    sim = TBHSim(phpm)
+function integrate_and_observe!(usnaps::Matrix{NFr}, Rfun::Function, u_init::Vector{NFr}, t_init::NFr, dt::NFr, Nstep_persnap::Int64, step_first_snap::Int64, tbhpm::TBHParams{NFr}) where NFr<:Real
+    sim = TBHSim(tbhpm)
     sim.t[] = t_init
     sim.u .= u_init
     Nsnap = size(usnaps, 2)
@@ -196,7 +203,7 @@ function integrate_and_observe!(usnaps::Matrix{NFr}, Rfun::Function, u_init::Vec
         i_snap += 1
     end
     for i_step = 1:Nstep
-        timestep!(sim, phpm, dt)
+        timestep!(sim, tbhpm, dt)
         if mod(i_step-step_first_snap, Nstep_persnap) == 0
             usnaps[:,i_snap] .= sim.u
             Rsnaps[i_snap] = Rfun(sim.u)
@@ -207,24 +214,24 @@ function integrate_and_observe!(usnaps::Matrix{NFr}, Rfun::Function, u_init::Vec
 end
     
 
-function integrate(u_init::Vector{NFr}, t_init::NFr, dt::NFr, Nstep::Int64, Nstep_persnap::Int64, step_first_snap::Int64, phpm::TBHParams{NFr}) where NFr<:Real
+function integrate(u_init::Vector{NFr}, t_init::NFr, dt::NFr, Nstep::Int64, Nstep_persnap::Int64, step_first_snap::Int64, tbhpm::TBHParams{NFr}) where NFr<:Real
     # This function should be made diferentiable 
     
     # Initialize the simulation
-    sim = TBHSim(phpm)
+    sim = TBHSim(tbhpm)
     sim.t[] = t_init
     sim.u .= u_init
 
     # Determine the snapshot contributions ahead of time 
     Nsnap = div(Nstep-step_first_snap, Nstep_persnap) + 1
-    usnaps = zeros(NFr,(2*phpm.kmax+1, Nsnap))
+    usnaps = zeros(NFr,(2*tbhpm.kmax+1, Nsnap))
     i_snap = 1
     if step_first_snap == 0
         usnaps[:,i_snap] .= sim.u
         i_snap += 1
     end
     for i_step = 1:Nstep
-        timestep!(sim, phpm, dt)
+        timestep!(sim, tbhpm, dt)
         if mod(i_step-step_first_snap, Nstep_persnap) == 0
             usnaps[:,i_snap] .= sim.u
             i_snap += 1
@@ -310,6 +317,52 @@ function plot_hov_trace(history_filepath::String, figure_filepath::String; kwarg
     plot_hov_trace(usnaps,tsnaps,figure_filepath; kwargs...)
 end
 
+function plot_hovmoller(history_filepath::String, figure_filepath::String; kwargs...)
+    usnaps,tsnaps = jldopen(history_filepath, "r") do f
+        return f["usnaps"],f["tsnaps"]
+    end
+    plot_hovmoller(usnaps,tsnaps,figure_filepath; kwargs...)
+end
+function theme_legend()
+    thmleg = (;
+              titlesize=12, labelsize=10,
+              labelfont="Menlo", titlefont="Menlo",
+              framevisible=false,
+             )
+    return thmleg
+end
+
+function theme_ax()
+    thmax = (;
+             xlabelsize=10, ylabelsize=10, titlesize=12,
+             xticklabelsize=8, yticklabelsize=8, 
+             xlabelfont="Menlo", xticklabelfont="Menlo", ylabelfont="Menlo", yticklabelfont="Menlo", titlefont="Menlo",
+             xgridvisible=false, ygridvisible=false,
+            )
+    return thmax
+end
+function plot_hovmoller(usnaps::Matrix{NFr}, tsnaps::Vector{Rational{Int64}}, outfilepath::String; duration_plot=100.0,) where NFr<:Real
+    _,Nt = size(usnaps)
+    Nx = 251
+    ugsnaps = spec2grid(usnaps, Nx)
+    uglimits = [-1,1].*maximum(abs.(ugsnaps))
+    xs = collect(range(0, 2pi; length=Nx))
+
+    thmax = theme_ax()
+    xlimits = (0, 2pi)
+    dt = tsnaps[2]-tsnaps[1]
+    tlimits = (tsnaps[1]-dt/2, min(tsnaps[end],tsnaps[1]+duration_plot)+dt/2)
+    fig = Figure(size=(300+15*(tlimits[2]-tlimits[1]),250))
+    lout = fig[1,1] = GridLayout()
+
+    axhov = Axis(lout[1,1]; thmax..., xticklabelsvisible=false, ylabel="𝑥", yticks=([0,pi,2pi], ["0","π", "2π"]), limits=(tlimits,xlimits), title="𝑢(𝑥,𝑡)")
+    hm = heatmap!(axhov, tsnaps, xs, ugsnaps'; colormap=:coolwarm, colorrange=uglimits)
+    cb = Colorbar(lout[1,2], hm)
+
+    colsize!(lout, 1, Relative(9/10))
+    save(outfilepath, fig)
+end
+
 function plot_hov_trace(usnaps::Matrix{NFr}, tsnaps::Vector{NFr}, outfilepath::String; duration_plot=100.0, obsfun=nothing, obsfunlims=nothing, obsfunlabel="⟨(½)𝑢(π,𝑡)²⟩", x_target=pi) where NFr<:Real
     _,Nt = size(usnaps)
     Nx = 251
@@ -370,14 +423,14 @@ end
 
 
 function simpert(du2::NFr) where NFr<:Real
-    phpm = TBHParams{NFr}(kmax=2)
-    Nsnap = Int64(1/phpm.dtstep_default)
-    dt = NFr(phpm.dtstep_default)
-    sim = TBHSim(phpm)
+    tbhpm = TBHParams{NFr}(kmax=2)
+    Nsnap = Int64(1/tbhpm.dtstep_default)
+    dt = NFr(tbhpm.dtstep_default)
+    sim = TBHSim(tbhpm)
     sim.u[2] += du2
-    synchronize!(sim, phpm)
+    synchronize!(sim, tbhpm)
     for it = 1:(Nsnap-1)
-        timestep!(sim, phpm, dt)
+        timestep!(sim, tbhpm, dt)
     end
     return sim.u
 end
@@ -390,16 +443,16 @@ function test_timestep(seed::Int64=3910)
     NFr = Float32
     if todo["tendency"]
         rng = Random.MersenneTwister(seed)
-        phpm = TBHParams{NFr}()
-        Nsnap = Int64(1/phpm.dtstep_default)
-        dt = NFr(phpm.dtstep_default)
-        sim = TBHSim(phpm)
+        tbhpm = TBHParams{NFr}()
+        Nsnap = Int64(1/tbhpm.dtstep_default)
+        dt = NFr(tbhpm.dtstep_default)
+        sim = TBHSim(tbhpm)
         Random.rand!(rng, @view(sim.u[2:3]))
-        synchronize!(sim, phpm)
+        synchronize!(sim, tbhpm)
         u_init,dtu_init = deepcopy.((sim.u,sim.dtu))
         e_init,dte_init = energy(sim), energy_tendency(sim)
         for it = 1:(Nsnap-1)
-            timestep!(sim, phpm, dt)
+            timestep!(sim, tbhpm, dt)
         end
         u_fin,dtu_fin = deepcopy.((sim.u,sim.dtu))
         e_fin,dte_fin = energy(sim), energy_tendency(sim)

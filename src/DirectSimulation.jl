@@ -1,6 +1,8 @@
 # functions that must be implemented 
+function integrate_and_observe end
 function build_fdic_from_parent end
 function severity_from_intensity end
+function intensity_fun end
 
 Base.@kwdef struct DirectSimulationParams{NFr<:Real} <: AbstractAlgoParams
     sime_root::Int64  # sime for "snapshot time": (physical time) / (snapshot interval)
