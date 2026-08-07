@@ -1,3 +1,6 @@
+# functions that must be implemented 
+function build_fdic_from_parent end
+function severity_from_intensity end
 
 Base.@kwdef struct DirectSimulationParams{NFr<:Real} <: AbstractAlgoParams
     sime_root::Int64  # sime for "snapshot time": (physical time) / (snapshot interval)
@@ -48,14 +51,6 @@ function evolve_algo_state!(ense::Ensemble, scrd::DirectSimulationScorecard{NFr}
     add_member!(ense, EnsembleMember(fdic, sime_init, Nsnap); parent=parent)
 end
 
-function build_fdic_from_parent(fdic_anc::AbstractMemberFDIC, Nsnap::Int64, Nmemb::Int64, alpm::DirectSimulationParams{NFr}, phpm::AbstractPhysicsParams{NFr}, trajdir::String) where NFr<:Real
-    return error("must implement build_fdic_from_parent")
-end
-
-function severity_from_intensity(R::Vector{NFr}) where NFr<:Real
-    # if this depends on additional parameters of the specific application, capture those dependencies from the local scope 
-    return error("must implement severity function")
-end
 # ----------- Post-analysis methods --------------
 
 function estimate_return_periods_blockmax(ense::Ensemble, scrd::DirectSimulationScorecard{NFr}, alpm::DirectSimulationParams{NFr}, block_length::Int64) where NFr<:Real

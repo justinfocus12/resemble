@@ -1,5 +1,7 @@
 include("./TruncatedBurgersHopf.jl")
 
+using .TruncatedBurgersHopf
+
 
 Base.@kwdef struct TBHDirectSimulationFDIC{NFr<:Real} <: AbstractMemberFDIC 
     # forcing, duration

@@ -1,9 +1,10 @@
-module TruncatedBurgersHopf
-
-import Resemble
+# TODO Decouple this from Resemble; see if we can disentangle these few functions  
+using Resemble: AbstractPhysicsParams, integrate_and_observe, slug
 import Enzyme as Enz
 
-Base.@kwdef struct TBHParams{NFr} <: AbstractPhysicsParams{NFr}
+
+
+Base.@kwdef struct TBHParams{NFr} <: Resemble.AbstractPhysicsParams{NFr}
     kmax::Int64 = 16
     dtstep_default::Rational{Int64} = 1//480
 end
@@ -429,4 +430,3 @@ function test_timestep(seed::Int64=3910)
 end
 
 
-end # module TruncatedBurgersHopf

@@ -42,13 +42,14 @@ export
     # multiply dispatched
     fullsize,
     slug,
+    integrate_and_observe,
     initialize_ensemble!,
     extend_ensemble!,
     evolve_algo_state!,
     build_fdic_from_parent,
     severity_from_intensity,
 
-    # algorithrm-specific
+    # algorithm-specific
     DirectSimulationParams,
     DirectSimulationScorecard
 

@@ -1,6 +1,5 @@
 
 # ------ Type definitions -------
-abstract type AbstractPhysicsParams{NFr<:Real} end # constant parameters for the simulation 
 abstract type AbstractAlgoParams end # things essential to the algorithm that don't depend on the physics 
 abstract type AbstractScorecard{NFr<:Real} end  # progress of ensemble members etc 
 
