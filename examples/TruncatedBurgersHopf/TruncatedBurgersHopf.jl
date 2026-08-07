@@ -1,14 +1,7 @@
-using JLD2: jldopen, @load
-using Infiltrator: @infiltrate
-using Statistics: quantile, median, mean
-using Printf: @sprintf
-using CairoMakie
-import Random
-using StaticArrays: MVector
-import Enzyme as Enz
+module TruncatedBurgersHopf
 
-include("../../src/utils.jl")
-include("../../src/ModPhys.jl")
+import Resemble
+import Enzyme as Enz
 
 Base.@kwdef struct TBHParams{NFr} <: AbstractPhysicsParams{NFr}
     kmax::Int64 = 16
@@ -436,4 +429,4 @@ function test_timestep(seed::Int64=3910)
 end
 
 
-
+end # module TruncatedBurgersHopf

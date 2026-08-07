@@ -1,32 +1,6 @@
-#module ModAlgEns
-
-
-#export Ornt,
-#       van_der_corput,
-#       AbstractAlgoParams,
-#       AbstractScorecard, 
-#       get_timespan,
-#       read_ensemble_scorecard,
-#       write_ensemble,
-#       enssize,
-#       extend_ensemble!
-
-
-
-using JLD2: jldopen
-using Printf: @sprintf
-import Random
-using Infiltrator: @infiltrate
-
-include("./utils.jl")
-include("./ModPhys.jl")
-include("./ModEns.jl")
-
-# ------ For convenience ---------
-
-
 
 # ------ Type definitions -------
+abstract type AbstractPhysicsParams{NFr<:Real} end # constant parameters for the simulation 
 abstract type AbstractAlgoParams end # things essential to the algorithm that don't depend on the physics 
 abstract type AbstractScorecard{NFr<:Real} end  # progress of ensemble members etc 
 

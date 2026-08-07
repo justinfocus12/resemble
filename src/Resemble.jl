@@ -1,8 +1,58 @@
 module Resemble
 
+using Printf: @sprintf
+using Infiltrator: @infiltrate
+using Statistics: quantile, median, mean
+using JLD2: jldopen
+import Graphs
+import Random
+using CairoMakie
+
+# generally useful stuff
 include("utils.jl")
-include("ModPhys.jl")
-include("ModAlg.jl")
-include("ModEns.jl")
+
+# Type definitions / interfaces
+include("Ensemble.jl")
+include("AlgorithmInterface.jl")
+
+# Algorithm implementations 
+include("DirectSimulation.jl")
+include("PeriodicBranching.jl")
+
+export 
+    # types
+    EnsembleMember,
+    Ensemble,
+    AbstractMemberFDIC,
+    AbstractPhysicsParams,
+    AbstractAlgoParams,
+    AbstractScorecard,
+
+    # ensemble management
+    enssize,
+    add_member!,
+    write_ensemble,
+    siblings_of,
+
+    # algorithm  running
+    # algorithm-agnostic 
+    save_algo_state,
+    load_algo_state,
+    write_scorecard,
+    # multiply dispatched
+    fullsize,
+    slug,
+    initialize_ensemble!,
+    extend_ensemble!,
+    evolve_algo_state!,
+    build_fdic_from_parent,
+    severity_from_intensity,
+
+    # algorithrm-specific
+    DirectSimulationParams,
+    DirectSimulationScorecard
+
+
+
 
 end

@@ -1,4 +1,3 @@
-include("./ModAlg.jl")
 
 Base.@kwdef struct DirectSimulationParams{NFr<:Real} <: AbstractAlgoParams
     sime_root::Int64  # sime for "snapshot time": (physical time) / (snapshot interval)
@@ -49,7 +48,7 @@ function evolve_algo_state!(ense::Ensemble, scrd::DirectSimulationScorecard{NFr}
     add_member!(ense, EnsembleMember(fdic, sime_init, Nsnap); parent=parent)
 end
 
-function build_fdic_from_parent(fdic_anc::AbstractMemberFDIC, Nsnap::Int64, Nmemb::Int64, alpm::DirectSimulationParams{NFr}, phpm::TBHParams{NFr}, trajdir::String) where NFr<:Real
+function build_fdic_from_parent(fdic_anc::AbstractMemberFDIC, Nsnap::Int64, Nmemb::Int64, alpm::DirectSimulationParams{NFr}, phpm::AbstractPhysicsParams{NFr}, trajdir::String) where NFr<:Real
     return error("must implement build_fdic_from_parent")
 end
 

@@ -1,5 +1,4 @@
 include("./TruncatedBurgersHopf.jl")
-include("../../src/DirectSimulation.jl")
 
 
 Base.@kwdef struct TBHDirectSimulationFDIC{NFr<:Real} <: AbstractMemberFDIC 

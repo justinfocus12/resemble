@@ -1,5 +1,3 @@
-include("./ModAlg.jl")
-import Enzyme as Enz
 
 Base.@kwdef struct PeriodicBranchParams{NFr<:Real} <: AbstractAlgoParams
     pert_scale::NFr # Same scale factor applied to different components of a multivariable perturbations 
@@ -102,7 +100,7 @@ function evolve_algo_state!(ense::Ensemble, scrd::PeriodicBranchScorecard{NFr}, 
     add_member!(ense, EnsembleMember(fdic, sime_init, Nsnap); parent=parent)
 end
 
-function build_fdic_from_parent(fdic_anc::TBHPeriodicBranchFDIC{NFr}, Nsnap::Int64, Nmemb::Int64, pert::NFr, alpm::PeriodicBranchParams{NFr}, phpm::TBHParams{NFr}, trajdir::String) where NFr<:Real
+function build_fdic_from_parent(fdic_anc::AbstractMemberFDIC, Nsnap::Int64, Nmemb::Int64, pert::NFr, alpm::PeriodicBranchParams{NFr}, phpm::AbstractPhysicsParams{NFr}, trajdir::String) where NFr<:Real
     return error("must implement build_fdic_from_parent")
 end
 
