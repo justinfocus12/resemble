@@ -118,6 +118,8 @@ function plot_spaghettus(ense::Ensemble, scrd::DirectSimulationScorecard{NFr}, a
         tmax_plot::Ornt{Rational{Int64}}=nothing,
         figfile_suffix::String="",
         obsscale=identity,
+        obslo::Ornt{NFr},
+        obshi::Ornt{NFr},
     ) where NFr<:Real
     # TODO
     Nmemb = enssize(ense)
@@ -141,9 +143,11 @@ function plot_spaghettus(ense::Ensemble, scrd::DirectSimulationScorecard{NFr}, a
     tsnaps = t_init .+ dtsnap.*(0:length(Rsnaps)-1)
     if isnothing(tmin_plot); tmin_plot=t_init; end
     if isnothing(tmax_plot); tmax_plot=tsnaps[end]; end
+    if isnothing(obslo); obslo=minimum(Rsnaps); end
+    if isnothing(obshi); obshi=maximum(Rsnaps); end
     
     # PDFs, both long- and short-term
-    Rlims = padbounds(Rsnaps, 0.0)
+    Rlims = [obslo,obshi]
     bin_edges = collect(range(Rlims...; length=33))
     bin_centers = (bin_edges[2:end] .+ bin_edges[1:end-1])./2
     Rccdf = mean(Rsnaps .> bin_edges'; dims=1)[1,:]

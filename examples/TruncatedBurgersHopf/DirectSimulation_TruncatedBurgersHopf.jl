@@ -77,7 +77,7 @@ function run_DirectSimulation_TBH()
                              "run" =>                           0,
                              # Summary plots of dynamics and statistics 
                              # Generic plots that apply to any system
-                             "plot_spaghettus" =>               0,
+                             "plot_spaghettus" =>               1,
                              "plot_return_curves" =>            0,
                              # Specific plots that apply to the TruncatedBurgersHopf system
                              "plot_hovmoller" =>                1,
@@ -159,39 +159,37 @@ function run_DirectSimulation_TBH()
         
     end
     # DS-based extreme value analysis workflow: plot spaghetti, estimate GEV and GPD, do sensitivity analysis. Once for each observable. Then this informs what to do with EB. 
+
     if todo["plot_spaghettus"]
         ense,scrd = Resemble.load_algo_state(rootdir)
         t_init = ense.memlist[1].fdic.t_init
         spaghettus_kwargs = (; t_init, dtsnap, plotdir, tmax_plot=t_init+50)
-        Resemble.plot_spaghettus(ense, scrd, alpm; spaghettus_kwargs..., Rlabel="(½)𝑢(π,𝑡)²")
+        #Resemble.plot_spaghettus(ense, scrd, alpm; spaghettus_kwargs..., Rlabel="(½)𝑢(π,𝑡)²")
         # Plot other observable functions 
         obsfunmaker(G::Function) = fdic->jldopen(fdic.traj_filepath,"r") do f; return G(f["usnaps"]); end
         # stretched exponential 
-        pow = 1
-        Resemble.plot_spaghettus(ense, scrd, alpm; 
-                        spaghettus_kwargs..., 
-                        load_observable_fun=obsfunmaker(trajectorize(Us->exp(pow*spec2gridpoint(Us,NFr(pi))))),
-                        Rlabel=@sprintf("exp[%d𝑢(π,𝑡)]",pow), figfile_suffix=@sprintf("_exp%du",pow),
-                        obsscale=log10,
-                       )
-        # velocity not squared
-        Resemble.plot_spaghettus(ense, scrd, alpm; 
-                        spaghettus_kwargs..., 
-                        load_observable_fun=obsfunmaker(Us->spec2gridpoint(Us,NFr(pi))), 
-                        Rlabel="𝑢(π,𝑡)", figfile_suffix="_u"
-                       )
-        # global energy
-        Resemble.plot_spaghettus(ense, scrd, alpm; 
-                        spaghettus_kwargs..., 
-                        load_observable_fun=obsfunmaker(energy),
-                        Rlabel="𝐸(𝑡)", figfile_suffix="_E"
-                       )
-        # global velocity cubed
-        Resemble.plot_spaghettus(ense, scrd, alpm; 
-                        spaghettus_kwargs..., 
-                        load_observable_fun=obsfunmaker(trajectorize(meancube)),
-                        Rlabel="⟨𝑢³⟩(𝑡)", figfile_suffix="_u3"
-                       )
+        kwargs_expu = (;
+                       load_observable_fun = obsfunmaker(trajectorize(Us->exp(spec2gridpoint(Us,NFr(pi))))),
+                       Rlabel = "exp[𝑢(π,𝑡)]", figfile_suffix=@sprintf("_expu"),
+                       obsscale = log10,
+                      )
+        kwargs_uatpi = (;
+                    load_observable_fun=obsfunmaker(Us->spec2gridpoint(Us,NFr(pi))), 
+                    Rlabel="𝑢(π,𝑡)", figfile_suffix="_u", obsscale = identity,
+                   )
+        kwargs_E = (;
+                    load_observable_fun=obsfunmaker(energy),
+                    Rlabel="𝐸(𝑡)", figfile_suffix="_E"
+                   )
+        kwargs_u3 = (;
+                     load_observable_fun=obsfunmaker(Us->spec2gridpoint(Us,NFr(pi))^3), 
+                     Rlabel="𝑢(π,𝑡)", figfile_suffix="_u3", obsscale = identity,
+                    )
+        for kwargs_obsfun = (kwargs_expu,kwargs_uatpi,kwargs_E,kwargs_u3)
+            Resemble.plot_spaghettus(ense, scrd, alpm; 
+                                     spaghettus_kwargs...,  kwargs_obsfun...)
+        end
+
     end
     if todo["plot_return_curves"]
         ense,scrd = Resemble.load_algo_state(rootdir)

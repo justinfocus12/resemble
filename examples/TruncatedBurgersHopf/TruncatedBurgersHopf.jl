@@ -15,6 +15,8 @@ Base.@kwdef struct TBHParams{NFr} #<: Resemble.AbstractPhysicsParams{NFr}
     kmax::Int64 = 16
     dtstep_default::Rational{Int64} = 1//480
 end
+
+
 function slug(tbhpm::TBHParams); return @sprintf("K%d", tbhpm.kmax); end
 struct TBHSim{NFr<:Real}
     # All information needed to timestep 
@@ -341,7 +343,7 @@ function theme_ax()
             )
     return thmax
 end
-function plot_hovmoller(usnaps::Matrix{NFr}, tsnaps::Vector{Rational{Int64}}, outfilepath::String; duration_plot=100.0,) where NFr<:Real
+function plot_hovmoller(usnaps::Matrix{NFr}, tsnaps::Vector{Rational{Int64}}, outfilepath::String; duration_plot=20.0,) where NFr<:Real
     _,Nt = size(usnaps)
     Nx = 251
     ugsnaps = spec2grid(usnaps, Nx)
