@@ -118,10 +118,10 @@ function plot_spaghettus(ense::Ensemble, scrd::DirectSimulationScorecard{NFr}, a
         tmax_plot::Ornt{Rational{Int64}}=nothing,
         figfile_suffix::String="",
         obsscale=identity,
-        obslo::Ornt{NFr},
-        obshi::Ornt{NFr},
+        obslo::Ornt{NFr}=nothing,
+        obshi::Ornt{NFr}=nothing,
+        obspad::NFr=zero(NFr),
     ) where NFr<:Real
-    # TODO
     Nmemb = enssize(ense)
     thmax = theme_ax()
     Rsnaps = let
@@ -145,9 +145,10 @@ function plot_spaghettus(ense::Ensemble, scrd::DirectSimulationScorecard{NFr}, a
     if isnothing(tmax_plot); tmax_plot=tsnaps[end]; end
     if isnothing(obslo); obslo=minimum(Rsnaps); end
     if isnothing(obshi); obshi=maximum(Rsnaps); end
+    obslo,obshi = Resemble.padbounds(obslo,obshi,obspad)
     
     # PDFs, both long- and short-term
-    Rlims = [obslo,obshi]
+    Rlims = (obslo,obshi)
     bin_edges = collect(range(Rlims...; length=33))
     bin_centers = (bin_edges[2:end] .+ bin_edges[1:end-1])./2
     Rccdf = mean(Rsnaps .> bin_edges'; dims=1)[1,:]
@@ -160,8 +161,9 @@ function plot_spaghettus(ense::Ensemble, scrd::DirectSimulationScorecard{NFr}, a
     lineargs = (; color=:black, linewidth=1, linestyle=:solid)
     lines!(ax1, tsnaps, Rsnaps; lineargs...)
 
-    ax2 = Axis(lout[1,2]; thmax..., xlabel="ℙ{𝑅∈𝑟±(½)𝑑𝑟}/𝑑𝑟", ylabel="𝑟", title="PDF", yticklabelsvisible=false, limits=(extrema(filter(>(0),Rpdf)), Rlims), xscale=log10, yscale=obsscale)
-    scatterlines!(ax2, Rpdf, bin_centers; color=:black)
+    Rpdflims = extrema(filter(>(0),Rpdf))
+    ax2 = Axis(lout[1,2]; thmax..., xlabel="ℙ{𝑅∈𝑟±(½)𝑑𝑟}/𝑑𝑟", ylabel="𝑟", title="PDF", yticklabelsvisible=false, limits=(Rpdflims, Rlims), xscale=log10, yscale=obsscale)
+    lines!(ax2, max.(vcat(Rpdflims[1]/2, vec(hcat(Rpdf, Rpdf)'), Rpdflims[1]/2), Rpdflims[1]+eps(NFr)), vec(hcat(bin_edges, bin_edges)'), color=:black)
     ax3 = Axis(lout[1,3]; thmax..., xlabel="ℙ{𝑅>𝑟}", title="CCDF", yticklabelsvisible=false, limits=((minimum(filter(>(0),Rccdf)),1), Rlims), xscale=log10, yscale=obsscale)
     scatterlines!(ax3, Rccdf, bin_edges; color=:black)
 
