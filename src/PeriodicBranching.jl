@@ -1,5 +1,5 @@
 
-Base.@kwdef struct PeriodicBranchParams{NFr<:Real} <: AbstractAlgoParams
+Base.@kwdef struct PeriodicBranchingParams{NFr<:Real} <: AbstractAlgoParams
     pert_scale::NFr # Same scale factor applied to different components of a multivariable perturbations 
     sime_root::Int64  # sime for "snapshot time": (physical time) / (snapshot interval)
     Nsnap_trunk::Int64
@@ -7,22 +7,22 @@ Base.@kwdef struct PeriodicBranchParams{NFr<:Real} <: AbstractAlgoParams
     Nbranch::Ref{Int64} # we might want to extend the number of branches 
     Nwhorl::Ref{Int64} # we might want to extend the number of whorls / trunk segments 
 end
-function fullsize(alpm::PeriodicBranchParams)
+function fullsize(alpm::PeriodicBranchingParams)
     return 1 + alpm.Nwhorl[] * alpm.Nbranch[]
 end
-function slug(alpm::PeriodicBranchParams)
-    s = @sprintf("PeriodicBranch_psc%.0E", alpm.pert_scale)
+function slug(alpm::PeriodicBranchingParams)
+    s = @sprintf("PeriodicBranching_psc%.0E", alpm.pert_scale)
     return s
 end
 
-struct PeriodicBranchScorecard{NFr} <: AbstractScorecard{NFr}
+struct PeriodicBranchingScorecard{NFr} <: AbstractScorecard{NFr}
     perts::Vector{NFr} # scalar perturbations (will also go into forming the FDICs)
     Rs::Vector{Vector{NFr}} # observables of time ("intensity", e.g., Rain); some kind of "reduction" of the full state vector. Each column is a different observable, and each row is a different timestamp.
     dRs::Vector{Vector{NFr}} # Derivatives
     Ss::Vector{NFr} # scalar scores that are computable from (multivariate) R(t)s alone ("severity", e.g., "storm")
     dSs::Vector{NFr} # predicted derivatives 
 
-    function PeriodicBranchScorecard(NFr::Type{<:Real})
+    function PeriodicBranchingScorecard(NFr::Type{<:Real})
         perts = Vector{Vector{NFr}}([])
         Rs = Vector{Matrix{NFr}}([])
         dRs = Vector{Matrix{NFr}}([])
@@ -32,7 +32,7 @@ struct PeriodicBranchScorecard{NFr} <: AbstractScorecard{NFr}
     end
 end
 
-function which_branch_to_extend(ense::Ensemble, scrd::PeriodicBranchScorecard{NFr}, alpm::PeriodicBranchParams{NFr}) where NFr<:Real
+function which_branch_to_extend(ense::Ensemble, scrd::PeriodicBranchingScorecard{NFr}, alpm::PeriodicBranchingParams{NFr}) where NFr<:Real
     # The particular algorithm can of course override this rule
     born_rule = first
     Nwhorl = num_whorls(ense.famtree; born_rule=born_rule)
@@ -47,7 +47,7 @@ function which_branch_to_extend(ense::Ensemble, scrd::PeriodicBranchScorecard{NF
 end
 
 
-function assemble_responses(ense::Ensemble, scrd::PeriodicBranchScorecard{NFr}, alpm::PeriodicBranchParams{NFr}; born_rule=first) where NFr<:Real
+function assemble_responses(ense::Ensemble, scrd::PeriodicBranchingScorecard{NFr}, alpm::PeriodicBranchingParams{NFr}; born_rule=first) where NFr<:Real
     # subtract the ancestor's response
     Nwhorl = num_whorls(ense.famtree; born_rule)
     Nmemb = enssize(ense)
@@ -68,27 +68,28 @@ function assemble_responses(ense::Ensemble, scrd::PeriodicBranchScorecard{NFr}, 
     return DRs,Rs_who,DSs,Ss_who
 end
 
-function initialize_ensemble(fdic_root::AbstractMemberFDIC, alpm::PeriodicBranchParams{NFr}, phpm::AbstractPhysicsParams{NFr}) where NFr<:Real
+function initialize_ensemble(fdic_root::AbstractMemberFDIC, alpm::PeriodicBranchingParams{NFr}, phpm::AbstractPhysicsParams{NFr}) where NFr<:Real
     ense = Ensemble()
-    scrd = PeriodicBranchScorecard(NFr)
+    scrd = PeriodicBranchingScorecard(NFr)
     evolve_algo_state!(ense, scrd, fdic_root, alpm.sime_root, alpm.Nsnap_trunk, nothing, alpm, phpm)
     return ense, scrd
 end
 
 
-function extend_ensemble!(ense::Ensemble, scrd::PeriodicBranchScorecard{NFr}, alpm::PeriodicBranchParams{NFr}, phpm::AbstractPhysicsParams{NFr}, trajdir::String) where NFr<:Real
+function extend_ensemble!(ense::Ensemble, scrd::PeriodicBranchingScorecard{NFr}, alpm::PeriodicBranchingParams{NFr}, phpm::AbstractPhysicsParams{NFr}, trajdir::String) where NFr<:Real
     Nmemb = enssize(ense)
     @assert Nmemb>0
     parent = which_branch_to_extend(ense, scrd, alpm)
     parentEM = ense.memlist[parent]
     sime_init = parentEM.sime_init + parentEM.Nsnap - 1
     branch = length(Graphs.outneighbors(ense.famtree, parent)) 
+    # TODO maybe allow pert to be created within build_fdic_from_parent
     pert = alpm.pert_scale * NFr(van_der_corput(branch+1) - 1//2)
     fdic = build_fdic_from_parent(parentEM.fdic, alpm.Nsnap_branch, Nmemb, pert, alpm, phpm, trajdir)
     evolve_algo_state!(ense, scrd, fdic, sime_init, alpm.Nsnap_branch, parent, alpm, phpm)
 end
 
-function evolve_algo_state!(ense::Ensemble, scrd::PeriodicBranchScorecard{NFr}, fdic::AbstractMemberFDIC, sime_init::Int64, Nsnap::Int64, parent::Ornt{Int64}, alpm::PeriodicBranchParams{NFr}, phpm::AbstractPhysicsParams{NFr}) where NFr<:Real
+function evolve_algo_state!(ense::Ensemble, scrd::PeriodicBranchingScorecard{NFr}, fdic::AbstractMemberFDIC, sime_init::Int64, Nsnap::Int64, parent::Ornt{Int64}, alpm::PeriodicBranchingParams{NFr}, phpm::AbstractPhysicsParams{NFr}) where NFr<:Real
     # ---------- the main computation happens here ---------
     dRsnaps,Rsnaps,dS,S = integrate_and_observe(phpm, fdic) 
     # ------------------------------------------------------
@@ -100,7 +101,7 @@ function evolve_algo_state!(ense::Ensemble, scrd::PeriodicBranchScorecard{NFr}, 
     add_member!(ense, EnsembleMember(fdic, sime_init, Nsnap); parent=parent)
 end
 
-function build_fdic_from_parent(fdic_anc::AbstractMemberFDIC, Nsnap::Int64, Nmemb::Int64, pert::NFr, alpm::PeriodicBranchParams{NFr}, phpm::AbstractPhysicsParams{NFr}, trajdir::String) where NFr<:Real
+function build_fdic_from_parent(fdic_anc::AbstractMemberFDIC, Nsnap::Int64, Nmemb::Int64, pert::NFr, alpm::PeriodicBranchingParams{NFr}, phpm::AbstractPhysicsParams{NFr}, trajdir::String) where NFr<:Real
     return error("must implement build_fdic_from_parent")
 end
 
@@ -110,7 +111,7 @@ function severity_from_intensity(R::Vector{NFr}) where NFr<:Real
 end
 # ----------- Post-analysis methods --------------
 
-function estimate_return_periods(ense::Ensemble, scrd::PeriodicBranchScorecard{NFr}, alpm::PeriodicBranchParams{NFr}; born_rule=first) where NFr<:Real
+function estimate_return_periods(ense::Ensemble, scrd::PeriodicBranchingScorecard{NFr}, alpm::PeriodicBranchingParams{NFr}; born_rule=first) where NFr<:Real
     _,_,DSs,Ss_who = assemble_responses(ense, scrd, alpm; born_rule)
     Ss = DSs .+ Ss_who
     Nwhorl = num_whorls(ense.famtree; born_rule)
@@ -134,7 +135,7 @@ function estimate_return_periods(ense::Ensemble, scrd::PeriodicBranchScorecard{N
            )
 end
 
-function plot_return_curve(ense::Ensemble, scrd::PeriodicBranchScorecard{NFr}, alpm::PeriodicBranchParams{NFr}
+function plot_return_curve(ense::Ensemble, scrd::PeriodicBranchingScorecard{NFr}, alpm::PeriodicBranchingParams{NFr}
         ;
         plotdir::String, 
         dtsnap::Rational{Int64}, 
@@ -153,9 +154,7 @@ function plot_return_curve(ense::Ensemble, scrd::PeriodicBranchScorecard{NFr}, a
     save(joinpath(plotdir,"return_curves.png"), fig)
 end
 
-
-
-function plot_spaghetti(ense::Ensemble, scrd::PeriodicBranchScorecard{NFr}, alpm::PeriodicBranchParams{NFr}
+function plot_spaghetti(ense::Ensemble, scrd::PeriodicBranchingScorecard{NFr}, alpm::PeriodicBranchingParams{NFr}
         ;
         plotdir::String,
         whorl::Int64,
@@ -177,7 +176,9 @@ function plot_spaghetti(ense::Ensemble, scrd::PeriodicBranchScorecard{NFr}, alpm
     fig = Figure(size=(350,figheight))
     lout = fig[1,1] = GridLayout()
     whmembs = whorl_members(ense.famtree, whorl)
-    ssnaps1,tsnaps1 = snaps_of_member(ense.memlist[born_rule(whmembs)])
+    @infiltrate
+    ssnaps1 = snaps_of_member(ense.memlist[born_rule(whmembs)])
+    tsnaps1 = time_from_sime.(Ref(ense), ssnaps1)
     t0 = tsnaps1[1]
     tsnaps1 .-= t0
 

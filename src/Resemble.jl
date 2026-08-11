@@ -33,6 +33,7 @@ export
     add_member!,
     write_ensemble,
     siblings_of,
+    snaps_of_member,
 
     # algorithm  running
     # algorithm-agnostic 

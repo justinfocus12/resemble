@@ -1,6 +1,7 @@
 
 
 abstract type AbstractMemberFDIC end # files, duration, and initial condition
+function time_from_sime end
 
 struct EnsembleMember
     # Timing doesn't have to correlate with numerical timestep or physical time units 
@@ -97,4 +98,9 @@ function index_from_address(gg::Graphs.DiGraph, whorl::Int64, sibrank::Int64)
     return descendants[sibrank]
 end
 
+# ----------- Post-analysis convenience functions -------
 
+function ssnaps_of_member(memb::EnsembleMember)
+    ssnaps = memb.sime_init .+ collect(0:(memb.Nsnap-1))
+    return ssnaps
+end 

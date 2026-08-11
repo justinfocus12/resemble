@@ -132,7 +132,12 @@ function plot_spaghettus(ense::Ensemble, scrd::DirectSimulationScorecard{NFr}, a
             it = 0
             for memb = 1:Nmemb
                 Rs_memb = load_observable_fun(ense.memlist[memb].fdic)
-                if memb > 1; @assert Rs_memb[1] .== Rsnaps[it+1]; end
+                if memb > 1
+                    if !(Rs_memb[1] == Rsnaps[it+1])
+                        @infiltrate
+                        error()
+                    end
+                end
                 Rsnaps[it+1:it+ense.memlist[memb].Nsnap] .= Rs_memb
                 it += ense.memlist[memb].Nsnap - 1
             end
