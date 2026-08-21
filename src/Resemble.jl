@@ -33,7 +33,8 @@ export
     add_member!,
     write_ensemble,
     siblings_of,
-    snaps_of_member,
+    ssnaps_of_member,
+    whorl_members,
 
     # algorithm  running
     # algorithm-agnostic 

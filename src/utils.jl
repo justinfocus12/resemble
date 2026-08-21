@@ -1,5 +1,6 @@
 using Statistics: mean, median, quantile 
 import Extremes as Ext 
+import QuasiMonteCarlo as QMC
 
 # ----------- Type tricks -------------
 const Ornt{T}=Union{T,Nothing}
@@ -14,6 +15,10 @@ end
 function nanmean(xs::AbstractArray)
     return mean(filter(!isnan, xs))
 end
+function lattice_rule_seq(NFr::Type{<:Real}, Npoint::Int64, Ndim::Int64)
+    return QMC.sample(Npoint, zeros(NFr,Ndim), ones(NFr,Ndim), QMC.LatticeRuleSample())
+end
+
 function van_der_corput(n::Int64)
     # Return only the nth term 
     # j

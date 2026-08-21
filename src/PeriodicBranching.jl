@@ -1,6 +1,5 @@
 
 Base.@kwdef struct PeriodicBranchingParams{NFr<:Real} <: AbstractAlgoParams
-    pert_scale::NFr # Same scale factor applied to different components of a multivariable perturbations 
     sime_root::Int64  # sime for "snapshot time": (physical time) / (snapshot interval)
     Nsnap_trunk::Int64
     Nsnap_branch::Int64
@@ -11,12 +10,12 @@ function fullsize(alpm::PeriodicBranchingParams)
     return 1 + alpm.Nwhorl[] * alpm.Nbranch[]
 end
 function slug(alpm::PeriodicBranchingParams)
-    s = @sprintf("PeriodicBranching_psc%.0E", alpm.pert_scale)
+    s = @sprintf("PeriodicBranching_sroot%d_Nsbr", alpm.sime_root, alpm.Nsnap_branch)
     return s
 end
 
 struct PeriodicBranchingScorecard{NFr} <: AbstractScorecard{NFr}
-    perts::Vector{NFr} # scalar perturbations (will also go into forming the FDICs)
+    perts::Vector{Vector{NFr}} # scalar perturbations (will also go into forming the FDICs)
     Rs::Vector{Vector{NFr}} # observables of time ("intensity", e.g., Rain); some kind of "reduction" of the full state vector. Each column is a different observable, and each row is a different timestamp.
     dRs::Vector{Vector{NFr}} # Derivatives
     Ss::Vector{NFr} # scalar scores that are computable from (multivariate) R(t)s alone ("severity", e.g., "storm")
@@ -83,9 +82,8 @@ function extend_ensemble!(ense::Ensemble, scrd::PeriodicBranchingScorecard{NFr},
     parentEM = ense.memlist[parent]
     sime_init = parentEM.sime_init + parentEM.Nsnap - 1
     branch = length(Graphs.outneighbors(ense.famtree, parent)) 
-    # TODO maybe allow pert to be created within build_fdic_from_parent
-    pert = alpm.pert_scale * NFr(van_der_corput(branch+1) - 1//2)
-    fdic = build_fdic_from_parent(parentEM.fdic, alpm.Nsnap_branch, Nmemb, pert, alpm, phpm, trajdir)
+    #pert = phpm.pert_scale * NFr(van_der_corput(branch+1) - 1//2)
+    fdic = build_fdic_from_parent(parentEM.fdic, alpm.Nsnap_branch, Nmemb, branch, alpm, phpm, trajdir)
     evolve_algo_state!(ense, scrd, fdic, sime_init, alpm.Nsnap_branch, parent, alpm, phpm)
 end
 
@@ -101,7 +99,7 @@ function evolve_algo_state!(ense::Ensemble, scrd::PeriodicBranchingScorecard{NFr
     add_member!(ense, EnsembleMember(fdic, sime_init, Nsnap); parent=parent)
 end
 
-function build_fdic_from_parent(fdic_anc::AbstractMemberFDIC, Nsnap::Int64, Nmemb::Int64, pert::NFr, alpm::PeriodicBranchingParams{NFr}, phpm::AbstractPhysicsParams{NFr}, trajdir::String) where NFr<:Real
+function build_fdic_from_parent(fdic_anc::AbstractMemberFDIC, Nsnap::Int64, Nmemb::Int64, branch::Int64, alpm::PeriodicBranchingParams{NFr}, phpm::AbstractPhysicsParams{NFr}, trajdir::String) where NFr<:Real
     return error("must implement build_fdic_from_parent")
 end
 
@@ -154,17 +152,19 @@ function plot_return_curve(ense::Ensemble, scrd::PeriodicBranchingScorecard{NFr}
     save(joinpath(plotdir,"return_curves.png"), fig)
 end
 
+
 function plot_spaghetti(ense::Ensemble, scrd::PeriodicBranchingScorecard{NFr}, alpm::PeriodicBranchingParams{NFr}
         ;
         plotdir::String,
         whorl::Int64,
         Ntresp=3, # how many response times to plot 
+        pertcoord=1, # which dimension of perturbation to plot 
         born_rule=first,
     ) where NFr<:Real
     # TODO
     thmax = theme_ax()
     Nwhorl = num_whorls(ense.famtree)
-    dphases = alpm.pert_scale/alpm.Nbranch[].* [-1,1]
+    dphases = 1/alpm.Nbranch[].* [-1,1]./2
     Rlims = reduce((EE,VV)->(min(EE[1],minimum(VV)),max(EE[2],maximum(VV))), scrd.Rs; init=(Inf,-Inf))
     Slims = extrema(scrd.Ss)
     DRs,Rs_who,DSs,Ss_who = assemble_responses(ense, scrd, alpm; born_rule)
@@ -176,13 +176,13 @@ function plot_spaghetti(ense::Ensemble, scrd::PeriodicBranchingScorecard{NFr}, a
     fig = Figure(size=(350,figheight))
     lout = fig[1,1] = GridLayout()
     whmembs = whorl_members(ense.famtree, whorl)
-    @infiltrate
-    ssnaps1 = snaps_of_member(ense.memlist[born_rule(whmembs)])
+    ssnaps1 = ssnaps_of_member(ense.memlist[born_rule(whmembs)])
     tsnaps1 = time_from_sime.(Ref(ense), ssnaps1)
     t0 = tsnaps1[1]
     tsnaps1 .-= t0
 
     ax1 = Axis(lout[1,1]; thmax..., xlabel=@sprintf("𝑡−%.1f",t0), ylabel="𝑅(𝑡)=\n(½)𝑢(π,𝑡)²", ylabelrotation=0, xlabelvisible=false, xticklabelsvisible=false, limits=((tsnaps1[1],tsnaps1[end]), Rlims))
+
     ax2 = Axis(lout[2,1]; thmax..., xlabel=@sprintf("𝑡−%.1f",t0), ylabel="δ𝑆=\nδ[maxₜ𝑅(𝑡)]", ylabelrotation=0, xlabelvisible=true, limits=((tsnaps1[1],tsnaps1[end]), DSlims))
     tidx_resp = vcat(
                      argmax(scrd.Rs[born_rule(whmembs)]),
@@ -190,16 +190,18 @@ function plot_spaghetti(ense::Ensemble, scrd::PeriodicBranchingScorecard{NFr}, a
                     ) |> unique |> sort 
     for i_memb = reverse(1:length(whmembs))
         memb = whmembs[i_memb]
-        ssnaps,tsnaps = snaps_of_member(ense.memlist[memb])
+        ssnaps = ssnaps_of_member(ense.memlist[memb])
+        tsnaps = time_from_sime.(Ref(ense), ssnaps)
         tsnaps .-= t0
         lineargs = (; color=(memb==whmembs[1] ? :black : :grey79))
         lines!(ax1, tsnaps, scrd.Rs[memb]; lineargs...)
-        scatargs = (; color=scrd.perts[memb], colormap=:coolwarm, colorrange=(alpm.pert_scale/2).*(-1,1), marker=(memb==whmembs[1] ? :xcross : :circle), markersize=10)
+        scatargs = (; color=scrd.perts[memb][pertcoord], colormap=:coolwarm, colorrange=(-1,1)./2, marker=(memb==whmembs[1] ? :xcross : :circle), markersize=10)
         scatter!(ax2, tsnaps[argmax(scrd.Rs[memb])], DSs[i_memb,whorl]; alpha=0.5, scatargs...)
         #lines!(ax2, tsnaps, ((sibrank-1)/Nsib).*(1:length(tsnaps)); color=color)
     end
     hlines!(ax1, scrd.Ss[born_rule(whmembs)]; color=:black, linestyle=(:dash,:dense), linewidth=0.5)
     hlines!(ax2, 0; color=:black, linestyle=(:dash,:dense), linewidth=0.5)
+    perts1d = getindex.(scrd.perts[whmembs], pertcoord)
     for (iresp,itresp) in enumerate(tidx_resp)
         DRlims = DRabslim[itresp].*(-1,1)
         vlines!.((ax1,ax2), tsnaps1[itresp]; color=:deepskyblue, linewidth=0.5, linestyle=(:dash,:dense))
@@ -207,11 +209,11 @@ function plot_spaghetti(ense::Ensemble, scrd::PeriodicBranchingScorecard{NFr}, a
                    thmax..., 
                    xlabel="δω", xlabelvisible=false, xticklabelsvisible=false, 
                    ylabel=@sprintf("δ𝑅(𝑡₀+%.1f)",tsnaps1[itresp]), ylabelrotation=0, 
-                   limits=((alpm.pert_scale/2).*(-1,1), DRlims)
+                   limits=((-1,1)./2, DRlims)
                   )
-        scatter!(ax3, scrd.perts[whmembs], DRs[itresp,:,whorl]; color=scrd.perts[whmembs], colormap=:coolwarm, colorrange=(alpm.pert_scale/2).*(-1,1), marker=:circle) 
+        scatter!(ax3, perts1d, DRs[itresp,:,whorl]; color=perts1d, colormap=:coolwarm, colorrange=(-1,1)./2, marker=:circle) 
         for (i_memb,memb) in enumerate(whmembs)
-            lines!(ax3, scrd.perts[memb].+dphases, DRs[itresp,i_memb,whorl].+scrd.dRs[memb][itresp].*dphases; color=:black, linewidth=0.75)
+            lines!(ax3, perts1d.+dphases, DRs[itresp,i_memb,whorl].+scrd.dRs[memb][itresp].*dphases; color=:black, linewidth=0.75)
         end
         hlines!(ax3, 0; color=:black, linestyle=(:dash,:dense), linewidth=0.5)
         vlines!(ax3, 0; color=:black, linestyle=(:dash,:dense), linewidth=0.5)
@@ -221,11 +223,11 @@ function plot_spaghetti(ense::Ensemble, scrd::PeriodicBranchingScorecard{NFr}, a
                thmax..., 
                xlabel="δω", xlabelvisible=true, xticklabelsvisible=true, 
                ylabel=@sprintf("δS"), ylabelrotation=0, 
-               limits=((alpm.pert_scale/2).*(-1,1), DSlims)
+               limits=(-1,1)./2, DSlims
               )
-    scatter!(ax4, scrd.perts[whmembs], DSs[:,whorl]; color=scrd.perts[whmembs], colormap=:coolwarm, colorrange=(alpm.pert_scale/2).*(-1,1), marker=:circle) 
+    scatter!(ax4, perts1d, DSs[:,whorl]; color=perts1d, colormap=:coolwarm, colorrange=(-1,1)./2, marker=:circle) 
     for (i_memb,memb) in enumerate(whmembs)
-        lines!(ax4, scrd.perts[memb].+dphases, DSs[i_memb,whorl].+scrd.dSs[memb].*dphases; color=:black, linewidth=0.75)
+        lines!(ax4, perts1d.+dphases, DSs[i_memb,whorl].+scrd.dSs[memb].*dphases; color=:black, linewidth=0.75)
     end
     hlines!(ax4, 0; color=:black, linestyle=(:dash,:dense), linewidth=0.5)
     vlines!(ax4, 0; color=:black, linestyle=(:dash,:dense), linewidth=0.5)
