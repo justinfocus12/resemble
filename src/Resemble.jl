@@ -6,6 +6,7 @@ using Statistics: quantile, median, mean
 using JLD2: jldopen
 import Graphs
 import Random
+import QuasiMonteCarlo
 using CairoMakie
 
 # generally useful stuff

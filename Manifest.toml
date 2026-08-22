@@ -1643,7 +1643,7 @@ uuid = "ae029012-a4dd-5104-9daa-d747884805df"
 version = "1.3.1"
 
 [[deps.Resemble]]
-deps = ["CairoMakie", "Enzyme", "Extremes", "Graphs", "Infiltrator", "JLD2", "Printf", "Random", "Statistics"]
+deps = ["CairoMakie", "Enzyme", "Extremes", "Graphs", "Infiltrator", "JLD2", "Printf", "QuasiMonteCarlo", "Random", "Statistics"]
 path = "."
 uuid = "f322103b-c724-4bed-8cbc-d0254b79f398"
 version = "0.1.0"

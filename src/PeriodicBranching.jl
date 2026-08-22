@@ -10,21 +10,21 @@ function fullsize(alpm::PeriodicBranchingParams)
     return 1 + alpm.Nwhorl[] * alpm.Nbranch[]
 end
 function slug(alpm::PeriodicBranchingParams)
-    s = @sprintf("PeriodicBranching_sroot%d_Nsbr", alpm.sime_root, alpm.Nsnap_branch)
+    s = @sprintf("PeriodicBranching_sroot%d_Nsbr%d", alpm.sime_root, alpm.Nsnap_branch)
     return s
 end
 
 struct PeriodicBranchingScorecard{NFr} <: AbstractScorecard{NFr}
     perts::Vector{Vector{NFr}} # scalar perturbations (will also go into forming the FDICs)
     Rs::Vector{Vector{NFr}} # observables of time ("intensity", e.g., Rain); some kind of "reduction" of the full state vector. Each column is a different observable, and each row is a different timestamp.
-    dRs::Vector{Vector{NFr}} # Derivatives
+    dRs::Vector{Vector{NFr}} # Directional derivatives in the direction of the current perturbation 
     Ss::Vector{NFr} # scalar scores that are computable from (multivariate) R(t)s alone ("severity", e.g., "storm")
     dSs::Vector{NFr} # predicted derivatives 
 
     function PeriodicBranchingScorecard(NFr::Type{<:Real})
         perts = Vector{Vector{NFr}}([])
-        Rs = Vector{Matrix{NFr}}([])
-        dRs = Vector{Matrix{NFr}}([])
+        Rs = Vector{Vector{NFr}}([])
+        dRs = Vector{Vector{NFr}}([])
         Ss = Vector{NFr}([])
         dSs = Vector{NFr}([])
         return new{NFr}(perts, Rs, dRs, Ss, dSs)
@@ -164,6 +164,7 @@ function plot_spaghetti(ense::Ensemble, scrd::PeriodicBranchingScorecard{NFr}, a
     # TODO
     thmax = theme_ax()
     Nwhorl = num_whorls(ense.famtree)
+    # TODO better plotting code 
     dphases = 1/alpm.Nbranch[].* [-1,1]./2
     Rlims = reduce((EE,VV)->(min(EE[1],minimum(VV)),max(EE[2],maximum(VV))), scrd.Rs; init=(Inf,-Inf))
     Slims = extrema(scrd.Ss)
@@ -181,6 +182,7 @@ function plot_spaghetti(ense::Ensemble, scrd::PeriodicBranchingScorecard{NFr}, a
     t0 = tsnaps1[1]
     tsnaps1 .-= t0
 
+
     ax1 = Axis(lout[1,1]; thmax..., xlabel=@sprintf("𝑡−%.1f",t0), ylabel="𝑅(𝑡)=\n(½)𝑢(π,𝑡)²", ylabelrotation=0, xlabelvisible=false, xticklabelsvisible=false, limits=((tsnaps1[1],tsnaps1[end]), Rlims))
 
     ax2 = Axis(lout[2,1]; thmax..., xlabel=@sprintf("𝑡−%.1f",t0), ylabel="δ𝑆=\nδ[maxₜ𝑅(𝑡)]", ylabelrotation=0, xlabelvisible=true, limits=((tsnaps1[1],tsnaps1[end]), DSlims))
@@ -195,13 +197,14 @@ function plot_spaghetti(ense::Ensemble, scrd::PeriodicBranchingScorecard{NFr}, a
         tsnaps .-= t0
         lineargs = (; color=(memb==whmembs[1] ? :black : :grey79))
         lines!(ax1, tsnaps, scrd.Rs[memb]; lineargs...)
-        scatargs = (; color=scrd.perts[memb][pertcoord], colormap=:coolwarm, colorrange=(-1,1)./2, marker=(memb==whmembs[1] ? :xcross : :circle), markersize=10)
+        scatargs = (; color=scrd.perts[memb][pertcoord], colormap=:coolwarm, colorrange=(-1,1)./2, marker=(memb==born_rule(whmembs) ? :xcross : :circle), markersize=10)
         scatter!(ax2, tsnaps[argmax(scrd.Rs[memb])], DSs[i_memb,whorl]; alpha=0.5, scatargs...)
         #lines!(ax2, tsnaps, ((sibrank-1)/Nsib).*(1:length(tsnaps)); color=color)
     end
     hlines!(ax1, scrd.Ss[born_rule(whmembs)]; color=:black, linestyle=(:dash,:dense), linewidth=0.5)
     hlines!(ax2, 0; color=:black, linestyle=(:dash,:dense), linewidth=0.5)
     perts1d = getindex.(scrd.perts[whmembs], pertcoord)
+    pertlims = Resemble.padbounds(perts1d, 0.05)
     for (iresp,itresp) in enumerate(tidx_resp)
         DRlims = DRabslim[itresp].*(-1,1)
         vlines!.((ax1,ax2), tsnaps1[itresp]; color=:deepskyblue, linewidth=0.5, linestyle=(:dash,:dense))
@@ -209,11 +212,11 @@ function plot_spaghetti(ense::Ensemble, scrd::PeriodicBranchingScorecard{NFr}, a
                    thmax..., 
                    xlabel="δω", xlabelvisible=false, xticklabelsvisible=false, 
                    ylabel=@sprintf("δ𝑅(𝑡₀+%.1f)",tsnaps1[itresp]), ylabelrotation=0, 
-                   limits=((-1,1)./2, DRlims)
+                   limits=(pertlims, DRlims)
                   )
         scatter!(ax3, perts1d, DRs[itresp,:,whorl]; color=perts1d, colormap=:coolwarm, colorrange=(-1,1)./2, marker=:circle) 
         for (i_memb,memb) in enumerate(whmembs)
-            lines!(ax3, perts1d.+dphases, DRs[itresp,i_memb,whorl].+scrd.dRs[memb][itresp].*dphases; color=:black, linewidth=0.75)
+            memb != born_rule(whmembs) && lines!(ax3, perts1d[i_memb].+dphases, DRs[itresp,i_memb,whorl].+scrd.dRs[memb][itresp].*dphases./perts1d[i_memb]; color=:black, linewidth=0.75)
         end
         hlines!(ax3, 0; color=:black, linestyle=(:dash,:dense), linewidth=0.5)
         vlines!(ax3, 0; color=:black, linestyle=(:dash,:dense), linewidth=0.5)
@@ -223,11 +226,11 @@ function plot_spaghetti(ense::Ensemble, scrd::PeriodicBranchingScorecard{NFr}, a
                thmax..., 
                xlabel="δω", xlabelvisible=true, xticklabelsvisible=true, 
                ylabel=@sprintf("δS"), ylabelrotation=0, 
-               limits=(-1,1)./2, DSlims
+               limits=(pertlims, DSlims)
               )
     scatter!(ax4, perts1d, DSs[:,whorl]; color=perts1d, colormap=:coolwarm, colorrange=(-1,1)./2, marker=:circle) 
     for (i_memb,memb) in enumerate(whmembs)
-        lines!(ax4, perts1d.+dphases, DSs[i_memb,whorl].+scrd.dSs[memb].*dphases; color=:black, linewidth=0.75)
+        memb != born_rule(whmembs) && lines!(ax4, perts1d[i_memb].+dphases, DSs[i_memb,whorl].+scrd.dSs[memb].*dphases./perts1d[i_memb]; color=:black, linewidth=0.75)
     end
     hlines!(ax4, 0; color=:black, linestyle=(:dash,:dense), linewidth=0.5)
     vlines!(ax4, 0; color=:black, linestyle=(:dash,:dense), linewidth=0.5)
@@ -243,6 +246,6 @@ function plot_spaghetti(ense::Ensemble, scrd::PeriodicBranchingScorecard{NFr}, a
     rowsize!(lout, 2, Relative(100/figheight))
     rowsize!(lout, nrows, Relative(100/figheight))
 
-    save(joinpath(plotdir,"spaghetti_response_whorl$(whorl).png"), fig)
+    save(joinpath(plotdir,"spaghetti_response_pertcoord$(pertcoord)_whorl$(whorl).png"), fig)
 end
 
