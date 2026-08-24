@@ -16,7 +16,7 @@ function nanmean(xs::AbstractArray)
     return mean(filter(!isnan, xs))
 end
 function lattice_rule_seq(NFr::Type{<:Real}, Npoint::Int64, Ndim::Int64)
-    return QMC.sample(Npoint, zeros(NFr,Ndim), ones(NFr,Ndim), QMC.LatticeRuleSample())
+    return QMC.sample(Npoint+1, zeros(NFr,Ndim), ones(NFr,Ndim), QMC.LatticeRuleSample())[:,2:end] .- 1//2
 end
 
 function van_der_corput(n::Int64)
@@ -50,14 +50,6 @@ function van_der_corput_seq(NF::Type{<:Real}, N)
     return xs
 end
 
-function empirical_ccdf(xs::AbstractVector{NFr}) where NFr<:Real
-    N = length(xs)
-    order = sortperm(xs)
-    rank = sortperm(order)
-    return_levels = xs[order]
-    ccdf_values = (range(N, 1; step=-1) .- 1//2).//N
-    return return_levels,ccdf_values
-end
 
 function return_period_from_exceedance_probability(exc_prob::Real, time_horizon::Real)
     return -time_horizon / log(1 - exc_prob)

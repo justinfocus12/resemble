@@ -4,6 +4,10 @@ abstract type AbstractPhysicsParams{NFr<:Real} end
 abstract type AbstractAlgoParams end # things essential to the algorithm that don't depend on the physics 
 abstract type AbstractScorecard{NFr<:Real} end  # progress of ensemble members etc 
 
+
+# ------- Functions that must be implemented -----
+function estimate_probability end
+
 function save_algo_state(ense::Ensemble, scrd::AbstractScorecard, rootdir::String)
     write_ensemble(ense, rootdir)
     write_scorecard(scrd, rootdir)

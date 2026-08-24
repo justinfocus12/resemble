@@ -55,7 +55,7 @@ end
 
 # ----------- Post-analysis methods --------------
 
-function estimate_return_periods_blockmax(ense::Ensemble, scrd::DirectSimulationScorecard{NFr}, alpm::DirectSimulationParams{NFr}, block_length::Int64) where NFr<:Real
+function Resemble.estimate_probability(ense::Ensemble, scrd::DirectSimulationScorecard{NFr}, alpm::DirectSimulationParams{NFr}, block_length::Int64) where NFr<:Real
     Nmemb = enssize(ense)
     Rsnaps = vcat(scrd.Rs[1][1], reduce(vcat, map(Rs->Rs[2:end], scrd.Rs)))
     ssnaps = ense.memlist[1].sime_init .+ (0:length(Rsnaps))

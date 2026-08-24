@@ -15,6 +15,7 @@ include("utils.jl")
 # Type definitions / interfaces
 include("Ensemble.jl")
 include("AlgorithmInterface.jl")
+include("StatisticalEstimation.jl")
 
 #Algorithm implementations 
 include("DirectSimulation.jl")
@@ -22,6 +23,7 @@ include("PeriodicBranching.jl")
 
 export 
     # types
+    Ornt,
     EnsembleMember,
     Ensemble,
     AbstractMemberFDIC,
