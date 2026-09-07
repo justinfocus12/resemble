@@ -51,10 +51,6 @@ function van_der_corput_seq(NF::Type{<:Real}, N)
 end
 
 
-function return_period_from_exceedance_probability(exc_prob::Real, time_horizon::Real)
-    return -time_horizon / log(1 - exc_prob)
-end
-
 
 # ---------- Printing and plotting --------
 function padbounds(lo, hi, alpha=0.05)

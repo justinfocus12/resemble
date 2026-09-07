@@ -4,7 +4,16 @@ struct CCDF{NFr<:Real}
     excprobs::Vector{NFr}
 end
 
-function CCDF(xs::AbstractVector{NFr}; weights::AbstractVector{NFr}) where NFr<:Real
+function CCDF_empirical(xs::AbstractVector{NFr}) where NFr<:Real
+    N = length(xs)
+    order = sortperm(xs)
+    rank = sortperm(order)
+    return_levels = xs[order]
+    excprobs = (range(N, 1; step=-1) .- 1//2)./N .|> NFr
+    return CCDF(return_levels,excprobs)
+end
+
+function CCDF_empirical(xs::AbstractVector{NFr}, weights::AbstractVector{NFr}) where NFr<:Real
     @assert maximum(ws) > minimum(ws) >= 0
     N = length(xs)
     order = sortperm(xs)
@@ -16,17 +25,7 @@ function CCDF(xs::AbstractVector{NFr}; weights::AbstractVector{NFr}) where NFr<:
     return CCDF(return_levels,excprobs)
 end
 
-function CCDF(xs::AbstractVector{NFr}; levels::AbstractVector{NFr})
-    @assert minimum(diff(levels)) > 0
 
-function CCDF(xs::AbstractVector{NFr}) where NFr<:Real
-    N = length(xs)
-    order = sortperm(xs)
-    rank = sortperm(order)
-    return_levels = xs[order]
-    excprobs = (range(N, 1; step=-1) .- 1//2).//N
-    return CCDF(return_levels,excprobs)
-end
 
 function return_period_from_exceedance_probability(exc_prob::Real, time_horizon::Real)
     return -time_horizon / log(1 - exc_prob)

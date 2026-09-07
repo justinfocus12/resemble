@@ -55,7 +55,7 @@ end
 
 # ----------- Post-analysis methods --------------
 
-function Resemble.estimate_probability(ense::Ensemble, scrd::DirectSimulationScorecard{NFr}, alpm::DirectSimulationParams{NFr}, block_length::Int64) where NFr<:Real
+function estimate_probability_blockmax(ense::Ensemble, scrd::DirectSimulationScorecard{NFr}, alpm::DirectSimulationParams{NFr}, block_length::Int64) where NFr<:Real
     Nmemb = enssize(ense)
     Rsnaps = vcat(scrd.Rs[1][1], reduce(vcat, map(Rs->Rs[2:end], scrd.Rs)))
     ssnaps = ense.memlist[1].sime_init .+ (0:length(Rsnaps))
@@ -65,10 +65,11 @@ function Resemble.estimate_probability(ense::Ensemble, scrd::DirectSimulationSco
 
 
 
-    levels,probs = empirical_ccdf(block_maxima)
+    ccdf = CCDF_empirical(block_maxima)
+    levels,probs = ccdf.levels,ccdf.excprobs
     periods = return_period_from_exceedance_probability.(probs, Ref(block_length))
     # fit with GEV
-    gevmodel = Ext.gevfit(block_maxima)
+    gevmodel = Ext.gevfitpwm(block_maxima)
     shape,loc,scale = Ext.shape(gevmodel)[1], Ext.location(gevmodel)[1], Ext.scale(gevmodel)[1]
     probs_gev = 1 .- exp.(-(1 .+ shape .* (levels .- loc)./scale).^(-1/shape))
     periods_gev = return_period_from_exceedance_probability.(probs_gev, Ref(block_length))
@@ -84,7 +85,7 @@ function plot_return_curves(ense::Ensemble, scrd::DirectSimulationScorecard{NFr}
     ) where NFr<:Real
     rlevss,probss,rperss,probss_gev,rperss_gev = ntuple(_->Vector{Vector{NFr}}([]), 5)
     for block_length = block_lengths
-        rlevs,probs,rpers,probs_gev,rpers_gev = estimate_return_periods_blockmax(ense, scrd, alpm, block_length)
+        rlevs,probs,rpers,probs_gev,rpers_gev = estimate_probability_blockmax(ense, scrd, alpm, block_length)
         push!(rlevss,rlevs)
         push!(probss,probs)
         push!(rperss,rpers)
@@ -105,6 +106,21 @@ function plot_return_curves(ense::Ensemble, scrd::DirectSimulationScorecard{NFr}
     save(joinpath(plotdir,"return_curves.png"), fig)
 end
 
+function vcatclip(R1::Vector{NF}, R2::Vector{NF}) where NF<:Number
+    if R1[end] != R2[1]
+        error("Endpoints don't match: $(R1[end])!=$(R2[1])")
+    end
+    return vcat(R1, R2[2:end])
+end
+
+function load_intensities(ense::Ensemble, scrd::DirectSimulationScorecard)
+    return reduce(vcatclip, scrd.Rs)
+end
+
+function load_observable_scalar(ense::Ensemble; load_observable_fun::Function,)
+    obsmemb(memb) = load_observable_fun(ense.memlist[memb].fdic)
+    return reduce(vcatclip, obsmemb.(1:enssize(ense)))
+end
 
 
 function plot_spaghettus(ense::Ensemble, scrd::DirectSimulationScorecard{NFr}, alpm::DirectSimulationParams{NFr}
@@ -114,6 +130,7 @@ function plot_spaghettus(ense::Ensemble, scrd::DirectSimulationScorecard{NFr}, a
         dtsnap::Rational{Int64},
         plotdir::String,
         Rlabel::Ornt{String}=nothing,
+        title::Ornt{String}=nothing,
         tmin_plot::Ornt{Rational{Int64}}=nothing,
         tmax_plot::Ornt{Rational{Int64}}=nothing,
         figfile_suffix::String="",
@@ -150,7 +167,7 @@ function plot_spaghettus(ense::Ensemble, scrd::DirectSimulationScorecard{NFr}, a
     if isnothing(tmax_plot); tmax_plot=tsnaps[end]; end
     if isnothing(obslo); obslo=minimum(Rsnaps); end
     if isnothing(obshi); obshi=maximum(Rsnaps); end
-    obslo,obshi = Resemble.padbounds(obslo,obshi,obspad)
+    obslo,obshi = Resemble.padbounds(obslo,obshi,max(obspad, (obshi/20)))
     
     # PDFs, both long- and short-term
     Rlims = (obslo,obshi)
@@ -162,7 +179,7 @@ function plot_spaghettus(ense::Ensemble, scrd::DirectSimulationScorecard{NFr}, a
     fig = Figure(size=(700,200))
     lout = fig[1,1] = GridLayout()
 
-    ax1 = Axis(lout[1,1]; thmax..., xlabel=@sprintf("𝑡"), ylabel=@sprintf("𝑅(𝑡)%s", (isnothing(Rlabel) ? "" : " =\n"*Rlabel)),  ylabelrotation=0, xlabelvisible=true, xticklabelsvisible=true, limits=((tmin_plot,tmax_plot), Rlims), yscale=obsscale)
+    ax1 = Axis(lout[1,1]; thmax..., xlabel=@sprintf("𝑡"), ylabel=@sprintf("𝑅(𝑡)%s", (isnothing(Rlabel) ? "" : " =\n"*Rlabel)),  title=title, ylabelrotation=0, xlabelvisible=true, xticklabelsvisible=true, limits=((tmin_plot,tmax_plot), Rlims), yscale=obsscale)
     lineargs = (; color=:black, linewidth=1, linestyle=:solid)
     lines!(ax1, tsnaps, Rsnaps; lineargs...)
 

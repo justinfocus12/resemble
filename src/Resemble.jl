@@ -39,11 +39,14 @@ export
     ssnaps_of_member,
     whorl_members,
 
-    # algorithm  running
+    # algorithm-running and diagnosis
+    load_intensities,
+    load_observable_scalar,
     # algorithm-agnostic 
     save_algo_state,
     load_algo_state,
     write_scorecard,
+
     # multiply dispatched
     fullsize,
     slug,
@@ -58,8 +61,5 @@ export
     # algorithm-specific
     DirectSimulationParams,
     DirectSimulationScorecard
-
-
-
 
 end
