@@ -259,4 +259,3 @@ function plot_spaghetti(ense::Ensemble, scrd::PeriodicBranchingScorecard{NFr}, a
 
     save(joinpath(plotdir,"spaghetti_response_whorl$(whorl)_pertcoord$(pertcoord).png"), fig)
 end
-
