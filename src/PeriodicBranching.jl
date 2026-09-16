@@ -31,42 +31,6 @@ struct PeriodicBranchingScorecard{NFr} <: AbstractScorecard{NFr}
     end
 end
 
-function which_branch_to_extend(ense::Ensemble, scrd::PeriodicBranchingScorecard{NFr}, alpm::PeriodicBranchingParams{NFr}) where NFr<:Real
-    # The particular algorithm can of course override this rule
-    born_rule = first
-    Nwhorl = num_whorls(ense.famtree; born_rule=born_rule)
-    if Nwhorl < alpm.Nwhorl[]
-        whorl = Nwhorl + 1 # which whorl to grow from 
-    else
-        widths = whorl_widths(ense.famtree; born_rule=born_rule)
-        whorl = findfirst(<(alpm.Nbranch[]), widths)
-    end
-    parent = reduce((anc,_)->born_rule(Graphs.outneighbors(ense.famtree, anc)), 1:whorl-1; init=1)
-    return parent
-end
-
-
-function assemble_responses(ense::Ensemble, scrd::PeriodicBranchingScorecard{NFr}, alpm::PeriodicBranchingParams{NFr}; born_rule=first) where NFr<:Real
-    # subtract the ancestor's response
-    Nwhorl = num_whorls(ense.famtree; born_rule)
-    Nmemb = enssize(ense)
-    DRs = NaN.*ones(NFr, (alpm.Nsnap_branch, alpm.Nbranch[], Nwhorl)) # first column is nans
-    DSs = NaN.*ones(NFr, (alpm.Nbranch[], Nwhorl))
-    Rs_who = NaN.*ones(NFr,(alpm.Nsnap_branch,1,Nwhorl))
-    Ss_who = NaN.*ones(NFr,(1,Nwhorl))
-    for whorl = 1:Nwhorl
-        whmembs = whorl_members(ense.famtree, whorl; born_rule)
-        who = born_rule(whmembs)
-        Rs_who[:,1,whorl] .= scrd.Rs[who]
-        Ss_who[1,whorl] = scrd.Ss[who]
-        for (i_memb,memb) in enumerate(whmembs)
-            DRs[:,i_memb,whorl] .= scrd.Rs[memb] .- scrd.Rs[who]
-            DSs[i_memb,whorl] = scrd.Ss[memb] - scrd.Ss[who]
-        end
-    end
-    return DRs,Rs_who,DSs,Ss_who
-end
-
 function initialize_ensemble(fdic_root::AbstractMemberFDIC, alpm::PeriodicBranchingParams{NFr}, phpm::AbstractPhysicsParams{NFr}) where NFr<:Real
     ense = Ensemble()
     scrd = PeriodicBranchingScorecard(NFr)
@@ -106,6 +70,42 @@ end
 function severity_from_intensity(R::Vector{NFr}) where NFr<:Real
     # if this depends on additional parameters of the specific application, capture those dependencies from the local scope 
     return error("must implement severity function")
+end
+
+function which_branch_to_extend(ense::Ensemble, scrd::PeriodicBranchingScorecard{NFr}, alpm::PeriodicBranchingParams{NFr}) where NFr<:Real
+    # The particular algorithm can of course override this rule
+    born_rule = first
+    Nwhorl = num_whorls(ense.famtree; born_rule=born_rule)
+    if Nwhorl < alpm.Nwhorl[]
+        whorl = Nwhorl + 1 # which whorl to grow from 
+    else
+        widths = whorl_widths(ense.famtree; born_rule=born_rule)
+        whorl = findfirst(<(alpm.Nbranch[]), widths)
+    end
+    parent = reduce((anc,_)->born_rule(Graphs.outneighbors(ense.famtree, anc)), 1:whorl-1; init=1)
+    return parent
+end
+
+
+function assemble_responses(ense::Ensemble, scrd::PeriodicBranchingScorecard{NFr}, alpm::PeriodicBranchingParams{NFr}; born_rule=first) where NFr<:Real
+    # subtract the ancestor's response
+    Nwhorl = num_whorls(ense.famtree; born_rule)
+    Nmemb = enssize(ense)
+    DRs = NaN.*ones(NFr, (alpm.Nsnap_branch, alpm.Nbranch[], Nwhorl)) # first column is nans
+    DSs = NaN.*ones(NFr, (alpm.Nbranch[], Nwhorl))
+    Rs_who = NaN.*ones(NFr,(alpm.Nsnap_branch,1,Nwhorl))
+    Ss_who = NaN.*ones(NFr,(1,Nwhorl))
+    for whorl = 1:Nwhorl
+        whmembs = whorl_members(ense.famtree, whorl; born_rule)
+        who = born_rule(whmembs)
+        Rs_who[:,1,whorl] .= scrd.Rs[who]
+        Ss_who[1,whorl] = scrd.Ss[who]
+        for (i_memb,memb) in enumerate(whmembs)
+            DRs[:,i_memb,whorl] .= scrd.Rs[memb] .- scrd.Rs[who]
+            DSs[i_memb,whorl] = scrd.Ss[memb] - scrd.Ss[who]
+        end
+    end
+    return DRs,Rs_who,DSs,Ss_who
 end
 # ----------- Post-analysis methods --------------
 
@@ -165,10 +165,12 @@ end
 function plot_spaghetti(ense::Ensemble, scrd::PeriodicBranchingScorecard{NFr}, alpm::PeriodicBranchingParams{NFr}
         ;
         plotdir::String,
+        procdir::String,
         whorl::Int64,
         Ntresp=3, # how many response times to plot 
         pertcoord=1, # which dimension of perturbation to plot 
         born_rule=first,
+        label="",
     ) where NFr<:Real
     # TODO
     thmax = theme_ax()
@@ -194,7 +196,7 @@ function plot_spaghetti(ense::Ensemble, scrd::PeriodicBranchingScorecard{NFr}, a
     lout = fig[1,1] = GridLayout()
 
 
-    ax1 = Axis(lout[1,1]; thmax..., xlabel=@sprintf("𝑡−%.1f",t0), ylabel="𝑅(𝑡)=\n(½)𝑢(π,𝑡)²", ylabelrotation=0, xlabelvisible=false, xticklabelsvisible=false, limits=((tsnaps1[1],tsnaps1[end]), Rlims))
+    ax1 = Axis(lout[1,1]; thmax..., xlabel=@sprintf("𝑡−%.1f",t0), ylabel="𝑅(𝑡)", title=label, ylabelrotation=0, xlabelvisible=false, xticklabelsvisible=false, limits=((tsnaps1[1],tsnaps1[end]), Rlims))
 
     ax2 = Axis(lout[2,1]; thmax..., xlabel=@sprintf("𝑡−%.1f",t0), ylabel="δ𝑆=\nδ[maxₜ𝑅(𝑡)]", ylabelrotation=0, xlabelvisible=true, limits=((tsnaps1[1],tsnaps1[end]), DSlims))
     tidx_resp = vcat(

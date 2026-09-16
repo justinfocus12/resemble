@@ -6,7 +6,8 @@ abstract type AbstractScorecard{NFr<:Real} end  # progress of ensemble members e
 
 
 # ------- Functions that must be implemented -----
-function estimate_probability end
+function initialize_ensemble end
+function extend_ensemble! end
 
 function save_algo_state(ense::Ensemble, scrd::AbstractScorecard, rootdir::String)
     write_ensemble(ense, rootdir)

@@ -36,7 +36,7 @@ end
 
 
 function extend_ensemble!(ense::Ensemble, scrd::DirectSimulationScorecard{NFr}, alpm::DirectSimulationParams{NFr}, phpm::AbstractPhysicsParams{NFr}, trajdir::String) where NFr<:Real
-    Nmemb = enssize(ense)
+    Nmemb = Resemble.enssize(ense)
     @assert Nmemb>0
     parent = Nmemb
     parentEM = ense.memlist[parent]
@@ -71,7 +71,9 @@ function estimate_probability_blockmax(ense::Ensemble, scrd::DirectSimulationSco
     # fit with GEV
     gevmodel = Ext.gevfitpwm(block_maxima)
     shape,loc,scale = Ext.shape(gevmodel)[1], Ext.location(gevmodel)[1], Ext.scale(gevmodel)[1]
-    probs_gev = 1 .- exp.(-(1 .+ shape .* (levels .- loc)./scale).^(-1/shape))
+    exparg = 1 .+ shape .* (levels .- loc)./scale
+    probs_gev = ones(NFr, length(levels))./Nblocks
+    probs_gev[exparg.>0] .= 1 .- exp.(-(exparg[exparg.>0]).^(-1/shape))
     periods_gev = return_period_from_exceedance_probability.(probs_gev, Ref(block_length))
     return levels,probs,periods,probs_gev,periods_gev
 end
@@ -113,6 +115,11 @@ function vcatclip(R1::Vector{NF}, R2::Vector{NF}) where NF<:Number
     return vcat(R1, R2[2:end])
 end
 
+function catclip(U1::Array{NF,ndim}, U2::Array{NF,ndim}; dim::Ornt{Int64}=nothing) where {NF<:Number, ndim}
+    if isnothing(dim); dim=ndim; end
+    return cat(U1, selectdim(U2, dim, 2:size(U2,dim)); dims=dim)
+end
+
 function load_intensities(ense::Ensemble, scrd::DirectSimulationScorecard)
     return reduce(vcatclip, scrd.Rs)
 end
@@ -120,6 +127,12 @@ end
 function load_observable_scalar(ense::Ensemble; load_observable_fun::Function,)
     obsmemb(memb) = load_observable_fun(ense.memlist[memb].fdic)
     return reduce(vcatclip, obsmemb.(1:enssize(ense)))
+end
+
+function load_observable_tensor(ense::Ensemble; load_observable_fun::Function, dim=nothing)
+    obsmemb(memb) = load_observable_fun(ense.memlist[memb].fdic)
+    catfun = (o1,o2) -> catclip(o1, o2; dim)
+    return reduce(catfun, obsmemb.(1:enssize(ense)))
 end
 
 
