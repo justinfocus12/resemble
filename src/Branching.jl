@@ -1,6 +1,7 @@
 # functions that must be implemented 
 function get_pert end
 function build_fdic_from_trunk end
+function get_sime_init end
 #
 
 Base.@kwdef struct BranchingParams{NFr<:Real} <: AbstractAlgoParams
@@ -70,7 +71,7 @@ function extend_ensemble!(ense::Ensemble, scrd::BranchingScorecard{NFr}, alpm::B
     @assert Nmemb>0
     trunkEM = ense.memlist[1]
     # determine which AST is next on the docket 
-    Nbranch_sofar_total = length(Graphs.outneighbors(ense.famtree, parent))
+    Nbranch_sofar_total = length(Graphs.outneighbors(ense.famtree, 1))
     i_ast = mod(Nbranch_sofar_total, length(alpm.asts)) + 1
     i_branch_at_this_ast = div(Nbranch_sofar_total, length(alpm.asts)) + 1
     sime_pert = alpm.sime_target - alpm.asts[i_ast] #parentEM.sime_init + parentEM.Nsnap - 1
@@ -81,8 +82,7 @@ end
 
 function evolve_algo_state!(ense::Ensemble, scrd::BranchingScorecard{NFr}, fdic::AbstractMemberFDIC, Nsnap::Int64, parent::Ornt{Int64}, alpm::BranchingParams{NFr}, phpm::AbstractPhysicsParams{NFr}) where NFr<:Real
     # ---------- the main computation happens here ---------
-    Rsnaps_jac,Rsnaps,S_jac,S = integrate_and_observe(phpm, fdic) 
-    sime_peak = get_sime_init(fdic) - 1 + argmax(Rsnaps)
+    Rsnaps_jac,Rsnaps,S_jac,S,sime_peak = integrate_and_observe(phpm, fdic, alpm) 
     # ------------------------------------------------------
     push!(scrd.perts, get_pert(fdic))
     push!(scrd.Rs, Rsnaps)
@@ -91,7 +91,7 @@ function evolve_algo_state!(ense::Ensemble, scrd::BranchingScorecard{NFr}, fdic:
     push!(scrd.Ss_jac, S_jac)
     push!(scrd.simes_peak, sime_peak)
     if enssize(ense) == 0
-        push!(scrd.Rs_trunk, Rsnaps)
+        append!(scrd.Rs_trunk, Rsnaps)
         scrd.S_trunk[] = S
         scrd.sime_peak_trunk[] = sime_peak
     end
