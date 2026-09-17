@@ -109,7 +109,7 @@ function assemble_responses(ense::Ensemble, scrd::PeriodicBranchingScorecard{NFr
 end
 # ----------- Post-analysis methods --------------
 
-function Resemble.estimate_probability(ense::Ensemble, scrd::PeriodicBranchingScorecard{NFr}, alpm::PeriodicBranchingParams{NFr}; born_rule=first) where NFr<:Real
+function estimate_probability(ense::Ensemble, scrd::PeriodicBranchingScorecard{NFr}, alpm::PeriodicBranchingParams{NFr}; born_rule=first) where NFr<:Real
     _,_,DSs,Ss_who = assemble_responses(ense, scrd, alpm; born_rule)
     Ss = DSs .+ Ss_who
     Nwhorl = num_whorls(ense.famtree; born_rule)
