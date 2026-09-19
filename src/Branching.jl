@@ -55,6 +55,10 @@ function get_Nsnap_trunk(alpm::BranchingParams{NFr}) where NFr<:Real
     return alpm.sime_target-alpm.sime_root+alpm.bst+1
 end
 
+function get_Nsnap_branch(fdic_branch::AbstractMemberFDIC, alpm::BranchingParams{NFr}, ) where NFr<:Real
+    return alpm.sime_target - get_sime_init(fdic_branch) + alpm.bst + 1
+end
+
 function initialize_ensemble(fdic_root::AbstractMemberFDIC, alpm::BranchingParams{NFr}, phpm::AbstractPhysicsParams{NFr}) where NFr<:Real
     # fdic_root must have an initial time at least Nsnap_asts[end] before the event. 
     ense = Ensemble()
@@ -69,15 +73,17 @@ function extend_ensemble!(ense::Ensemble, scrd::BranchingScorecard{NFr}, alpm::B
     # Allow the application code to either replicate part of trunk, or start afresh
     Nmemb = enssize(ense)
     @assert Nmemb>0
-    trunkEM = ense.memlist[1]
+    trunk = 1 # which membr it is in the ensemble 
+    trunkEM = ense.memlist[trunk]
     # determine which AST is next on the docket 
-    Nbranch_sofar_total = length(Graphs.outneighbors(ense.famtree, 1))
+    Nbranch_sofar_total = length(Graphs.outneighbors(ense.famtree, trunk))
     i_ast = mod(Nbranch_sofar_total, length(alpm.asts)) + 1
     i_branch_at_this_ast = div(Nbranch_sofar_total, length(alpm.asts)) + 1
     sime_pert = alpm.sime_target - alpm.asts[i_ast] #parentEM.sime_init + parentEM.Nsnap - 1
     #pert = phpm.pert_scale * NFr(van_der_corput(branch+1) - 1//2)
-    fdic = build_fdic_from_trunk(trunkEM.fdic, sime_pert, i_branch_at_this_ast, Nmemb, alpm, phpm, trajdir)
-    evolve_algo_state!(ense, scrd, fdic, alpm.Nsnap_branch, parent, alpm, phpm)
+    fdic = build_fdic_from_trunk(trunkEM.fdic, sime_pert, i_branch_at_this_ast, Nmemb, scrd, alpm, phpm, trajdir)
+    Nsnap_branch = get_Nsnap_branch(fdic, alpm)
+    evolve_algo_state!(ense, scrd, fdic, Nsnap_branch, trunk, alpm, phpm)
 end
 
 function evolve_algo_state!(ense::Ensemble, scrd::BranchingScorecard{NFr}, fdic::AbstractMemberFDIC, Nsnap::Int64, parent::Ornt{Int64}, alpm::BranchingParams{NFr}, phpm::AbstractPhysicsParams{NFr}) where NFr<:Real
@@ -97,7 +103,41 @@ function evolve_algo_state!(ense::Ensemble, scrd::BranchingScorecard{NFr}, fdic:
     end
 
     add_member!(ense, EnsembleMember(fdic, get_sime_init(fdic), Nsnap); parent=parent)
-
 end
+
+# ----------- Plotting ------------
+function plot_spaghetti(
+        ense::Ensemble, scrd::BranchingScorecard{NFr}, alpm::BranchingParams{NFr};
+        plotdir::String,
+        label::String="",
+    ) where NFr<:Real
+
+    t0,dtsnap,Nsnap = getfield.(Ref(ense.memlist[1].fdic), (:t_init,:dtsnap,:Nsnap))
+    Nmemb = Resemble.enssize(ense)
+    ts = t0 .+ (0:Nsnap-1).*dtsnap
+    ts_peak = t0 .+ (scrd.simes_peak.-alpm.sime_root).*dtsnap
+    ts_pert = [ense.memlist[memb].fdic.t_pert for memb=1:Nmemb]
+    Nast = length(alpm.asts)
+
+    thmax = theme_ax()
+    fig = Figure(size=(600,240))
+    lout = fig[1,1] = GridLayout()
+    ax = Axis(lout[1,1]; thmax..., xlabel=@sprintf("𝑡−%.2f", t0), title=label)
+    for memb = vcat(2:Nmemb, 1) 
+        linargs = (
+                   memb==1 ? (;color=:black,linestyle=(:dash,:dense)) : 
+                   (;color=ts_pert[memb], colorrange=extrema(ts_pert), colormap=:managua, linestyle=(:solid)) 
+                  )
+        lines!(ax, ts, scrd.Rs[memb]; linargs...,)
+        scatter!(ax, ts_pert[memb], scrd.Ss[memb]; color=:red, marker=:star6)
+    end
+
+    vlines!(ax, ts_pert; linestyle=(:dash,:dense), linewidth=0.5, color=ts_pert, colormap=:managua, colorrange=extrema(ts_pert))
+
+
+
+    save(joinpath(plotdir,"spaghetti.png"), fig)
+end
+# ----------- Quantitative post-analysis ---------------
 
 
