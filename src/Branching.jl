@@ -1,122 +1,101 @@
-# functions that must be implemented 
+# ---------- 
+# Multiple whorls branching off of a single "trunk", in advance of a pre-chosen "target time" 
+# ----------
 function get_pert end
+function get_sime_pert end
 function build_fdic_from_trunk end
-function get_sime_init end
-#
 
 Base.@kwdef struct BranchingParams{NFr<:Real} <: AbstractAlgoParams
-    sime_root::Int64
-    sime_target::Int64 # e.g., timing of the peak of the progenitor (DS) 
-    asts::Vector{Int64} # the list of possible ASTs to try (measured in snap intervals)
-    bst::Int64 
-    Nbranch_per_ast::Ref{Int64} 
-    sime_peak_max_drift::Int64
+    sime_target::Int64 # e.g., timing of the peak of the DS
+    astmax::Int64 # Longest possible advance split time  (measured in snaps), which might determine when to seed restarts 
+    bst::Int64 # how long after the target sime to run  (measured in snaps) 
+    sime_root::Int64 # when the "trunk" begins, which must be <= sime_target - astmax. GCMs will likely launch from a common restart placed at sime_root. 
+    qoinames::NTuple{Nqoi,Symbol} where Nqoi
     #Nparent::Ref{Int64} rather than having multiple parents in one "algorithm", we will implement EnsembleBranching by composition with a higher-order algorithm 
 end
 
-function fullsize(alpm::BranchingParams)
-    return 1 + alpm.Nbranch_per_ast[] * length(alpm.asts) 
-end
-
 function slug(alpm::BranchingParams)
-    s = @sprintf("Branching_ast%d-%d", alpm.asts[[1,end]]...)
+    s = @sprintf("Branching_starg%d_astmax%d_bst%d", alpm.sime_target, alpm.astmax, alpm.bst)
     return s
 end
 
 Base.@kwdef struct BranchingScorecard{NFr} <: AbstractScorecard{NFr}
     perts::Vector{Vector{NFr}} = []
-    simes_pert::Vector{Rational{Int64}} = []
-
-    Rs::Vector{Vector{NFr}} = [] # time-dependent intensity function for each ensemble member 
-    Rs_jac::Vector{Matrix{NFr}} = [] # Jacobians (computed with autodiff)
-    Ss::Vector{NFr} = [] # peak intensities 
-    Ss_jac::Vector{Vector{NFr}} = []
-    simes_peak::Vector{Rational{Int64}} = []
-
-    # Leave the specific storage mechanism for the trunk up to the application. 
-    Rs_trunk::Vector{NFr} = []
-    S_trunk::Ref{NFr} = Ref(NFr(NaN))
-    sime_peak_trunk::Ref{Rational{Int64}} = Ref(0//1)
-    #function BranchingScorecard(NFr::Type{<:Real})
-    #    perts = Vector{Vector{NFr}}([])
-    #    simes_pert = Vector{Int64}([])
-    #    Rs = Vector{Vector{NFr}}([])
-    #    Rs_jac = Vector{Matrix{NFr}}([])
-    #    Ss = Vector{NFr}([])
-    #    Ss_jac = Vector{Vector{NFr}}([])
-    #    simes_peak = Vector{Rational{Int64}}([])
-    #    Rs_trunk = Vector{NFr}([])
-    #    S_trunk = 
-    #    return new{NFr}(perts, simes_pert, Rs, Rs_jac, Ss, Ss_jac, simes_peak, Rs_trunk, S_trunk, sime_peak_trunk)
-    #end
+    simes_pert::Vector{Int64} = []
+    # convenience arrays to track tree structure 
+    asts::Vector{Int64} # the list of possible ASTs to try (measured in snap intervals). Allow to be extended adaptively. 
+    idx_whorl::Vector{Int64} # which whorl each member branches from. 
+    idx_branch::Vector{Int64} # each member's seniority within its own whorl
+    qois::NamedTuple{qoinames,NTuple{Nqoi,Vector{Vector{NFr}}}} where {qoinames,Nqoi} # (quantity of interest, ensemble member, sime)
+    function BranchingScorecard(NFr::Type{<:Real}, alpm::BranchingParams)
+        qois = Dict((qn=>Vector{Vector{NFr}}([]) for qn=alpm.qoinames)...)
+        asts = [astmax]
+        idx_whorl = [1]
+        idx_branch = [1]
+        return new{NFr}(; qois)
+    end
 end
 
-function get_Nsnap_trunk(alpm::BranchingParams{NFr}) where NFr<:Real
-    return alpm.sime_target-alpm.sime_root+alpm.bst+1
-end
+get_membs_by_whorl(whorl::Int64, scrd::BranchingScorecard) = findall(==(whorl), scrd.idx_whorl)
+get_duration_trunk(alpm::BranchingParams{NFr}) where {NFr<:Real} = alpm.sime_target - alpm.sime_root + alpm.bst
+get_duration(fdic::AbstractMemberFDIC, alpm::BranchingParams{NFr}, ) where {NFr<:Real} = alpm.sime_target - get_sime_init(fdic) + alpm.bst
 
-function get_Nsnap_branch(fdic_branch::AbstractMemberFDIC, alpm::BranchingParams{NFr}, ) where NFr<:Real
-    return alpm.sime_target - get_sime_init(fdic_branch) + alpm.bst + 1
-end
-
-function initialize_ensemble(fdic_root::AbstractMemberFDIC, alpm::BranchingParams{NFr}, phpm::AbstractPhysicsParams{NFr}) where NFr<:Real
+function initialize_ensemble(fdic_root::AbstractMemberFDIC, alpm::BranchingParams{NFr}, phpm::AbstractSimulationParams{NFr}) where NFr<:Real
     # fdic_root must have an initial time at least Nsnap_asts[end] before the event. 
+    @assert get_sime_init(fdic_root) <= alpm.sime_target - alpm.astmax
     ense = Ensemble()
-    scrd = BranchingScorecard{NFr}()
-    Nsnap_trunk = get_Nsnap_trunk(alpm)
-    evolve_algo_state!(ense, scrd, fdic_root, Nsnap_trunk, nothing, alpm, phpm) 
+    scrd = BranchingScorecard{NFr}(alpm)
+    evolve_algo_state!(ense, scrd, fdic_root, alpm, phpm; parentmemb=nothing) 
     return ense, scrd
 end
 
-
-function extend_ensemble!(ense::Ensemble, scrd::BranchingScorecard{NFr}, alpm::BranchingParams{NFr}, phpm::AbstractPhysicsParams{NFr}, trajdir::String) where NFr<:Real
+function extend_ensemble!(ense::Ensemble, scrd::BranchingScorecard{NFr}, alpm::BranchingParams{NFr}, phpm::AbstractSimulationParams{NFr}) where NFr<:Real
     # Allow the application code to either replicate part of trunk, or start afresh
-    Nmemb = enssize(ense)
-    @assert Nmemb>0
-    trunk = 1 # which membr it is in the ensemble 
-    trunkEM = ense.memlist[trunk]
-    # determine which AST is next on the docket 
-    Nbranch_sofar_total = length(Graphs.outneighbors(ense.famtree, trunk))
-    i_ast = mod(Nbranch_sofar_total, length(alpm.asts)) + 1
-    i_branch_at_this_ast = div(Nbranch_sofar_total, length(alpm.asts)) + 1
-    sime_pert = alpm.sime_target - alpm.asts[i_ast] #parentEM.sime_init + parentEM.Nsnap - 1
-    #pert = phpm.pert_scale * NFr(van_der_corput(branch+1) - 1//2)
-    fdic = build_fdic_from_trunk(trunkEM.fdic, sime_pert, i_branch_at_this_ast, Nmemb, scrd, alpm, phpm, trajdir)
-    Nsnap_branch = get_Nsnap_branch(fdic, alpm)
-    evolve_algo_state!(ense, scrd, fdic, Nsnap_branch, trunk, alpm, phpm)
+    @assert enssize(ense) >0
+    fdic = build_fdic_from_trunk(ense, scrd, alpm, phpm)
+    evolve_algo_state!(ense, scrd, fdic, alpm, phpm; parentmemb=1)
 end
 
-function evolve_algo_state!(ense::Ensemble, scrd::BranchingScorecard{NFr}, fdic::AbstractMemberFDIC, Nsnap::Int64, parent::Ornt{Int64}, alpm::BranchingParams{NFr}, phpm::AbstractPhysicsParams{NFr}) where NFr<:Real
+function evolve_algo_state!(ense::Ensemble, scrd::BranchingScorecard{NFr}, fdic::AbstractMemberFDIC, alpm::BranchingParams{NFr}, phpm::AbstractSimulationParams{NFr}; parentmemb::Ornt{Int64})
     # ---------- the main computation happens here ---------
-    Rsnaps_jac,Rsnaps,S_jac,S,sime_peak = integrate_and_observe(phpm, fdic, alpm) 
+    qois = integrate_and_observe(phpm, fdic, alpm) 
     # ------------------------------------------------------
-    push!(scrd.perts, get_pert(fdic))
-    push!(scrd.Rs, Rsnaps)
-    push!(scrd.Rs_jac, Rsnaps_jac)
-    push!(scrd.Ss, S)
-    push!(scrd.Ss_jac, S_jac)
-    push!(scrd.simes_peak, sime_peak)
-    if enssize(ense) == 0
-        append!(scrd.Rs_trunk, Rsnaps)
-        scrd.S_trunk[] = S
-        scrd.sime_peak_trunk[] = sime_peak
+    for qoiname = alpm.qoinames
+        push!(scrd.qois[qoiname], qois[qoiname])
     end
-
-    add_member!(ense, EnsembleMember(fdic, get_sime_init(fdic), Nsnap); parent=parent)
+    push!(scrd.perts, get_pert(fdic))
+    push!(scrd.simes_pert, get_sime_pert(fdic))
+    ast_new = alpm.sime_target-get_sime_pert(fdic)
+    if !(ast_new in alpm.asts)
+        push!(alpm.asts, ast_new)
+    end
+    whorl = findfirst(==(ast_new), alpm.asts)
+    push!(scrd.idx_branch, 1+length(get_whorl_membs(whorl, scrd)))
+    push!(scrd.idx_whorl, whorl) 
+    add_member!(ense, EnsembleMember(fdic, get_sime_init(fdic), get_Nsnap(fdic,alpm)); parentmemb=parentmemb)
 end
 
+# -------- Common ways the next AST might be chosen --------
+function set_next_ast_uniform_capacity(asts::Vector{Int64}, scrd::BranchingScorecard{NFr}) where NFr<:Real
+    Nast = length(asts)
+    whorl_sizes = get_membs_by_whorl.(1:Nast, scrd)
+    order = sortperm(asts)
+    i_ast = order[findfirst(==(minimum(whorl_sizes)), whorl_sizes[order])]
+    return i_ast
+end
+# -----------------------------------------------------------
 # ----------- Plotting ------------
 function plot_spaghetti(
-        ense::Ensemble, scrd::BranchingScorecard{NFr}, alpm::BranchingParams{NFr};
+        ense::Ensemble, scrd::BranchingScorecard{NFr}, alpm::BranchingParams{NFr}, qoiname::Symbol;
         plotdir::String,
         label::String="",
+        tofs::Function=identity, # time as a function of sime 
     ) where NFr<:Real
-
-    t0,dtsnap,Nsnap = getfield.(Ref(ense.memlist[1].fdic), (:t_init,:dtsnap,:Nsnap))
+    sroot = alpm.sime_root 
+    starg = alpm.sime_target
+    Nsnap_trunk = get_Nsnap_trunk(alpm)
     Nmemb = Resemble.enssize(ense)
-    ts = t0 .+ (0:Nsnap-1).*dtsnap
-    ts_peak = t0 .+ (scrd.simes_peak.-alpm.sime_root).*dtsnap
-    ts_pert = [ense.memlist[memb].fdic.t_pert for memb=1:Nmemb]
+    ts_pert = tofs.(scrd.simes_pert)
     Nast = length(alpm.asts)
 
     thmax = theme_ax()
@@ -124,20 +103,18 @@ function plot_spaghetti(
     lout = fig[1,1] = GridLayout()
     ax = Axis(lout[1,1]; thmax..., xlabel=@sprintf("𝑡−%.2f", t0), title=label)
     for memb = vcat(2:Nmemb, 1) 
+        ss = get_sime_root(memb).+(0:get_Nsnap(memb)-1)
+        ts = tofs.(ss)
         linargs = (
                    memb==1 ? (;color=:black,linestyle=(:dash,:dense)) : 
                    (;color=ts_pert[memb], colorrange=extrema(ts_pert), colormap=:managua, linestyle=(:solid)) 
                   )
-        lines!(ax, ts, scrd.Rs[memb]; linargs...,)
+        lines!(ax, ts, scrd.qois[qoiname][memb]; linargs...,)
         scatter!(ax, ts_pert[memb], scrd.Ss[memb]; color=:red, marker=:star6)
     end
 
     vlines!(ax, ts_pert; linestyle=(:dash,:dense), linewidth=0.5, color=ts_pert, colormap=:managua, colorrange=extrema(ts_pert))
-
-
-
     save(joinpath(plotdir,"spaghetti.png"), fig)
 end
-# ----------- Quantitative post-analysis ---------------
 
 

@@ -1,6 +1,6 @@
 
 # ------ Type definitions -------
-abstract type AbstractPhysicsParams{NFr<:Real} end
+abstract type AbstractSimulationParams{NFr<:Real} end
 abstract type AbstractAlgoParams end # things essential to the algorithm that don't depend on the physics 
 abstract type AbstractScorecard{NFr<:Real} end  # progress of ensemble members etc 
 
@@ -8,6 +8,8 @@ abstract type AbstractScorecard{NFr<:Real} end  # progress of ensemble members e
 # ------- Functions that must be implemented -----
 function initialize_ensemble end
 function extend_ensemble! end
+function get_sime_init(::AbstractMemberFDIC) end
+function get_duration(::AbstractMemberFDIC) end
 
 function save_algo_state(ense::Ensemble, scrd::AbstractScorecard, rootdir::String)
     write_ensemble(ense, rootdir)
