@@ -1,8 +1,8 @@
 # ---------- 
 # Multiple whorls branching off of a single "trunk", in advance of a pre-chosen "target time" 
 # ----------
-function get_pert end
-function get_sime_pert end
+function get_pert(::AbstractMemberFDIC) end
+function get_sime_pert(::AbstractMemberFDIC) end
 function build_fdic_from_trunk end
 
 Base.@kwdef struct BranchingParams{NFr<:Real} <: AbstractAlgoParams
@@ -24,23 +24,23 @@ Base.@kwdef struct BranchingScorecard{NFr} <: AbstractScorecard{NFr}
     simes_pert::Vector{Int64} = []
     # convenience arrays to track tree structure 
     asts::Vector{Int64} # the list of possible ASTs to try (measured in snap intervals). Allow to be extended adaptively. 
-    idx_whorl::Vector{Int64} # which whorl each member branches from. 
-    idx_branch::Vector{Int64} # each member's seniority within its own whorl
+    whorl_of_memb::Vector{Int64} # which whorl each member branches from. 
+    branchrank_of_memb::Vector{Int64} # each member's seniority within its own whorl
     qois::NamedTuple{qoinames,NTuple{Nqoi,Vector{Vector{NFr}}}} where {qoinames,Nqoi} # (quantity of interest, ensemble member, sime)
     function BranchingScorecard(NFr::Type{<:Real}, alpm::BranchingParams)
-        qois = Dict((qn=>Vector{Vector{NFr}}([]) for qn=alpm.qoinames)...)
+        qois = (; (qn=>Vector{Vector{NFr}}([]) for qn=alpm.qoinames)...)
         asts = [astmax]
-        idx_whorl = [1]
-        idx_branch = [1]
+        whorl_of_memb = [1]
+        branchrank_of_memb = [1]
         return new{NFr}(; qois)
     end
 end
 
-get_membs_by_whorl(whorl::Int64, scrd::BranchingScorecard) = findall(==(whorl), scrd.idx_whorl)
+get_membs_by_whorl(whorl::Int64, scrd::BranchingScorecard) = findall(==(whorl), scrd.whorl_of_memb)
 get_duration_trunk(alpm::BranchingParams{NFr}) where {NFr<:Real} = alpm.sime_target - alpm.sime_root + alpm.bst
 get_duration(fdic::AbstractMemberFDIC, alpm::BranchingParams{NFr}, ) where {NFr<:Real} = alpm.sime_target - get_sime_init(fdic) + alpm.bst
 
-function initialize_ensemble(fdic_root::AbstractMemberFDIC, alpm::BranchingParams{NFr}, phpm::AbstractSimulationParams{NFr}) where NFr<:Real
+function initialize_ensemble(fdic_root::AbstractMemberFDIC, alpm::BranchingParams{NFr}, phpm::AbstractPhysicsParams{NFr}) where NFr<:Real
     # fdic_root must have an initial time at least Nsnap_asts[end] before the event. 
     @assert get_sime_init(fdic_root) <= alpm.sime_target - alpm.astmax
     ense = Ensemble()
@@ -49,14 +49,14 @@ function initialize_ensemble(fdic_root::AbstractMemberFDIC, alpm::BranchingParam
     return ense, scrd
 end
 
-function extend_ensemble!(ense::Ensemble, scrd::BranchingScorecard{NFr}, alpm::BranchingParams{NFr}, phpm::AbstractSimulationParams{NFr}) where NFr<:Real
+function extend_ensemble!(ense::Ensemble, scrd::BranchingScorecard{NFr}, alpm::BranchingParams{NFr}, phpm::AbstractPhysicsParams{NFr}) where NFr<:Real
     # Allow the application code to either replicate part of trunk, or start afresh
-    @assert enssize(ense) >0
+    @assert enssize(ense)>0
     fdic = build_fdic_from_trunk(ense, scrd, alpm, phpm)
     evolve_algo_state!(ense, scrd, fdic, alpm, phpm; parentmemb=1)
 end
 
-function evolve_algo_state!(ense::Ensemble, scrd::BranchingScorecard{NFr}, fdic::AbstractMemberFDIC, alpm::BranchingParams{NFr}, phpm::AbstractSimulationParams{NFr}; parentmemb::Ornt{Int64})
+function evolve_algo_state!(ense::Ensemble, scrd::BranchingScorecard{NFr}, fdic::AbstractMemberFDIC, alpm::BranchingParams{NFr}, phpm::AbstractPhysicsParams{NFr}; parentmemb::Ornt{Int64}) where NFr<:Real
     # ---------- the main computation happens here ---------
     qois = integrate_and_observe(phpm, fdic, alpm) 
     # ------------------------------------------------------
@@ -70,8 +70,9 @@ function evolve_algo_state!(ense::Ensemble, scrd::BranchingScorecard{NFr}, fdic:
         push!(alpm.asts, ast_new)
     end
     whorl = findfirst(==(ast_new), alpm.asts)
-    push!(scrd.idx_branch, 1+length(get_whorl_membs(whorl, scrd)))
-    push!(scrd.idx_whorl, whorl) 
+    whorl_size = sum(==(whorl), scrd.whorl_of_memb)
+    push!(scrd.branchrank_of_memb, 1+whorl_size)
+    push!(scrd.whorl_of_memb, whorl) 
     add_member!(ense, EnsembleMember(fdic, get_sime_init(fdic), get_Nsnap(fdic,alpm)); parentmemb=parentmemb)
 end
 

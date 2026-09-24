@@ -1,8 +1,6 @@
 # functions that must be implemented 
 function integrate_and_observe end
 function build_fdic_from_parent end
-function severity_from_intensity end
-function intensity_fun end
 
 Base.@kwdef struct DirectSimulationParams{NFr<:Real} <: AbstractAlgoParams
     sime_root::Int64  # sime for "snapshot time": (physical time) / (snapshot interval)
@@ -18,19 +16,18 @@ function slug(alpm::DirectSimulationParams)
 end
 
 struct DirectSimulationScorecard{NFr} <: AbstractScorecard{NFr}
-    Rs::Vector{Vector{NFr}} # observables of time ("intensity", e.g., Rain); some kind of "reduction" of the full state vector. Each column is a different observable, and each row is a different timestamp.
+    qois::NamedTuple{qoinames,NTuple{Nqoi,Vector{Vector{NFr}}}} where {qoinames,Nqoi} # (quantity of interest, ensemble member, sime)
 
-    function DirectSimulationScorecard(NFr::Type{<:Real})
-        Rs = Vector{Matrix{NFr}}([])
-        return new{NFr}(Rs)
+    function DirectSimulationScorecard(NFr::Type{<:Real}, alpm::DirectSimulationParams)
+        qois = (; (qn=>Vector{Vector{NFr}}([]) for qn=alpm.qoinames)...)
+        return new{NFr}(qois)
     end
 end
 
-
 function initialize_ensemble(fdic_root::AbstractMemberFDIC, alpm::DirectSimulationParams{NFr}, phpm::AbstractPhysicsParams{NFr}) where NFr<:Real
     ense = Ensemble()
-    scrd = DirectSimulationScorecard(NFr)
-    evolve_algo_state!(ense, scrd, fdic_root, alpm.sime_root, alpm.Nsnap_chunk[], nothing, alpm, phpm)
+    scrd = DirectSimulationScorecard(NFr, alpm)
+    evolve_algo_state!(ense, scrd, fdic_root, alpm, phpm)
     return ense, scrd
 end
 
@@ -38,19 +35,19 @@ end
 function extend_ensemble!(ense::Ensemble, scrd::DirectSimulationScorecard{NFr}, alpm::DirectSimulationParams{NFr}, phpm::AbstractPhysicsParams{NFr}, trajdir::String) where NFr<:Real
     Nmemb = Resemble.enssize(ense)
     @assert Nmemb>0
-    parent = Nmemb
-    parentEM = ense.memlist[parent]
-    sime_init = parentEM.sime_init + parentEM.Nsnap - 1
-    fdic = build_fdic_from_parent(parentEM.fdic, alpm.Nsnap_chunk[], Nmemb, alpm, phpm, trajdir)
-    evolve_algo_state!(ense, scrd, fdic, sime_init, alpm.Nsnap_chunk[], parent, alpm, phpm)
+    parentmemb = Nmemb
+    fdic_parent = ense.memlist[parentmemb].fdic
+    fdic = build_fdic_from_parent(ense, scrd, alpm, phpm)
+    @assert get_sime_init(fdic) == get_sime_init(fdic_parent) + get_duration(fdic_parent)
+    evolve_algo_state!(ense, scrd, fdic, alpm, phpm)
 end
 
-function evolve_algo_state!(ense::Ensemble, scrd::DirectSimulationScorecard{NFr}, fdic::AbstractMemberFDIC, sime_init::Int64, Nsnap::Int64, parent::Ornt{Int64}, alpm::DirectSimulationParams{NFr}, phpm::AbstractPhysicsParams{NFr}) where NFr<:Real
+function evolve_algo_state!(ense::Ensemble, scrd::DirectSimulationScorecard{NFr}, fdic::AbstractMemberFDIC, alpm::DirectSimulationParams, phpm::AbstractPhysicsParams; parentmemb::Ornt{Int64}) where NFr<:Real
     # ---------- the main computation happens here ---------
-    Rsnaps = integrate_and_observe(phpm, fdic) 
+    qois = integrate_and_observe(phpm, fdic, alpm) 
     # ------------------------------------------------------
     push!(scrd.Rs, Rsnaps)
-    add_member!(ense, EnsembleMember(fdic, sime_init, Nsnap); parent=parent)
+    add_member!(ense, EnsembleMember(fdic, sime_init, Nsnap); parentmemb)
 end
 
 # ----------- Post-analysis methods --------------
