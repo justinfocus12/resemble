@@ -73,7 +73,7 @@ function evolve_algo_state!(ense::Ensemble, scrd::BranchingScorecard{NFr}, fdic:
     whorl_size = sum(==(whorl), scrd.whorl_of_memb)
     push!(scrd.branchrank_of_memb, 1+whorl_size)
     push!(scrd.whorl_of_memb, whorl) 
-    add_member!(ense, EnsembleMember(fdic, get_sime_init(fdic), get_Nsnap(fdic,alpm)); parentmemb=parentmemb)
+    add_member!(ense, EnsembleMember(fdic, get_sime_init(fdic), get_duration(fdic,alpm)); parentmemb)
 end
 
 # -------- Common ways the next AST might be chosen --------

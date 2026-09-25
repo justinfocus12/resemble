@@ -1,11 +1,12 @@
 # functions that must be implemented 
 function integrate_and_observe end
-function build_fdic_from_parent end
+function build_fdic_from_parent(ense, scrd, alpm, phpm) end
 
 Base.@kwdef struct DirectSimulationParams{NFr<:Real} <: AbstractAlgoParams
     sime_root::Int64  # sime for "snapshot time": (physical time) / (snapshot interval)
-    Nsnap_chunk::Ref{Int64} # 
+    duration_chunk::Ref{Int64} # 
     Nchunk::Ref{Int64} # we might want to extend the number of whorls / trunk segments 
+    qoinames::NTuple{Nqoi,Symbol} where Nqoi
 end
 function fullsize(alpm::DirectSimulationParams)
     return alpm.Nchunk[]
@@ -46,8 +47,10 @@ function evolve_algo_state!(ense::Ensemble, scrd::DirectSimulationScorecard{NFr}
     # ---------- the main computation happens here ---------
     qois = integrate_and_observe(phpm, fdic, alpm) 
     # ------------------------------------------------------
-    push!(scrd.Rs, Rsnaps)
-    add_member!(ense, EnsembleMember(fdic, sime_init, Nsnap); parentmemb)
+    for qoiname = alpm.qoinames
+        push!(scrd.qois[qoiname], qois[qoiname])
+    end
+    add_member!(ense, EnsembleMember(fdic, get_sime_init(fdic), get_duration(fdic)); parentmemb)
 end
 
 # ----------- Post-analysis methods --------------
