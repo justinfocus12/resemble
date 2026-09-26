@@ -8,9 +8,6 @@ Base.@kwdef struct DirectSimulationParams{NFr<:Real} <: AbstractAlgoParams
     Nchunk::Ref{Int64} # we might want to extend the number of whorls / trunk segments 
     qoinames::NTuple{Nqoi,Symbol} where Nqoi
 end
-function fullsize(alpm::DirectSimulationParams)
-    return alpm.Nchunk[]
-end
 function slug(alpm::DirectSimulationParams)
     s = @sprintf("DirectSimulation")
     return s

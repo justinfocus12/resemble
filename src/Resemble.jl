@@ -19,7 +19,7 @@ include("StatisticalEstimation.jl")
 
 #Algorithm implementations 
 include("DirectSimulation.jl")
-include("Branching.jl")
+#include("Branching.jl")
 #include("PeriodicBranching.jl")
 
 export 
