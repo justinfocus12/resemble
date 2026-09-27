@@ -25,7 +25,7 @@ end
 function initialize_ensemble(fdic_root::AbstractMemberFDIC, alpm::DirectSimulationParams{NFr}, phpm::AbstractPhysicsParams{NFr}) where NFr<:Real
     ense = Ensemble()
     scrd = DirectSimulationScorecard(NFr, alpm)
-    evolve_algo_state!(ense, scrd, fdic_root, alpm, phpm)
+    evolve_algo_state!(ense, scrd, fdic_root, alpm, phpm; parentmemb=nothing)
     return ense, scrd
 end
 
@@ -37,7 +37,7 @@ function extend_ensemble!(ense::Ensemble, scrd::DirectSimulationScorecard{NFr}, 
     fdic_parent = ense.memlist[parentmemb].fdic
     fdic = build_fdic_from_parent(ense, scrd, alpm, phpm)
     @assert get_sime_init(fdic) == get_sime_init(fdic_parent) + get_duration(fdic_parent)
-    evolve_algo_state!(ense, scrd, fdic, alpm, phpm)
+    evolve_algo_state!(ense, scrd, fdic, alpm, phpm; parentmemb)
 end
 
 function evolve_algo_state!(ense::Ensemble, scrd::DirectSimulationScorecard{NFr}, fdic::AbstractMemberFDIC, alpm::DirectSimulationParams, phpm::AbstractPhysicsParams; parentmemb::Ornt{Int64}) where NFr<:Real
@@ -117,18 +117,18 @@ function catclip(U1::Array{NF,ndim}, U2::Array{NF,ndim}; dim::Ornt{Int64}=nothin
     return cat(U1, selectdim(U2, dim, 2:size(U2,dim)); dims=dim)
 end
 
-function load_intensities(ense::Ensemble, scrd::DirectSimulationScorecard)
-    return reduce(vcatclip, scrd.Rs)
+function load_qoi(ense::Ensemble, scrd::DirectSimulationScorecard{NFr}, qoiname::Symbol) where NFr<:Real
+    return reduce(vcatclip, scrd.qois[qoiname])
 end
 
-function load_observable_scalar(ense::Ensemble; load_observable_fun::Function,)
+function load_qoi_adhoc_scalar(ense::Ensemble; load_observable_fun::Function,)
     obsmemb(memb) = load_observable_fun(ense.memlist[memb].fdic)
     return reduce(vcatclip, obsmemb.(1:enssize(ense)))
 end
 
-function load_observable_tensor(ense::Ensemble; load_observable_fun::Function, dim=nothing)
+function load_qoi_adhoc_tensor(ense::Ensemble; load_observable_fun::Function, dim=nothing)
     obsmemb(memb) = load_observable_fun(ense.memlist[memb].fdic)
-    catfun = (o1,o2) -> catclip(o1, o2; dim)
+    catfun = (q1,q2) -> catclip(q1, q2; dim)
     return reduce(catfun, obsmemb.(1:enssize(ense)))
 end
 
