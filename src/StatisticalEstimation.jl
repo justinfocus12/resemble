@@ -25,6 +25,17 @@ function CCDF_empirical(xs::AbstractVector{NFr}, weights::AbstractVector{NFr}) w
     return CCDF(return_levels,excprobs)
 end
 
+function CCDF_empirical(xs::AbstractVector{NFr}, Nbin::Int64) where NFr<:Real
+    xmin,xmax = extrema(xs)
+    xpad = (xmax-xmin)/Nbin * 0.05
+    levels = collect(range(xmin-xpad, xmax+xpad; length=Nbin+1))
+    excprobs = mean(xs .> levels'; dims=1)[1,:]
+    return CCDF{NFr}(levels,excprobs)
+end
+
+function pdf_from_ccdf(ccdf::CCDF{NFr}) where NFr<:Real
+    return -diff(ccdf.excprobs)./diff(ccdf.levels)
+end
 
 
 function return_period_from_exceedance_probability(exc_prob::Real, time_horizon::Real)

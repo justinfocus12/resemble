@@ -25,6 +25,7 @@ include("DirectSimulation.jl")
 export 
     # types
     Ornt,
+    mapnt,
     EnsembleMember,
     Ensemble,
     AbstractMemberFDIC,

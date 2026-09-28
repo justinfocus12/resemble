@@ -5,6 +5,10 @@ import QuasiMonteCarlo as QMC
 # ----------- Type tricks -------------
 const Ornt{T}=Union{T,Nothing}
 
+function mapnt(func::Function, nt::NamedTuple{Ks,T}) where {Ks,T}
+    return (; (K=>func(nt[K]) for K=Ks)...)
+end
+
 # ------ Statistics and probability --------
 function nanmax(xs::AbstractArray)
     return maximum(filter(!isnan, xs))

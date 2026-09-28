@@ -120,6 +120,13 @@ end
 function load_qoi(ense::Ensemble, scrd::DirectSimulationScorecard{NFr}, qoiname::Symbol) where NFr<:Real
     return reduce(vcatclip, scrd.qois[qoiname])
 end
+function load_qois(ense::Ensemble, scrd::DirectSimulationScorecard{NFr}) where NFr<:Real
+    return (; (qoiname=>load_qoi(ense,scrd,qoiname) for qoiname=keys(scrd.qois))...)
+end
+
+function load_sime(ense::Ensemble)
+    return collect(range(get_sime_init(ense.memlist[1].fdic), get_sime_init(ense.memlist[end].fdic)+get_duration(ense.memlist[end].fdic); step=1))
+end
 
 function load_qoi_adhoc_scalar(ense::Ensemble; load_observable_fun::Function,)
     obsmemb(memb) = load_observable_fun(ense.memlist[memb].fdic)
