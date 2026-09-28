@@ -8,6 +8,7 @@ abstract type AbstractScorecard{NFr<:Real} end  # progress of ensemble members e
 # ------- Functions that must be implemented -----
 function initialize_ensemble end
 function extend_ensemble! end
+function integrate_and_observe end
 function get_sime_init(::AbstractMemberFDIC) end
 function get_duration(::AbstractMemberFDIC) end
 

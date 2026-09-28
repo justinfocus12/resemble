@@ -1,6 +1,4 @@
-# functions that must be implemented 
-function integrate_and_observe end
-function build_fdic_from_parent(ense, scrd, alpm, phpm) end
+function build_fdic_from_parent(ense, scrd, phpm, alpm) end
 
 Base.@kwdef struct DirectSimulationParams{NFr<:Real} <: AbstractAlgoParams
     sime_root::Int64  # sime for "snapshot time": (physical time) / (snapshot interval)
@@ -16,15 +14,15 @@ end
 struct DirectSimulationScorecard{NFr} <: AbstractScorecard{NFr}
     qois::NamedTuple{qoinames,NTuple{Nqoi,Vector{Vector{NFr}}}} where {qoinames,Nqoi} # (quantity of interest, ensemble member, sime)
 
-    function DirectSimulationScorecard(NFr::Type{<:Real}, alpm::DirectSimulationParams)
+    function DirectSimulationScorecard(alpm::DirectSimulationParams{NFr}) where NFr<:Real
         qois = (; (qn=>Vector{Vector{NFr}}([]) for qn=alpm.qoinames)...)
-        return new{NFr}(qois)
+        return new{NFr}(qois=qois)
     end
 end
 
 function initialize_ensemble(fdic_root::AbstractMemberFDIC, alpm::DirectSimulationParams{NFr}, phpm::AbstractPhysicsParams{NFr}) where NFr<:Real
     ense = Ensemble()
-    scrd = DirectSimulationScorecard(NFr, alpm)
+    scrd = DirectSimulationScorecard(alpm)
     evolve_algo_state!(ense, scrd, fdic_root, alpm, phpm; parentmemb=nothing)
     return ense, scrd
 end
@@ -35,14 +33,14 @@ function extend_ensemble!(ense::Ensemble, scrd::DirectSimulationScorecard{NFr}, 
     @assert Nmemb>0
     parentmemb = Nmemb
     fdic_parent = ense.memlist[parentmemb].fdic
-    fdic = build_fdic_from_parent(ense, scrd, alpm, phpm)
+    fdic = build_fdic_from_parent(ense, scrd, phpm, alpm)
     @assert get_sime_init(fdic) == get_sime_init(fdic_parent) + get_duration(fdic_parent)
     evolve_algo_state!(ense, scrd, fdic, alpm, phpm; parentmemb)
 end
 
 function evolve_algo_state!(ense::Ensemble, scrd::DirectSimulationScorecard{NFr}, fdic::AbstractMemberFDIC, alpm::DirectSimulationParams, phpm::AbstractPhysicsParams; parentmemb::Ornt{Int64}) where NFr<:Real
     # ---------- the main computation happens here ---------
-    qois = integrate_and_observe(phpm, fdic, alpm) 
+    qois = integrate_and_observe(fdic, phpm, alpm) 
     # ------------------------------------------------------
     for qoiname = alpm.qoinames
         push!(scrd.qois[qoiname], qois[qoiname])
