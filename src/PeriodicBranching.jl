@@ -1,3 +1,4 @@
+function whorl_of_fdic(fdic::AbstractMemberFDIC, alpm::PeriodicBranchingParams) end
 
 Base.@kwdef struct PeriodicBranchingParams{NFr<:Real} <: AbstractAlgoParams
     sime_root::Int64  # sime for "snapshot time": (physical time) / (snapshot interval)

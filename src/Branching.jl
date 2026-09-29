@@ -10,7 +10,7 @@ Base.@kwdef struct BranchingParams{NFr<:Real} <: AbstractAlgoParams
     qoinames::NTuple{Nqoi,Symbol} where Nqoi
 end
 function check(alpm::BranchingParams{NFr}) where NFr<:Real
-     @assert alpm.sime_root <= alpm.sime_target - alpmastmax
+     @assert alpm.sime_root <= alpm.sime_target - alpm.astmax
      return alpm
 end
 
@@ -63,13 +63,13 @@ function evolve_algo_state!(ense::Ensemble, scrd::BranchingScorecard{NFr}, fdic:
     push!(scrd.perts, get_pert(fdic))
     push!(scrd.simes_pert, get_sime_pert(fdic))
     ast_new = alpm.sime_target-get_sime_pert(fdic)
-    if !(ast_new in alpm.asts)
-        push!(alpm.asts, ast_new)
+    if !(ast_new in scrd.asts)
+        push!(scrd.asts, ast_new)
     end
-    whorl = findfirst(==(ast_new), alpm.asts)
-    whorl_size = sum(==(whorl), scrd.whorl_by_memb)
-    push!(scrd.branchrank_by_memb, 1+whorl_size)
+    whorl = findfirst(==(ast_new), scrd.asts)
     push!(scrd.whorl_by_memb, whorl) 
+    whorl_size = sum(==(whorl), scrd.whorl_by_memb)
+    push!(scrd.branchrank_by_memb, whorl_size)
     add_member!(ense, EnsembleMember(fdic, get_sime_init(fdic), get_duration(fdic,alpm)); parentmemb)
 end
 
@@ -94,7 +94,7 @@ function plot_spaghetti(
     Nsnap_trunk = get_Nsnap_trunk(alpm)
     Nmemb = Resemble.enssize(ense)
     ts_pert = tofs.(scrd.simes_pert)
-    Nast = length(alpm.asts)
+    Nast = length(scrd.asts)
 
     thmax = theme_ax()
     fig = Figure(size=(600,240))
