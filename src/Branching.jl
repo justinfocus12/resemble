@@ -19,7 +19,7 @@ function slug(alpm::BranchingParams)
     return s
 end
 
-Base.@kwdef struct BranchingScorecard{NFr} <: AbstractScorecard{NFr}
+Base.@kwdef struct BranchingScorecard{NFr<:Real} <: AbstractScorecard{NFr}
     perts::Vector{Vector{NFr}} = []
     simes_pert::Vector{Int64} = []
     # convenience arrays to track tree structure 
@@ -27,10 +27,10 @@ Base.@kwdef struct BranchingScorecard{NFr} <: AbstractScorecard{NFr}
     whorl_by_memb::Vector{Int64} = [] # which whorl each member branches from. 
     branchrank_by_memb::Vector{Int64} = [] # each member's seniority within its own whorl
     qois::NamedTuple{qoinames,NTuple{Nqoi,Vector{Vector{NFr}}}} where {qoinames,Nqoi} # (quantity of interest, ensemble member, sime)
-    function BranchingScorecard(alpm::BranchingParams{NFr}) where NFr<:Real
-        qois = (; (qn=>Vector{Vector{NFr}}([]) for qn=alpm.qoinames)...)
-        return new{NFr}(; qois)
-    end
+end
+function BranchingScorecard(alpm::BranchingParams{NFr}) where NFr<:Real
+    qois = (; (qn=>Vector{Vector{NFr}}([]) for qn=alpm.qoinames)...)
+    return BranchingScorecard{NFr}(; qois)
 end
 
 get_membs_by_whorl(whorl::Int64, scrd::BranchingScorecard) = findall(==(whorl), scrd.whorl_by_memb)
@@ -41,7 +41,7 @@ function initialize_ensemble(fdic_root::AbstractMemberFDIC, alpm::BranchingParam
     # fdic_root must have an initial time at least Nsnap_asts[end] before the event. 
     @assert get_sime_init(fdic_root) <= alpm.sime_target - alpm.astmax
     ense = Ensemble()
-    scrd = BranchingScorecard{NFr}(alpm)
+    scrd = BranchingScorecard(alpm)
     evolve_algo_state!(ense, scrd, fdic_root, alpm, phpm; parentmemb=nothing) 
     return ense, scrd
 end
