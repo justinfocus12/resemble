@@ -6,12 +6,18 @@ Base.@kwdef struct BranchingParams{NFr<:Real} <: AbstractAlgoParams
     sime_root::Int64 # when the "trunk" begins, which must be <= sime_target - astmax. GCMs will likely launch from a common restart placed at sime_root. 
     sime_target::Int64 # e.g., timing of the peak of the DS
     astmax::Int64 # Longest possible advance split time  (measured in snaps), which might determine when to seed restarts 
+    asts::Vector{Int64}
+    whorlcaps::Vector{Int64}
     bst::Int64 # how long after the target sime to run  (measured in snaps) 
     qoinames::NTuple{Nqoi,Symbol} where Nqoi
 end
 function check(alpm::BranchingParams{NFr}) where NFr<:Real
      @assert alpm.sime_root <= alpm.sime_target - alpm.astmax
+     @assert maximum(alpm.asts) == alpm.astmax
      return alpm
+end
+function fullsize(alpm::BranchingParams{NFr}) where NFr<:Real
+    return 1 + sum(alpm.whorlcaps)
 end
 
 function slug(alpm::BranchingParams)
@@ -23,7 +29,6 @@ Base.@kwdef struct BranchingScorecard{NFr<:Real} <: AbstractScorecard{NFr}
     perts::Vector{Vector{NFr}} = []
     simes_pert::Vector{Int64} = []
     # convenience arrays to track tree structure 
-    asts::Vector{Int64} = [] # the list of possible ASTs to try (measured in snap intervals). Allow to be extended adaptively. 
     whorl_by_memb::Vector{Int64} = [] # which whorl each member branches from. 
     branchrank_by_memb::Vector{Int64} = [] # each member's seniority within its own whorl
     qois::NamedTuple{qoinames,NTuple{Nqoi,Vector{Vector{NFr}}}} where {qoinames,Nqoi} # (quantity of interest, ensemble member, sime)
@@ -39,7 +44,7 @@ get_duration(fdic::AbstractMemberFDIC, alpm::BranchingParams{NFr}, ) where {NFr<
 
 function initialize_ensemble(fdic_root::AbstractMemberFDIC, alpm::BranchingParams{NFr}, phpm::AbstractPhysicsParams{NFr}) where NFr<:Real
     # fdic_root must have an initial time at least Nsnap_asts[end] before the event. 
-    @assert get_sime_init(fdic_root) <= alpm.sime_target - alpm.astmax
+    @assert get_sime_init(fdic_root) == alpm.sime_target - alpm.astmax
     ense = Ensemble()
     scrd = BranchingScorecard(alpm)
     evolve_algo_state!(ense, scrd, fdic_root, alpm, phpm; parentmemb=nothing) 
@@ -63,10 +68,7 @@ function evolve_algo_state!(ense::Ensemble, scrd::BranchingScorecard{NFr}, fdic:
     push!(scrd.perts, get_pert(fdic))
     push!(scrd.simes_pert, get_sime_pert(fdic))
     ast_new = alpm.sime_target-get_sime_pert(fdic)
-    if !(ast_new in scrd.asts)
-        push!(scrd.asts, ast_new)
-    end
-    whorl = findfirst(==(ast_new), scrd.asts)
+    whorl = findfirst(==(ast_new), alpm.asts)
     push!(scrd.whorl_by_memb, whorl) 
     whorl_size = sum(==(whorl), scrd.whorl_by_memb)
     push!(scrd.branchrank_by_memb, whorl_size)
@@ -82,7 +84,14 @@ function set_next_ast_uniform_capacity(asts::Vector{Int64}, scrd::BranchingScore
     return i_ast
 end
 # -----------------------------------------------------------
-# ----------- Plotting ------------
+# ----------- Post-analysis ------------
+function load_sime(memb::Int64, ense::Ensemble, scrd::BranchingScorecard{NFr}) where NFr<:Real
+    return collect(range(
+                         get_sime_init(ense.memlist[memb].fdic), 
+                         get_sime_init(ense.memlist[memb].fdic)+get_duration(ense.memlist[memb].fdic); 
+                         step=1)
+                  )
+end
 function plot_spaghetti(
         ense::Ensemble, scrd::BranchingScorecard{NFr}, alpm::BranchingParams{NFr}, qoiname::Symbol;
         plotdir::String,
@@ -94,7 +103,7 @@ function plot_spaghetti(
     Nsnap_trunk = get_Nsnap_trunk(alpm)
     Nmemb = Resemble.enssize(ense)
     ts_pert = tofs.(scrd.simes_pert)
-    Nast = length(scrd.asts)
+    Nast = length(alpm.asts)
 
     thmax = theme_ax()
     fig = Figure(size=(600,240))
