@@ -50,13 +50,10 @@ end
 
 # ----------- Post-analysis methods --------------
 
-function estimate_probability_blockmax(ense::Ensemble, scrd::DirectSimulationScorecard{NFr}, alpm::DirectSimulationParams{NFr}, block_length::Int64) where NFr<:Real
-    Nmemb = enssize(ense)
-    Rsnaps = vcat(scrd.Rs[1][1], reduce(vcat, map(Rs->Rs[2:end], scrd.Rs)))
-    ssnaps = ense.memlist[1].sime_init .+ (0:length(Rsnaps))
+function estimate_probability_blockmax(qoisnaps::Vector{NFr}, block_length::Int64) where NFr<:Real
 
-    Nblocks = div(length(Rsnaps), block_length)
-    block_maxima = maximum(reshape(Rsnaps[1:(Nblocks*block_length)], (block_length,Nblocks)); dims=1)[1,:]
+    Nblocks = div(length(qoisnaps), block_length)
+    block_maxima = maximum(reshape(qoisnaps[1:(Nblocks*block_length)], (block_length,Nblocks)); dims=1)[1,:]
 
 
 
@@ -78,29 +75,37 @@ function plot_return_curves(ense::Ensemble, scrd::DirectSimulationScorecard{NFr}
         plotdir::String, 
         dtsnap::Rational{Int64}, 
         block_lengths::Vector{Int64},
-        threshold_ccdf_levels::Vector{NFr}
+        qoinames::Vector{Symbol},
     ) where NFr<:Real
-    rlevss,probss,rperss,probss_gev,rperss_gev = ntuple(_->Vector{Vector{NFr}}([]), 5)
-    for block_length = block_lengths
-        rlevs,probs,rpers,probs_gev,rpers_gev = estimate_probability_blockmax(ense, scrd, alpm, block_length)
-        push!(rlevss,rlevs)
-        push!(probss,probs)
-        push!(rperss,rpers)
-        push!(probss_gev,probs_gev)
-        push!(rperss_gev,rpers_gev)
+    for qoiname = qoinames
+        qoisnaps = load_qoi(ense, scrd, qoiname)
+        rlevss,probss,rperss,probss_gev,rperss_gev = ntuple(_->Vector{Vector{NFr}}([]), 5)
+        for block_length = block_lengths
+            rlevs,probs,rpers,probs_gev,rpers_gev = estimate_probability_blockmax(qoisnaps, block_length)
+            @infiltrate length(rpers) != length(rlevs) 
+            push!(rlevss,rlevs)
+            push!(probss,probs)
+            push!(rperss,rpers)
+            push!(probss_gev,probs_gev)
+            push!(rperss_gev,rpers_gev)
+        end
+        thmax = theme_ax()
+        fig = Figure(size=(500,200))
+        lout = fig[1,1] = GridLayout()
+        ax = Axis(lout[1,1]; thmax..., xlabel="Return period", ylabel="Return level", xscale=log10)
+        for (ibl,block_length) in enumerate(block_lengths)
+            try
+                scatter!(ax, rperss[ibl].*dtsnap, rlevss[ibl]; marker=:circle, markersize=5, color=ibl, colormap=:hawaii, colorrange=(1,length(block_lengths)), label=@sprintf("%.1f",dtsnap*block_length))
+            catch err
+                @infiltrate
+            end
+            lines!(ax, rperss_gev[ibl].*dtsnap, rlevss[ibl]; color=ibl, colormap=:hawaii, colorrange=(1,length(block_lengths)))
+        end
+        thmleg = theme_legend()
+        leg = Legend(lout[1,2], ax, "Block lengths"; thmleg..., )
+        colsize!(lout, 1, Relative(4/5))
+        save(joinpath(plotdir,"return_curves_$(qoiname).png"), fig)
     end
-    thmax = theme_ax()
-    fig = Figure(size=(500,200))
-    lout = fig[1,1] = GridLayout()
-    ax = Axis(lout[1,1]; thmax..., xlabel="Return period", ylabel="Return level", xscale=log10)
-    for (ibl,block_length) in enumerate(block_lengths)
-        scatter!(ax, rperss[ibl].*dtsnap, rlevss[ibl]; marker=:circle, markersize=5, color=ibl, colormap=:hawaii, colorrange=(1,length(block_lengths)), label=@sprintf("%.1f",dtsnap*block_length))
-        lines!(ax, rperss_gev[ibl].*dtsnap, rlevss[ibl]; color=ibl, colormap=:hawaii, colorrange=(1,length(block_lengths)))
-    end
-    thmleg = theme_legend()
-    leg = Legend(lout[1,2], ax, "Block lengths"; thmleg..., )
-    colsize!(lout, 1, Relative(4/5))
-    save(joinpath(plotdir,"return_curves.png"), fig)
 end
 
 function vcatclip(R1::Vector{NF}, R2::Vector{NF}) where NF<:Number

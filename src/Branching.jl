@@ -31,10 +31,10 @@ Base.@kwdef struct BranchingScorecard{NFr<:Real} <: AbstractScorecard{NFr}
     # convenience arrays to track tree structure 
     whorl_by_memb::Vector{Int64} = [] # which whorl each member branches from. 
     branchrank_by_memb::Vector{Int64} = [] # each member's seniority within its own whorl
-    qois::NamedTuple{qoinames,NTuple{Nqoi,Vector{Vector{NFr}}}} where {qoinames,Nqoi} # (quantity of interest, ensemble member, sime)
+    qois::NamedTuple{qoinames,NTuple{Nqoi,Vector{Array{NFr}}}} where {qoinames,Nqoi} # (quantity of interest, ensemble member, sime)
 end
 function BranchingScorecard(alpm::BranchingParams{NFr}) where NFr<:Real
-    qois = (; (qn=>Vector{Vector{NFr}}([]) for qn=alpm.qoinames)...)
+    qois = (; (qn=>Vector{Array{NFr}}([]) for qn=alpm.qoinames)...)
     return BranchingScorecard{NFr}(; qois)
 end
 

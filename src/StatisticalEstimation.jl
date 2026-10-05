@@ -4,16 +4,32 @@ struct CCDF{NFr<:Real}
     excprobs::Vector{NFr}
 end
 
-function CCDF_empirical(xs::AbstractVector{NFr}) where NFr<:Real
+function CCDF_empirical(
+        xs::AbstractVector{NFr}
+        ; 
+        xlo::Ornt{NFr}=nothing, xhi::Ornt{NFr}=nothing,
+        Nbin::Ornt{Int64}=nothing,
+    ) where NFr<:Real
     N = length(xs)
-    if maximum(xs) - minimum(xs) < 10*eps(NFr)
-        return CCDF(mean(xs) .+ 5*eps(NFr).*(-1,0,1), NFr[1.0,0.5,0.0])
-    end
     order = sortperm(xs)
-    rank = sortperm(order)
-    return_levels = unique(xs[order])
-    excprobs = (range(N, 1; step=-1) .- 1//2)./N .|> NFr
-    return CCDF(return_levels,excprobs)
+    xso = xs[order]
+    xsou = unique(xs[order])
+    Nsou = length(xsou)
+    if isnothing(xlo); xlo = xsou[1]-5*eps(NFr); end
+    if isnothing(xhi); xhi = xsou[Nsou]+5*eps(NFr); end
+    if isnothing(Nbin)
+        levels = vcat(xlo, (xsou[1:max(1,Nsou-1)].+xsou[min(Nsou,2):Nsou])./2, xhi)
+    else
+        levels = collect(range(xlo, xhi; length=Nbin))
+    end
+    Nlev = length(levels)
+    excprobs = zeros(NFr, Nlev)
+    Nxgt = N
+    for ilev = 1:Nlev
+        Nxgt -= searchsortedfirst(xso[N-Nxgt+1:N], levels[ilev])-1
+        excprobs[ilev] = Nxgt/N
+    end
+    return CCDF(levels,excprobs)
 end
 
 function CCDF_empirical(xs::AbstractVector{NFr}, weights::AbstractVector{NFr}) where NFr<:Real
