@@ -17,7 +17,7 @@ Base.@kwdef struct DirectSimulationScorecard{NFr<:Real} <: AbstractScorecard{NFr
 end
 function DirectSimulationScorecard(alpm::DirectSimulationParams{NFr}) where NFr<:Real
     qois = (; (qn=>Vector{Vector{NFr}}([]) for qn=alpm.qoinames)...)
-    return DirectSmulationScorecard{NFr}(qois=qois)
+    return DirectSimulationScorecard{NFr}(qois=qois)
 end
 
 function initialize_ensemble(fdic_root::AbstractMemberFDIC, alpm::DirectSimulationParams{NFr}, phpm::AbstractPhysicsParams{NFr}) where NFr<:Real

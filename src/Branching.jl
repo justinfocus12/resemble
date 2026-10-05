@@ -85,13 +85,6 @@ function set_next_ast_uniform_capacity(asts::Vector{Int64}, scrd::BranchingScore
 end
 # -----------------------------------------------------------
 # ----------- Post-analysis ------------
-function load_sime(memb::Int64, ense::Ensemble, scrd::BranchingScorecard{NFr}) where NFr<:Real
-    return collect(range(
-                         get_sime_init(ense.memlist[memb].fdic), 
-                         get_sime_init(ense.memlist[memb].fdic)+get_duration(ense.memlist[memb].fdic); 
-                         step=1)
-                  )
-end
 function plot_spaghetti(
         ense::Ensemble, scrd::BranchingScorecard{NFr}, alpm::BranchingParams{NFr}, qoiname::Symbol;
         plotdir::String,

@@ -33,6 +33,14 @@ function write_scorecard(scrd::AbstractScorecard, rootdir::String)
     end
 end
 
+function load_sime(memb::Int64, ense::Ensemble)
+    return collect(range(
+                         get_sime_init(ense.memlist[memb].fdic), 
+                         get_sime_init(ense.memlist[memb].fdic)+get_duration(ense.memlist[memb].fdic); 
+                         step=1)
+                  )
+end
+
 
 
 
