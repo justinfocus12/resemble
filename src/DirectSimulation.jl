@@ -73,7 +73,8 @@ function estimate_probability_blockmax(qoisnaps::Vector{NFr}, block_length::Int6
     # fit with GPD
     i_lev_thresh = searchsortedfirst(probs_emp, 1/10; rev=true)
     loc_gpd = levels[i_lev_thresh] 
-    gpmodel = Ext.gpfit(filter(>(0), block_maxima.-loc_gpd))
+    qoispeak,itspeak = Resemble.find_peaks_over_threshold(qoisnaps,loc_gpd,block_length)
+    gpmodel = Ext.gpfit(qoispeak .- loc_gpd)
     scale_gpd = Ext.scale(gpmodel)[]
     shape_gpd = Ext.shape(gpmodel)[]
     probs_gpd = deepcopy(probs_emp)
@@ -133,13 +134,13 @@ function compute_plot_return_curves(
             lines!(ax_gev, rpers_gev[ibl][idx_gev].*dtsnap, levels[ibl][idx_gev]; color=ibl, colormap=:hawaii, colorrange=(1,length(block_lengths)), label=@sprintf("%.1f, (%.0E,%.0E,%+.0E)",dtsnap*block_length, loc_gev[ibl], scale_gev[ibl], shape_gev[ibl]))
             # GPD plot
             scatter!(ax_gpd, rpers_emp[ibl][idx].*dtsnap, levels[ibl][idx]; marker=:circle, markersize=5, color=ibl, colormap=:hawaii, colorrange=(1,length(block_lengths)))
-            lines!(ax_gpd, rpers_gpd[ibl][idx_gpd].*dtsnap, levels[ibl][idx_gpd]; color=ibl, colormap=:hawaii, colorrange=(1,length(block_lengths)), label=@sprintf("%.1f, (%.0E,%.0E,%+.0E)",dtsnap*block_length, loc_gpd[ibl], scale_gpd[ibl], shape_gpd[ibl]))
+            lines!(ax_gpd, rpers_gpd[ibl][idx_gpd].*dtsnap, levels[ibl][idx_gpd]; color=ibl, colormap=:hawaii, colorrange=(1,length(block_lengths)), label=@sprintf("(%.0E,%.0E,%+.0E)", loc_gpd[ibl], scale_gpd[ibl], shape_gpd[ibl]))
             hlines!(ax_gpd, loc_gpd[ibl]; color=:black, linestyle=(:dash,:dense))
             #
         end
         thmleg = theme_legend()
-        leg1 = Legend(lout[1,2], ax_gev, "𝐵, GEV(μ,σ,ξ)"; thmleg..., framevisible=true)
-        leg2 = Legend(lout[2,2], ax_gpd, "𝐵, GPD(μ,σ,ξ)"; thmleg..., framevisible=true)
+        leg1 = Legend(lout[1,2], ax_gev, "block size, GEV(μ,σ,ξ)"; thmleg..., framevisible=true)
+        leg2 = Legend(lout[2,2], ax_gpd, "GPD(μ,σ,ξ)"; thmleg..., framevisible=true)
         colsize!(lout, 1, Relative(3/5))
         rowgap!(lout,1,0)
         colgap!(lout,1,0)

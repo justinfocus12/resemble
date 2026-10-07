@@ -60,3 +60,35 @@ end
 function return_period_from_exceedance_probability(exc_prob::Real, time_horizon::Real)
     return -time_horizon / log(1 - exc_prob)
 end
+
+function find_peaks_over_threshold(xs::Vector{NFr}, u::NFr, mingap::Int64) where NFr<:Real
+    ivbegs = Int64[] # start of valleys
+    ivends = Int64[] # ends of valleys
+
+    N = length(xs)
+    
+    ivbeg = 0
+    ivend = 0
+    while ivend < N
+        ivbeg = ivend + something(findfirst(<=(u), @view(xs[ivend+1:N])), N-ivend)
+        ivend = ivbeg + something(findfirst(>(u), @view(xs[ivbeg+1:N])), N-ivbeg)
+        if ivbeg + mingap <= ivend <= N
+            push!(ivbegs, ivbeg)
+            push!(ivends, ivend)
+        end
+    end
+
+    Npeak = length(ivbegs)-1
+
+    xspeak = zeros(NFr, Npeak)
+    itspeak = zeros(Int64, Npeak)
+    for ipeak = 1:Npeak
+        itspeak[ipeak] = ivends[ipeak]-1 + argmax(xs[ivends[ipeak]:ivbegs[ipeak+1]-1])
+        xspeak[ipeak] = xs[itspeak[ipeak]]
+    end
+
+    return xspeak,itspeak
+end
+
+
+
