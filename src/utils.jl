@@ -9,6 +9,19 @@ function mapnt(func::Function, nt::NamedTuple{Ks,T}) where {Ks,T}
     return (; (K=>func(nt[K]) for K=Ks)...)
 end
 
+function unzipnt(v) # v is a homogeneous NamedTuple 
+    return (; (
+               K=>collect(
+                          map(
+                              ibl->v[ibl][K], 
+                              1:length(v)
+                             )
+                         ) 
+               for K=keys(v[1])
+              )...
+           )
+end
+
 # ------ Statistics and probability --------
 function nanmax(xs::AbstractArray)
     return maximum(filter(!isnan, xs))

@@ -54,58 +54,99 @@ function estimate_probability_blockmax(qoisnaps::Vector{NFr}, block_length::Int6
 
     Nblocks = div(length(qoisnaps), block_length)
     block_maxima = maximum(reshape(qoisnaps[1:(Nblocks*block_length)], (block_length,Nblocks)); dims=1)[1,:]
-
-
-
-    ccdf = CCDF_empirical(block_maxima)
-    levels,probs = ccdf.levels,ccdf.excprobs
-    periods = return_period_from_exceedance_probability.(probs, Ref(block_length))
+    ccdf = CCDF_empirical(block_maxima; Nbin=80)
+    levels,probs_emp = ccdf.levels,ccdf.excprobs
+    Nlev = length(levels)
+    rpers_emp = return_period_from_exceedance_probability.(probs_emp, Ref(block_length))
     # fit with GEV
     gevmodel = Ext.gevfitpwm(block_maxima)
-    shape,loc,scale = Ext.shape(gevmodel)[1], Ext.location(gevmodel)[1], Ext.scale(gevmodel)[1]
-    exparg = 1 .+ shape .* (levels .- loc)./scale
-    probs_gev = ones(NFr, length(levels))./Nblocks
-    probs_gev[exparg.>0] .= 1 .- exp.(-(exparg[exparg.>0]).^(-1/shape))
-    periods_gev = return_period_from_exceedance_probability.(probs_gev, Ref(block_length))
-    return levels,probs,periods,probs_gev,periods_gev
+    shape_gev,loc_gev,scale_gev = Ext.shape(gevmodel)[1], Ext.location(gevmodel)[1], Ext.scale(gevmodel)[1]
+    exparg = 1 .+ shape_gev .* (levels .- loc_gev)./scale_gev
+    idx = findall(exparg .> 0)
+    probs_gev = fill(NFr(NaN), length(levels))
+    if abs(shape_gev) < 10*eps(NFr)
+        probs_gev[idx] .= 1 .- exp.(-exp.(-(levels[idx] .- loc_gev)./scale_gev))
+    else
+        probs_gev[idx] .= 1 .- exp.(-(exparg[idx]).^(-1/shape_gev))
+    end
+    rpers_gev = return_period_from_exceedance_probability.(probs_gev, Ref(block_length))
+    # fit with GPD
+    i_lev_thresh = searchsortedfirst(probs_emp, 1/10; rev=true)
+    loc_gpd = levels[i_lev_thresh] 
+    gpmodel = Ext.gpfit(filter(>(0), block_maxima.-loc_gpd))
+    scale_gpd = Ext.scale(gpmodel)[]
+    shape_gpd = Ext.shape(gpmodel)[]
+    probs_gpd = deepcopy(probs_emp)
+    idx = collect(range(i_lev_thresh+1, Nlev; step=1))
+    if abs(shape_gpd) < 10*eps(NFr)
+        probs_gpd[idx] .= 1 .- exp.(-exp.(-(levels[idx] .- loc_gev)./scale_gpd))
+    else
+        probs_gpd[i_lev_thresh+1:end] .= probs_emp[i_lev_thresh] .* (1 .+ shape_gpd*(levels[idx].-loc_gpd)./scale_gpd).^(-1/shape_gpd)  
+    end
+    rpers_gpd = return_period_from_exceedance_probability.(probs_gpd, Ref(block_length))
+    return (; 
+            levels,
+            probs_emp,rpers_emp,
+            probs_gev,rpers_gev,loc_gev,scale_gev,shape_gev,
+            probs_gpd,rpers_gpd,loc_gpd,scale_gpd,shape_gpd,
+           )
 end
 
-function plot_return_curves(ense::Ensemble, scrd::DirectSimulationScorecard{NFr}, alpm::DirectSimulationParams{NFr}
+function compute_plot_return_curves(
+        qoisnaps::Vector{NFr}
         ;
-        plotdir::String, 
         dtsnap::Rational{Int64}, 
         block_lengths::Vector{Int64},
-        qoinames::Vector{Symbol},
+        statsfile::String,
+        figfile::String,
+        title::String="",
+        recompute::Bool=true,
+        replot::Bool=true,
     ) where NFr<:Real
-    for qoiname = qoinames
-        qoisnaps = load_qoi(ense, scrd, qoiname)
-        rlevss,probss,rperss,probss_gev,rperss_gev = ntuple(_->Vector{Vector{NFr}}([]), 5)
+    if recompute
+        qoistats = Vector{NamedTuple}()
         for block_length = block_lengths
-            rlevs,probs,rpers,probs_gev,rpers_gev = estimate_probability_blockmax(qoisnaps, block_length)
-            @infiltrate length(rpers) != length(rlevs) 
-            push!(rlevss,rlevs)
-            push!(probss,probs)
-            push!(rperss,rpers)
-            push!(probss_gev,probs_gev)
-            push!(rperss_gev,rpers_gev)
+            epb = estimate_probability_blockmax(qoisnaps, block_length)
+            push!(qoistats, (; block_length, epb...))
         end
+        jldopen(statsfile,"w") do f; f["qoistats"] = qoistats; end
+    else
+        qoistats = jldopen(statsfile,"r") do f; f["qoistats"]; end
+    end
+    (;
+     levels,
+     probs_emp,rpers_emp,
+     probs_gev,rpers_gev,loc_gev,scale_gev,shape_gev,
+     probs_gpd,rpers_gpd,loc_gpd,scale_gpd,shape_gpd,
+    ) = Resemble.unzipnt(qoistats) 
+    if replot
         thmax = theme_ax()
-        fig = Figure(size=(500,200))
+        fig = Figure(size=(750,500))
         lout = fig[1,1] = GridLayout()
-        ax = Axis(lout[1,1]; thmax..., xlabel="Return period", ylabel="Return level", xscale=log10)
+        ax_gev = Axis(lout[1,1]; thmax..., xlabel="Return period", ylabel="Return level (GEV)", title=title, xscale=log10, xlabelvisible=false, xticklabelsvisible=false)
+        ax_gpd = Axis(lout[2,1]; thmax..., xlabel="Return period", ylabel="Return level (GPD)", xscale=log10)
         for (ibl,block_length) in enumerate(block_lengths)
-            try
-                scatter!(ax, rperss[ibl].*dtsnap, rlevss[ibl]; marker=:circle, markersize=5, color=ibl, colormap=:hawaii, colorrange=(1,length(block_lengths)), label=@sprintf("%.1f",dtsnap*block_length))
-            catch err
-                @infiltrate
-            end
-            lines!(ax, rperss_gev[ibl].*dtsnap, rlevss[ibl]; color=ibl, colormap=:hawaii, colorrange=(1,length(block_lengths)))
+            idx,idx_gev,idx_gpd = [findall(isfinite.(rpers)) for rpers in [rpers_emp[ibl],rpers_gev[ibl],rpers_gpd[ibl]]]
+            scatter!(ax_gev, rpers_emp[ibl][idx].*dtsnap, levels[ibl][idx]; marker=:circle, markersize=5, color=ibl, colormap=:hawaii, colorrange=(1,length(block_lengths)))
+            #
+            # GEV plot
+            lines!(ax_gev, rpers_gev[ibl][idx_gev].*dtsnap, levels[ibl][idx_gev]; color=ibl, colormap=:hawaii, colorrange=(1,length(block_lengths)), label=@sprintf("%.1f, (%.0E,%.0E,%+.0E)",dtsnap*block_length, loc_gev[ibl], scale_gev[ibl], shape_gev[ibl]))
+            # GPD plot
+            scatter!(ax_gpd, rpers_emp[ibl][idx].*dtsnap, levels[ibl][idx]; marker=:circle, markersize=5, color=ibl, colormap=:hawaii, colorrange=(1,length(block_lengths)))
+            lines!(ax_gpd, rpers_gpd[ibl][idx_gpd].*dtsnap, levels[ibl][idx_gpd]; color=ibl, colormap=:hawaii, colorrange=(1,length(block_lengths)), label=@sprintf("%.1f, (%.0E,%.0E,%+.0E)",dtsnap*block_length, loc_gpd[ibl], scale_gpd[ibl], shape_gpd[ibl]))
+            hlines!(ax_gpd, loc_gpd[ibl]; color=:black, linestyle=(:dash,:dense))
+            #
         end
         thmleg = theme_legend()
-        leg = Legend(lout[1,2], ax, "Block lengths"; thmleg..., )
-        colsize!(lout, 1, Relative(4/5))
-        save(joinpath(plotdir,"return_curves_$(qoiname).png"), fig)
+        leg1 = Legend(lout[1,2], ax_gev, "𝐵, GEV(μ,σ,ξ)"; thmleg..., framevisible=true)
+        leg2 = Legend(lout[2,2], ax_gpd, "𝐵, GPD(μ,σ,ξ)"; thmleg..., framevisible=true)
+        colsize!(lout, 1, Relative(3/5))
+        rowgap!(lout,1,0)
+        colgap!(lout,1,0)
+        linkaxes!(ax_gev,ax_gpd)
+        save(joinpath(figfile), fig)
     end
+    
 end
 
 function vcatclip(R1::Vector{NF}, R2::Vector{NF}) where NF<:Number
