@@ -85,12 +85,17 @@ function compute_plot_return_curves(
         thmax = theme_ax()
         fig = Figure(size=(750,500))
         lout = fig[1,1] = GridLayout()
-        ax_gev,ax_gpd = [Axis(lout[i,1]; thmax..., xlabel="Return period", ylabel="Return level", title=title, xscale=log10, xlabelvisible=false, xticklabelsvisible=false) for i=1:2]
-        for ((ax,tast,evtpar)) in enumerate((ax_gev,tast_gev,gevpar),(ax_gpd,tast_gpd,gpdpar))
+        ax_gev,ax_gpd = [Axis(lout[i,1]; thmax..., ylabel="Return level", title=title, xscale=log10, xlabel="Return period", xlabelvisible=false, xticklabelsvisible=false, ) for i=1:2]
+        for (ax,tast_emp,tast_evt,evtpar) = (
+                                             (ax_gev,tast_bmx_emp,tast_bmx_gev,gevpar),
+                                             (ax_gpd,tast_pot_emp,tast_pot_gpd,gpdpar)
+                                            )
             for (ibl,block_length) in enumerate(block_lengths)
-                idx_emp,idx_evt = [findall(isfinite.(tast.retpers)) for tast=[tast_emp[ibl],tast_gev[ibl]]]
-                scatter!(ax, tast_emp[ibl].retpers[idx_emp].*dtsnap, tast_emp[ibl].levels[idx_emp]; marker=:circle, markersize=5, color=ibl, colormap=:hawaii, colorrange=(1,length(block_lengths)))
-                lines!(ax, tast_evt[ibl][idx_evt].*dtsnap, tast_evt[ibl].levels[idx_evt]; color=ibl, colormap=:hawaii, colorrange=(1,length(block_lengths)), label=@sprintf("%.1f, %s",dtsnap*block_length, Resemble.slug(evtpar[ibl])))
+                colargs = (; color=ibl, colormap=:hawaii, colorrange=(1,length(block_lengths)))  
+                idx_emp,idx_evt = [findall(isfinite.(tast.retpers)) for tast=[tast_emp[ibl],tast_evt[ibl]]]
+                scatter!(ax, tast_emp[ibl].tailprob.*tast_emp[ibl].retpers[idx_emp].*dtsnap, tast_emp[ibl].ccdfcond.levels[idx_emp]; marker=:star6, markersize=5, colargs...)
+                lines!(ax, tast_evt[ibl].tailprob.*tast_evt[ibl].retpers[idx_evt].*dtsnap, tast_evt[ibl].ccdfcond.levels[idx_evt]; color=ibl, colargs..., label=@sprintf("%.1f, %s",dtsnap*block_length, slug(evtpar[ibl])))
+                hlines!(ax, tast_evt[ibl].ccdfcond.levels[1]; colargs...)
             end
         end
         thmleg = theme_legend()
@@ -99,10 +104,10 @@ function compute_plot_return_curves(
         colsize!(lout, 1, Relative(3/5))
         rowgap!(lout,1,0)
         colgap!(lout,1,0)
+        ax_gpd.xlabelvisible = ax_gpd.xticklabelsvisible = true
         linkaxes!(ax_gev,ax_gpd)
         save(figfile, fig)
     end
-    
 end
 
 function vcatclip(R1::Vector{NF}, R2::Vector{NF}) where NF<:Number

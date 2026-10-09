@@ -10,7 +10,7 @@ Base.@kwdef struct GPDParams{NFr<:Real}
 end 
 
 function slug(gpdpar::GPDParams{NFr}) where NFr<:Real
-    return @sprintf("(%.0E,%.0E,%.0E)", gpdpar.threshold, gevpar.scale, gevpar.shape)
+    return @sprintf("(%.0E,%.0E,%.0E)", gpdpar.threshold, gpdpar.scale, gpdpar.shape)
 end
 function slug(gevpar::GEVParams{NFr}) where NFr<:Real
     return @sprintf("(%.0E,%.0E,%.0E)", gevpar.location, gevpar.scale, gevpar.shape)
@@ -38,7 +38,8 @@ function CCDF_empirical(
         levels = vcat(xlo, (xsou[1:max(1,Nsou-1)].+xsou[min(Nsou,2):Nsou])./2, xhi)
     else
         # divide the xs as evenly as possible among bins 
-        levels = collect(range(xlo, xhi; length=Nbin+1))
+        mid_levels = xsou[unique(round.(Int64, range(1, Nsou; length=Nbin-1)))]
+        levels = unique(vcat(xlo, clamp.(mid_levels, xlo, xhi), xhi))
     end
     Nlev = length(levels)
     excprobs = zeros(NFr, Nlev)
@@ -165,13 +166,19 @@ function estimate_probability_evt(qoisnaps::Vector{NFr}, blocksize::Int64) where
     tast_bmx_gev = TailStatistics(gevpar, ccdf_bmx_emp.levels, blocksize)
 
     # GPD analysis
-    i_lev_thresh = searchsortedfirst(ccdf_all_emp.excprobs, 1/10; rev=true)
-    threshold = ccdf_all_emp.levels[i_lev_thresh] 
-    excprob_threshold = ccdf_all_emp.excprobs[i_lev_thresh]
-    qoispeak,itspeak = Resemble.find_peaks_over_threshold(qoisnaps,threshold,blocksize)
+    order = sortperm(qoisnaps, rev=true)
+    threshold = qoisnaps[order[max(8, div(length(qoisnaps),blocksize))]]
+    excprob_threshold = NFr(mean(>(threshold), qoisnaps))
+    qoispeak,itspeak = Resemble.find_peaks_over_threshold(qoisnaps,threshold,div(blocksize,4))
     ccdf_pot_emp = CCDF_empirical(qoispeak; Nbin=60, xlo=threshold)
-    tast_pot_emp = TailStatistics(NFr(1/blocksize), ccdf_pot_emp)
+    tast_pot_emp = TailStatistics(NFr(excprob_threshold), ccdf_pot_emp)
     gpmodel = Ext.gpfitpwm(qoispeak .- threshold)
+    @infiltrate !all(isfinite.(gpmodel.θ̂))
+    try
+        @show Ext.shape(gpmodel)[]
+    catch err
+        @infiltrate 
+    end
     gpdpar = GPDParams(; threshold, scale=NFr(Ext.scale(gpmodel)[]), shape=NFr(Ext.shape(gpmodel)[]))
     tast_pot_gpd = TailStatistics(gpdpar, ccdf_pot_emp.levels, excprob_threshold)
 
