@@ -2,14 +2,19 @@ function get_pert(::AbstractMemberFDIC) end
 function get_sime_pert(::AbstractMemberFDIC) end
 function build_fdic_from_trunk end
 
+abstract type AbstractNextASTRule end
+struct UniformCapacity <: AbstractNextASTRule end
+
 Base.@kwdef struct BranchingParams{NFr<:Real} <: AbstractAlgoParams
+    # ----------- meant to be constant ----------
     sime_root::Int64 # when the "trunk" begins, which must be <= sime_target - astmax. GCMs will likely launch from a common restart placed at sime_root. 
     sime_target::Int64 # e.g., timing of the peak of the DS
     astmax::Int64 # Longest possible advance split time  (measured in snaps), which might determine when to seed restarts 
-    asts::Vector{Int64}
-    whorlcaps::Vector{Int64}
     bst::Int64 # how long after the target sime to run  (measured in snaps) 
     qoinames::NTuple{Nqoi,Symbol} where Nqoi
+    # ----------- meant to be mutable ------------
+    asts::Vector{Int64}
+    whorlcaps::Vector{Int64}
 end
 function check(alpm::BranchingParams{NFr}) where NFr<:Real
      @assert alpm.sime_root <= alpm.sime_target - alpm.astmax
@@ -76,12 +81,12 @@ function evolve_algo_state!(ense::Ensemble, scrd::BranchingScorecard{NFr}, fdic:
 end
 
 # -------- Common ways the next AST might be chosen --------
-function set_next_ast_uniform_capacity(asts::Vector{Int64}, scrd::BranchingScorecard{NFr}) where NFr<:Real
-    Nast = length(asts)
-    whorl_sizes = get_membs_by_whorl.(1:Nast, scrd)
-    order = sortperm(asts)
-    i_ast = order[findfirst(==(minimum(whorl_sizes)), whorl_sizes[order])]
-    return i_ast
+# TODO make multiple dispatches of a single function, set_next_ast, and dispatch on a "rule" type where UniformCapaticity will be one subtype 
+function set_next_ast(UniformCapacity::AbstractNextASTRule, scrd::BranchingScorecard{NFr}, alpm::BranchingParams{NFr}) where NFr<:Real
+    Nast = length(alpm.asts)
+    whorl_sizes = length.(get_membs_by_whorl.(1:Nast, scrd))
+    i_astnew = argmax(alpm.whorlcaps .- whorl_populations)
+    return i_astnew
 end
 # -----------------------------------------------------------
 # ----------- Post-analysis ------------

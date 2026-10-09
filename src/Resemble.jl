@@ -2,6 +2,7 @@ module Resemble
 
 using Printf: @sprintf
 using Infiltrator: @infiltrate
+using UnPack: @unpack
 using Statistics: quantile, median, mean
 using JLD2: jldopen
 import Graphs

@@ -65,45 +65,42 @@ function compute_plot_return_curves(
     if recompute
         qoistats = Vector{NamedTuple}()
         for block_length = block_lengths
-            epb = estimate_probability_evt(qoisnaps, block_length)
-            push!(qoistats, (; block_length, epb...))
+            tasts = estimate_probability_evt(qoisnaps, block_length)
+            push!(qoistats, (; block_length, tasts...))
         end
         jldopen(statsfile,"w") do f; f["qoistats"] = qoistats; end
     else
         qoistats = jldopen(statsfile,"r") do f; f["qoistats"]; end
     end
     (;
-     levels,
-     probs_emp,retpers_emp,ccdf_all.levels,ccdf_all.excprobs,
-     probs_gev,retpers_gev,loc_gev,scale_gev,shape_gev,ccdf_bmx.levels,ccdf_bmx.excprobs,
-     probs_gpd,retpers_gpd,loc_gpd,scale_gpd,shape_gpd,ccdf_pot.levels,ccdf_pot.excprobs,
+     tast_all_emp,
+     tast_bmx_emp,
+     tast_bmx_gev,
+     gevpar,
+     tast_pot_emp,
+     tast_pot_gpd,
+     gpdpar,
     ) = Resemble.unzipnt(qoistats) 
     if replot
         thmax = theme_ax()
         fig = Figure(size=(750,500))
         lout = fig[1,1] = GridLayout()
-        ax_gev = Axis(lout[1,1]; thmax..., xlabel="Return period", ylabel="Return level (GEV)", title=title, xscale=log10, xlabelvisible=false, xticklabelsvisible=false)
-        ax_gpd = Axis(lout[2,1]; thmax..., xlabel="Return period", ylabel="Return level (GPD)", xscale=log10)
-        for (ibl,block_length) in enumerate(block_lengths)
-            idx,idx_gev,idx_gpd = [findall(isfinite.(retpers)) for retpers in [retpers_emp[ibl],retpers_gev[ibl],retpers_gpd[ibl]]]
-            scatter!(ax_gev, retpers_emp[ibl][idx].*dtsnap, levels[ibl][idx]; marker=:circle, markersize=5, color=ibl, colormap=:hawaii, colorrange=(1,length(block_lengths)))
-            #
-            # GEV plot
-            lines!(ax_gev, retpers_gev[ibl][idx_gev].*dtsnap, levels[ibl][idx_gev]; color=ibl, colormap=:hawaii, colorrange=(1,length(block_lengths)), label=@sprintf("%.1f, (%.0E,%.0E,%+.0E)",dtsnap*block_length, loc_gev[ibl], scale_gev[ibl], shape_gev[ibl]))
-            # GPD plot
-            scatter!(ax_gpd, retpers_emp[ibl][idx].*dtsnap, levels[ibl][idx]; marker=:circle, markersize=5, color=ibl, colormap=:hawaii, colorrange=(1,length(block_lengths)))
-            lines!(ax_gpd, retpers_gpd[ibl][idx_gpd].*dtsnap, levels[ibl][idx_gpd]; color=ibl, colormap=:hawaii, colorrange=(1,length(block_lengths)), label=@sprintf("(%.0E,%.0E,%+.0E)", loc_gpd[ibl], scale_gpd[ibl], shape_gpd[ibl]))
-            hlines!(ax_gpd, loc_gpd[ibl]; color=:black, linestyle=(:dash,:dense))
-            #
+        ax_gev,ax_gpd = [Axis(lout[i,1]; thmax..., xlabel="Return period", ylabel="Return level", title=title, xscale=log10, xlabelvisible=false, xticklabelsvisible=false) for i=1:2]
+        for ((ax,tast,evtpar)) in enumerate((ax_gev,tast_gev,gevpar),(ax_gpd,tast_gpd,gpdpar))
+            for (ibl,block_length) in enumerate(block_lengths)
+                idx_emp,idx_evt = [findall(isfinite.(tast.retpers)) for tast=[tast_emp[ibl],tast_gev[ibl]]]
+                scatter!(ax, tast_emp[ibl].retpers[idx_emp].*dtsnap, tast_emp[ibl].levels[idx_emp]; marker=:circle, markersize=5, color=ibl, colormap=:hawaii, colorrange=(1,length(block_lengths)))
+                lines!(ax, tast_evt[ibl][idx_evt].*dtsnap, tast_evt[ibl].levels[idx_evt]; color=ibl, colormap=:hawaii, colorrange=(1,length(block_lengths)), label=@sprintf("%.1f, %s",dtsnap*block_length, Resemble.slug(evtpar[ibl])))
+            end
         end
         thmleg = theme_legend()
-        leg1 = Legend(lout[1,2], ax_gev, "block size, GEV(μ,σ,ξ)"; thmleg..., framevisible=true)
-        leg2 = Legend(lout[2,2], ax_gpd, "GPD(μ,σ,ξ)"; thmleg..., framevisible=true)
+        leg_gev = Legend(lout[1,2], ax_gev, "block size, GEV(μ,σ,ξ)"; thmleg..., framevisible=true)
+        leg_gpd = Legend(lout[2,2], ax_gpd, "GPD(μ,σ,ξ)"; thmleg..., framevisible=true)
         colsize!(lout, 1, Relative(3/5))
         rowgap!(lout,1,0)
         colgap!(lout,1,0)
         linkaxes!(ax_gev,ax_gpd)
-        save(joinpath(figfile), fig)
+        save(figfile, fig)
     end
     
 end

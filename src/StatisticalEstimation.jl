@@ -1,3 +1,20 @@
+Base.@kwdef struct GEVParams{NFr<:Real} 
+    location::NFr
+    scale::NFr
+    shape::NFr
+end
+Base.@kwdef struct GPDParams{NFr<:Real}
+    threshold::NFr
+    scale::NFr
+    shape::NFr
+end 
+
+function slug(gpdpar::GPDParams{NFr}) where NFr<:Real
+    return @sprintf("(%.0E,%.0E,%.0E)", gpdpar.threshold, gevpar.scale, gevpar.shape)
+end
+function slug(gevpar::GEVParams{NFr}) where NFr<:Real
+    return @sprintf("(%.0E,%.0E,%.0E)", gevpar.location, gevpar.scale, gevpar.shape)
+end
 
 struct CCDF{NFr<:Real}
     levels::Vector{NFr}
@@ -103,26 +120,28 @@ function TailStatistics(tailprob::NFr, ccdfcond::CCDF{NFr}) where NFr<:Real
     retpers[idx] .= -(1/tailprob) ./ log.(1 .- ccdfcond.excprobs[idx])
     return TailStatistics(tailprob, ccdfcond, retpers)
 end
-function TailStatistics(; levels::Vector{NFr}, blocksize::Int64, loc_gev::NFr, scale_gev::NFr, shape_gev::NFr) where NFr<:Real
+function TailStatistics(gevpar::GEVParams, levels::Vector{NFr}, blocksize::Int64) where NFr<:Real
+    @unpack location,scale,shape = gevpar
     Nlev = length(levels)
-    zs = (levels .- loc_gev)./scale_gev
-    ws = max.(1 .+ shape_gev.*zs, 0)
+    zs = (levels .- location)./scale
+    ws = max.(1 .+ shape.*zs, 0)
     excprobs = fill(NFr(1), Nlev)
-    if abs(shape_gev) > 5*eps(NFr)
-        excprobs .= 1 .- exp.(-ws.^(-1/shape_gev))
+    if abs(shape) > 5*eps(NFr)
+        excprobs .= 1 .- exp.(-ws.^(-1/shape))
     else
         excprobs .= 1 .- exp.(-exp.(-zs))
     end
     ccdfcond = CCDF(levels, excprobs)
-    return TailStatistics(1/blocksize, ccdfcond)
+    return TailStatistics(NFr(1/blocksize), ccdfcond)
 end
-function TailStatistics(; levels::Vector{NFr}, excprob_threshold::NFr, threshold::NFr, scale_gpd::NFr, shape_gpd::NFr) where NFr<:Real
+function TailStatistics(gpdpar::GPDParams, levels::Vector{NFr}, excprob_threshold::NFr) where NFr<:Real
+    @unpack threshold,scale,shape = gpdpar
     Nlev = length(levels)
-    zs = max.((levels .- threshold)./scale_gpd, 0)
-    ws = 1 .+ shape_gev.*zs
+    zs = max.((levels .- threshold)./scale, 0)
+    ws = max.(1 .+ shape.*zs, 0)
     excprobs = fill(NFr(1), Nlev)
-    if abs(shape_gev) > 5*eps(NFr)
-        excprobs .= ws.^(-1/shape_gpd)
+    if abs(shape) > 5*eps(NFr)
+        excprobs .= ws.^(-1/shape)
     else
         excprobs .= exp.(-zs)
     end
@@ -133,34 +152,37 @@ end
 
 function estimate_probability_evt(qoisnaps::Vector{NFr}, blocksize::Int64) where NFr<:Real
 
-    ccdf_all_emp = CCF_empirical(qoisnaps; Nbin=120)
+    ccdf_all_emp = CCDF_empirical(qoisnaps; Nbin=120)
     tast_all_emp = TailStatistics(NFr(1), ccdf_all_emp)
 
     # GEV analysis
     Nblocks = div(length(qoisnaps), blocksize)
     block_maxima = maximum(reshape(qoisnaps[1:(Nblocks*blocksize)], (blocksize,Nblocks)); dims=1)[1,:]
     ccdf_bmx_emp = CCDF_empirical(block_maxima; Nbin=60)
-    tast_bmx_emp = TailStatistics(; 1/blocksize, ccdf_bmx_emp)
+    tast_bmx_emp = TailStatistics(NFr(1/blocksize), ccdf_bmx_emp)
     gevmodel = Ext.gevfitpwm(block_maxima)
-    shape_gev,loc_gev,scale_gev = Ext.shape(gevmodel)[1], Ext.location(gevmodel)[1], Ext.scale(gevmodel)[1]
-    tast_bmx_gev = TailStatistics(; levels=ccdf_bmx_emp.levels, blocksize, loc_gev, scale_gev, shape_gev)
+    gevpar = GEVParams(; location=NFr(Ext.location(gevmodel)[]), scale=NFr(Ext.scale(gevmodel)[]), shape=NFr(Ext.shape(gevmodel)[]))
+    tast_bmx_gev = TailStatistics(gevpar, ccdf_bmx_emp.levels, blocksize)
 
     # GPD analysis
     i_lev_thresh = searchsortedfirst(ccdf_all_emp.excprobs, 1/10; rev=true)
-    loc_gpd = ccdf_all_emp.levels[i_lev_thresh] 
+    threshold = ccdf_all_emp.levels[i_lev_thresh] 
     excprob_threshold = ccdf_all_emp.excprobs[i_lev_thresh]
-    qoispeak,itspeak = Resemble.find_peaks_over_threshold(qoisnaps,loc_gpd,blocksize)
-    ccdf_pot_emp = CCDF_empirical(qoispeak, Nbin=60)
-    gpmodel = Ext.gpfit(qoispeak .- loc_gpd)
-    scale_gpd,shape_gpe = Ext.scale(gpmodel)[],Ext.shape(gpmodel)[]
-    tast_pot_emp = TailStatistics(; levels=ccdf_pot_emp.levels, excprob_threshold, threshold=loc_gpd, scale_gpd, shape_gpd)
+    qoispeak,itspeak = Resemble.find_peaks_over_threshold(qoisnaps,threshold,blocksize)
+    ccdf_pot_emp = CCDF_empirical(qoispeak; Nbin=60, xlo=threshold)
+    tast_pot_emp = TailStatistics(NFr(1/blocksize), ccdf_pot_emp)
+    gpmodel = Ext.gpfitpwm(qoispeak .- threshold)
+    gpdpar = GPDParams(; threshold, scale=NFr(Ext.scale(gpmodel)[]), shape=NFr(Ext.shape(gpmodel)[]))
+    tast_pot_gpd = TailStatistics(gpdpar, ccdf_pot_emp.levels, excprob_threshold)
 
     return (; 
             tast_all_emp,
             tast_bmx_emp,
             tast_bmx_gev,
+            gevpar,
             tast_pot_emp,
             tast_pot_gpd,
+            gpdpar,
            )
 end
 
