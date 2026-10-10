@@ -93,18 +93,20 @@ function compute_plot_return_curves(
             for (ibl,block_length) in enumerate(block_lengths)
                 colargs = (; color=ibl, colormap=:hawaii, colorrange=(1,length(block_lengths)))  
                 idx_emp,idx_evt = [findall(isfinite.(tast.retpers)) for tast=[tast_emp[ibl],tast_evt[ibl]]]
-                scatter!(ax, tast_emp[ibl].tailprob.*tast_emp[ibl].retpers[idx_emp].*dtsnap, tast_emp[ibl].ccdfcond.levels[idx_emp]; marker=:star6, markersize=5, colargs...)
-                lines!(ax, tast_evt[ibl].tailprob.*tast_evt[ibl].retpers[idx_evt].*dtsnap, tast_evt[ibl].ccdfcond.levels[idx_evt]; color=ibl, colargs..., label=@sprintf("%.1f, %s",dtsnap*block_length, slug(evtpar[ibl])))
+                scatter!(ax, tast_emp[ibl].retpers[idx_emp].*dtsnap, tast_emp[ibl].ccdfcond.levels[idx_emp]; marker=:star6, markersize=5+1.5*(length(block_lengths)-ibl), colargs...)
+                label_pref = @sprintf("%.1f", dtsnap*block_length)
+                lines!(ax, tast_evt[ibl].retpers[idx_evt].*dtsnap, tast_evt[ibl].ccdfcond.levels[idx_evt]; color=ibl, colargs..., label=@sprintf("%s, %s",label_pref, slug(evtpar[ibl])))
                 hlines!(ax, tast_evt[ibl].ccdfcond.levels[1]; colargs...)
             end
         end
         thmleg = theme_legend()
         leg_gev = Legend(lout[1,2], ax_gev, "block size, GEV(μ,σ,ξ)"; thmleg..., framevisible=true)
-        leg_gpd = Legend(lout[2,2], ax_gpd, "GPD(μ,σ,ξ)"; thmleg..., framevisible=true)
+        leg_gpd = Legend(lout[2,2], ax_gpd, "min peak sep, GPD(μ,σ,ξ)"; thmleg..., framevisible=true)
         colsize!(lout, 1, Relative(3/5))
         rowgap!(lout,1,0)
         colgap!(lout,1,0)
         ax_gpd.xlabelvisible = ax_gpd.xticklabelsvisible = true
+        ax_gpd.titlevisible = false
         linkaxes!(ax_gev,ax_gpd)
         save(figfile, fig)
     end

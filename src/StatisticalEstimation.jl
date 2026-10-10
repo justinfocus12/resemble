@@ -111,17 +111,16 @@ end
 
 
 struct TailStatistics{NFr<:Real}
-    tailprob::NFr # probability of being in the tail in the first place. For a threshold exceedance model, this is the unconditional CCDF evaluated at the threshold. For a block maximum model, this is 1/blocksize
     ccdfcond::CCDF{NFr} # first entry should be 1 
     retpers::Vector{NFr} 
 end
-function TailStatistics(tailprob::NFr, ccdfcond::CCDF{NFr}) where NFr<:Real
+function TailStatistics(baseline_return_period::NFr, ccdfcond::CCDF{NFr}) where NFr<:Real
     retpers = fill(NFr(1), length(ccdfcond.levels))
     idx = findall(ccdfcond.excprobs .< 1)
-    retpers[idx] .= -(1/tailprob) ./ log.(1 .- ccdfcond.excprobs[idx])
-    return TailStatistics(tailprob, ccdfcond, retpers)
+    retpers[idx] .= -baseline_return_period ./ log.(1 .- ccdfcond.excprobs[idx])
+    return TailStatistics(ccdfcond, retpers)
 end
-function TailStatistics(gevpar::GEVParams, levels::Vector{NFr}, blocksize::Int64) where NFr<:Real
+function TailStatistics(gevpar::GEVParams, blocksize::Int64, levels::Vector{NFr}) where NFr<:Real
     @unpack location,scale,shape = gevpar
     Nlev = length(levels)
     zs = (levels .- location)./scale
@@ -133,9 +132,9 @@ function TailStatistics(gevpar::GEVParams, levels::Vector{NFr}, blocksize::Int64
         excprobs .= 1 .- exp.(-exp.(-zs))
     end
     ccdfcond = CCDF(levels, excprobs)
-    return TailStatistics(NFr(1/blocksize), ccdfcond)
+    return TailStatistics(NFr(blocksize), ccdfcond)
 end
-function TailStatistics(gpdpar::GPDParams, levels::Vector{NFr}, excprob_threshold::NFr) where NFr<:Real
+function TailStatistics(gpdpar::GPDParams, threshold_return_period::NFr, levels::Vector{NFr}) where NFr<:Real
     @unpack threshold,scale,shape = gpdpar
     Nlev = length(levels)
     zs = max.((levels .- threshold)./scale, 0)
@@ -147,7 +146,7 @@ function TailStatistics(gpdpar::GPDParams, levels::Vector{NFr}, excprob_threshol
         excprobs .= exp.(-zs)
     end
     ccdfcond = CCDF(levels, excprobs)
-    return TailStatistics(excprob_threshold, ccdfcond)
+    return TailStatistics(threshold_return_period, ccdfcond)
 end
     
 
@@ -160,18 +159,19 @@ function estimate_probability_evt(qoisnaps::Vector{NFr}, blocksize::Int64) where
     Nblocks = div(length(qoisnaps), blocksize)
     block_maxima = maximum(reshape(qoisnaps[1:(Nblocks*blocksize)], (blocksize,Nblocks)); dims=1)[1,:]
     ccdf_bmx_emp = CCDF_empirical(block_maxima; Nbin=60)
-    tast_bmx_emp = TailStatistics(NFr(1/blocksize), ccdf_bmx_emp)
+    tast_bmx_emp = TailStatistics(NFr(blocksize), ccdf_bmx_emp)
     gevmodel = Ext.gevfitpwm(block_maxima)
     gevpar = GEVParams(; location=NFr(Ext.location(gevmodel)[]), scale=NFr(Ext.scale(gevmodel)[]), shape=NFr(Ext.shape(gevmodel)[]))
-    tast_bmx_gev = TailStatistics(gevpar, ccdf_bmx_emp.levels, blocksize)
+    tast_bmx_gev = TailStatistics(gevpar, blocksize, ccdf_bmx_emp.levels)
 
     # GPD analysis
     order = sortperm(qoisnaps, rev=true)
     threshold = qoisnaps[order[max(8, div(length(qoisnaps),blocksize))]]
     excprob_threshold = NFr(mean(>(threshold), qoisnaps))
-    qoispeak,itspeak = Resemble.find_peaks_over_threshold(qoisnaps,threshold,div(blocksize,4))
+    qoispeak,itspeak = Resemble.find_peaks_over_threshold(qoisnaps,threshold,div(blocksize,1))
+    threshold_return_period = mean(diff(itspeak))
     ccdf_pot_emp = CCDF_empirical(qoispeak; Nbin=60, xlo=threshold)
-    tast_pot_emp = TailStatistics(NFr(excprob_threshold), ccdf_pot_emp)
+    tast_pot_emp = TailStatistics(NFr(threshold_return_period), ccdf_pot_emp)
     gpmodel = Ext.gpfitpwm(qoispeak .- threshold)
     @infiltrate !all(isfinite.(gpmodel.θ̂))
     try
@@ -180,7 +180,7 @@ function estimate_probability_evt(qoisnaps::Vector{NFr}, blocksize::Int64) where
         @infiltrate 
     end
     gpdpar = GPDParams(; threshold, scale=NFr(Ext.scale(gpmodel)[]), shape=NFr(Ext.shape(gpmodel)[]))
-    tast_pot_gpd = TailStatistics(gpdpar, ccdf_pot_emp.levels, excprob_threshold)
+    tast_pot_gpd = TailStatistics(gpdpar, NFr(threshold_return_period), ccdf_pot_emp.levels)
 
     return (; 
             tast_all_emp,
