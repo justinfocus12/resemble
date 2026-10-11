@@ -39,7 +39,7 @@ function CCDF_empirical(
     else
         # divide the xs as evenly as possible among bins 
         mid_levels = xsou[unique(round.(Int64, range(1, Nsou; length=Nbin-1)))]
-        levels = unique(vcat(xlo, clamp.(mid_levels, xlo, xhi), xhi))
+        levels = unique(vcat(xlo, clamp.(mid_levels, xso[1], xso[end]), xhi))
     end
     Nlev = length(levels)
     excprobs = zeros(NFr, Nlev)
@@ -48,6 +48,7 @@ function CCDF_empirical(
         Nxgt -= searchsortedfirst(xso[N-Nxgt+1:N], levels[ilev])-1
         excprobs[ilev] = Nxgt/N
     end
+    @infiltrate !all(<=(0), diff(excprobs))
     return CCDF(levels,excprobs)
 end
 
@@ -115,9 +116,10 @@ struct TailStatistics{NFr<:Real}
     retpers::Vector{NFr} 
 end
 function TailStatistics(baseline_return_period::NFr, ccdfcond::CCDF{NFr}) where NFr<:Real
-    retpers = fill(NFr(1), length(ccdfcond.levels))
-    idx = findall(ccdfcond.excprobs .< 1)
-    retpers[idx] .= -baseline_return_period ./ log.(1 .- ccdfcond.excprobs[idx])
+    retpers = fill(NFr(NaN), length(ccdfcond.levels))
+    retpers[1] = baseline_return_period
+    idx = 1 .+ findall(ccdfcond.excprobs[2:end] .> 0)
+    retpers[idx] .= -baseline_return_period ./ log1p.(-(-expm1(-1)*ccdfcond.excprobs[idx]))
     return TailStatistics(ccdfcond, retpers)
 end
 function TailStatistics(gevpar::GEVParams, blocksize::Int64, levels::Vector{NFr}) where NFr<:Real
@@ -152,8 +154,9 @@ end
 
 function estimate_probability_evt(qoisnaps::Vector{NFr}, blocksize::Int64) where NFr<:Real
 
-    ccdf_all_emp = CCDF_empirical(qoisnaps; Nbin=120)
-    tast_all_emp = TailStatistics(NFr(1), ccdf_all_emp)
+    quantile_base = quantile(qoisnaps, 1-1/blocksize)
+    ccdf_all_emp = CCDF_empirical(filter(>(quantile_base), qoisnaps); Nbin=60)
+    tast_all_emp = TailStatistics(NFr(blocksize), ccdf_all_emp)
 
     # GEV analysis
     Nblocks = div(length(qoisnaps), blocksize)

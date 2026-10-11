@@ -74,6 +74,7 @@ function evolve_algo_state!(ense::Ensemble, scrd::BranchingScorecard{NFr}, fdic:
     push!(scrd.simes_pert, get_sime_pert(fdic))
     ast_new = alpm.sime_target-get_sime_pert(fdic)
     whorl = findfirst(==(ast_new), alpm.asts)
+    @infiltrate isnothing(whorl)
     push!(scrd.whorl_by_memb, whorl) 
     whorl_size = sum(==(whorl), scrd.whorl_by_memb)
     push!(scrd.branchrank_by_memb, whorl_size)
@@ -84,7 +85,7 @@ end
 # TODO make multiple dispatches of a single function, set_next_ast, and dispatch on a "rule" type where UniformCapaticity will be one subtype 
 function set_next_ast(UniformCapacity::AbstractNextASTRule, scrd::BranchingScorecard{NFr}, alpm::BranchingParams{NFr}) where NFr<:Real
     Nast = length(alpm.asts)
-    whorl_sizes = length.(get_membs_by_whorl.(1:Nast, scrd))
+    whorl_populations = length.(get_membs_by_whorl.(1:Nast, Ref(scrd)))
     i_astnew = argmax(alpm.whorlcaps .- whorl_populations)
     return i_astnew
 end

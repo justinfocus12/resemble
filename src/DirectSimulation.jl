@@ -55,7 +55,7 @@ function compute_plot_return_curves(
         qoisnaps::Vector{NFr}
         ;
         dtsnap::Rational{Int64}, 
-        block_lengths::Vector{Int64},
+        blocksizes::Vector{Int64},
         statsfile::String,
         figfile::String,
         title::String="",
@@ -64,9 +64,9 @@ function compute_plot_return_curves(
     ) where NFr<:Real
     if recompute
         qoistats = Vector{NamedTuple}()
-        for block_length = block_lengths
-            tasts = estimate_probability_evt(qoisnaps, block_length)
-            push!(qoistats, (; block_length, tasts...))
+        for blocksize = blocksizes
+            tasts = estimate_probability_evt(qoisnaps, blocksize)
+            push!(qoistats, (; blocksize, tasts...))
         end
         jldopen(statsfile,"w") do f; f["qoistats"] = qoistats; end
     else
@@ -90,18 +90,19 @@ function compute_plot_return_curves(
                                              (ax_gev,tast_bmx_emp,tast_bmx_gev,gevpar),
                                              (ax_gpd,tast_pot_emp,tast_pot_gpd,gpdpar)
                                             )
-            for (ibl,block_length) in enumerate(block_lengths)
-                colargs = (; color=ibl, colormap=:hawaii, colorrange=(1,length(block_lengths)))  
-                idx_emp,idx_evt = [findall(isfinite.(tast.retpers)) for tast=[tast_emp[ibl],tast_evt[ibl]]]
-                scatter!(ax, tast_emp[ibl].retpers[idx_emp].*dtsnap, tast_emp[ibl].ccdfcond.levels[idx_emp]; marker=:star6, markersize=5+1.5*(length(block_lengths)-ibl), colargs...)
-                label_pref = @sprintf("%.1f", dtsnap*block_length)
+            for (ibl,blocksize) in enumerate(blocksizes)
+                colargs = (; color=ibl, colormap=:hawaii, colorrange=(1,length(blocksizes)))  
+                idx_all_emp,idx_emp,idx_evt = [findall(isfinite.(tast.retpers)) for tast=[tast_all_emp[ibl],tast_emp[ibl],tast_evt[ibl]]]
+                #if ibl==1; scatterlines!(ax, tast_all_emp[ibl].retpers[idx_all_emp].*dtsnap, tast_all_emp[ibl].ccdfcond.levels[idx_all_emp]; marker=:circle, markersize=10, color=:grey79); end
+                scatter!(ax, tast_emp[ibl].retpers[idx_emp].*dtsnap, tast_emp[ibl].ccdfcond.levels[idx_emp]; marker=:star6, markersize=5+1.5*(length(blocksizes)-ibl), colargs...)
+                label_pref = @sprintf("%.1E", dtsnap*tast_evt[ibl].retpers[1])
                 lines!(ax, tast_evt[ibl].retpers[idx_evt].*dtsnap, tast_evt[ibl].ccdfcond.levels[idx_evt]; color=ibl, colargs..., label=@sprintf("%s, %s",label_pref, slug(evtpar[ibl])))
                 hlines!(ax, tast_evt[ibl].ccdfcond.levels[1]; colargs...)
             end
         end
         thmleg = theme_legend()
         leg_gev = Legend(lout[1,2], ax_gev, "block size, GEV(μ,σ,ξ)"; thmleg..., framevisible=true)
-        leg_gpd = Legend(lout[2,2], ax_gpd, "min peak sep, GPD(μ,σ,ξ)"; thmleg..., framevisible=true)
+        leg_gpd = Legend(lout[2,2], ax_gpd, "μ-return period, GPD(μ,σ,ξ)"; thmleg..., framevisible=true)
         colsize!(lout, 1, Relative(3/5))
         rowgap!(lout,1,0)
         colgap!(lout,1,0)
