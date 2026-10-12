@@ -51,7 +51,7 @@ end
 # ----------- Post-analysis methods --------------
 
 
-function compute_plot_return_curves(
+function compute_plot_tailstats(
         qoisnaps::Vector{NFr}
         ;
         dtsnap::Rational{Int64}, 

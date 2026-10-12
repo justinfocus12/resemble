@@ -154,9 +154,9 @@ end
 
 function estimate_tailstats_evt(qoisnaps::Vector{NFr}, blocksize::Int64) where NFr<:Real
 
-    quantile_base = quantile(qoisnaps, 1-1/blocksize)
-    ccdf_all_emp = CCDF_empirical(filter(>(quantile_base), qoisnaps); Nbin=60)
-    tast_all_emp = TailStatistics(NFr(blocksize), NFr(blocksize), ccdf_all_emp)
+    #quantile_base = quantile(qoisnaps, 1-1/blocksize)
+    ccdf_all_emp = CCDF_empirical(filter(>(-Inf), qoisnaps); Nbin=60)
+    tast_all_emp = TailStatistics(NFr(1), NFr(1), ccdf_all_emp)
 
     # GEV analysis
     Nblocks = div(length(qoisnaps), blocksize)
