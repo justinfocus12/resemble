@@ -115,12 +115,12 @@ struct TailStatistics{NFr<:Real}
     ccdfcond::CCDF{NFr} # first entry should be 1 
     retpers::Vector{NFr} 
 end
-function TailStatistics(baseline_return_period::NFr, ccdfcond::CCDF{NFr}) where NFr<:Real
-    retpers = fill(NFr(NaN), length(ccdfcond.levels))
+function TailStatistics(baseline_return_period::NFr, time_horizon::NFr, ccdfcond_per_time_horizon::CCDF{NFr}) where NFr<:Real
+    retpers = fill(NFr(NaN), length(ccdfcond_per_time_horizon.levels))
     retpers[1] = baseline_return_period
-    idx = 1 .+ findall(ccdfcond.excprobs[2:end] .> 0)
-    retpers[idx] .= -baseline_return_period ./ log1p.(-(-expm1(-1)*ccdfcond.excprobs[idx]))
-    return TailStatistics(ccdfcond, retpers)
+    idx = 1 .+ findall(ccdfcond_per_time_horizon.excprobs[2:end] .> 0)
+    retpers[idx] .= -baseline_return_period ./ log1p.(-(-expm1(-time_horizon/baseline_return_period)*ccdfcond_per_time_horizon.excprobs[idx]))
+    return TailStatistics(ccdfcond_per_time_horizon, retpers)
 end
 function TailStatistics(gevpar::GEVParams, blocksize::Int64, levels::Vector{NFr}) where NFr<:Real
     @unpack location,scale,shape = gevpar
@@ -134,7 +134,7 @@ function TailStatistics(gevpar::GEVParams, blocksize::Int64, levels::Vector{NFr}
         excprobs .= 1 .- exp.(-exp.(-zs))
     end
     ccdfcond = CCDF(levels, excprobs)
-    return TailStatistics(NFr(blocksize), ccdfcond)
+    return TailStatistics(NFr(blocksize), NFr(blocksize), ccdfcond)
 end
 function TailStatistics(gpdpar::GPDParams, threshold_return_period::NFr, levels::Vector{NFr}) where NFr<:Real
     @unpack threshold,scale,shape = gpdpar
@@ -148,21 +148,21 @@ function TailStatistics(gpdpar::GPDParams, threshold_return_period::NFr, levels:
         excprobs .= exp.(-zs)
     end
     ccdfcond = CCDF(levels, excprobs)
-    return TailStatistics(threshold_return_period, ccdfcond)
+    return TailStatistics(threshold_return_period, threshold_return_period, ccdfcond)
 end
     
 
-function estimate_probability_evt(qoisnaps::Vector{NFr}, blocksize::Int64) where NFr<:Real
+function estimate_tailstats_evt(qoisnaps::Vector{NFr}, blocksize::Int64) where NFr<:Real
 
     quantile_base = quantile(qoisnaps, 1-1/blocksize)
     ccdf_all_emp = CCDF_empirical(filter(>(quantile_base), qoisnaps); Nbin=60)
-    tast_all_emp = TailStatistics(NFr(blocksize), ccdf_all_emp)
+    tast_all_emp = TailStatistics(NFr(blocksize), NFr(blocksize), ccdf_all_emp)
 
     # GEV analysis
     Nblocks = div(length(qoisnaps), blocksize)
     block_maxima = maximum(reshape(qoisnaps[1:(Nblocks*blocksize)], (blocksize,Nblocks)); dims=1)[1,:]
     ccdf_bmx_emp = CCDF_empirical(block_maxima; Nbin=60)
-    tast_bmx_emp = TailStatistics(NFr(blocksize), ccdf_bmx_emp)
+    tast_bmx_emp = TailStatistics(NFr(blocksize), NFr(blocksize), ccdf_bmx_emp)
     gevmodel = Ext.gevfitpwm(block_maxima)
     gevpar = GEVParams(; location=NFr(Ext.location(gevmodel)[]), scale=NFr(Ext.scale(gevmodel)[]), shape=NFr(Ext.shape(gevmodel)[]))
     tast_bmx_gev = TailStatistics(gevpar, blocksize, ccdf_bmx_emp.levels)
@@ -174,7 +174,7 @@ function estimate_probability_evt(qoisnaps::Vector{NFr}, blocksize::Int64) where
     qoispeak,itspeak = Resemble.find_peaks_over_threshold(qoisnaps,threshold,div(blocksize,1))
     threshold_return_period = mean(diff(itspeak))
     ccdf_pot_emp = CCDF_empirical(qoispeak; Nbin=60, xlo=threshold)
-    tast_pot_emp = TailStatistics(NFr(threshold_return_period), ccdf_pot_emp)
+    tast_pot_emp = TailStatistics(NFr(threshold_return_period), NFr(threshold_return_period), ccdf_pot_emp)
     gpmodel = Ext.gpfitpwm(qoispeak .- threshold)
     @infiltrate !all(isfinite.(gpmodel.θ̂))
     try

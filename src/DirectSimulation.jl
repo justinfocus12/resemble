@@ -65,7 +65,7 @@ function compute_plot_return_curves(
     if recompute
         qoistats = Vector{NamedTuple}()
         for blocksize = blocksizes
-            tasts = estimate_probability_evt(qoisnaps, blocksize)
+            tasts = estimate_tailstats_evt(qoisnaps, blocksize)
             push!(qoistats, (; blocksize, tasts...))
         end
         jldopen(statsfile,"w") do f; f["qoistats"] = qoistats; end

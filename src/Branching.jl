@@ -91,6 +91,11 @@ function set_next_ast(UniformCapacity::AbstractNextASTRule, scrd::BranchingScore
 end
 # -----------------------------------------------------------
 # ----------- Post-analysis ------------
+
+function load_qoi(ense::Ensemble, scrd::BranchingScorecard{NFr}, qoiname::Symbol) where NFr<:Real
+    return map(m->ense.scrd.qois[qoiname][m], 1:Ensemble.enssize(ense))
+end
+
 function plot_spaghetti(
         ense::Ensemble, scrd::BranchingScorecard{NFr}, alpm::BranchingParams{NFr}, qoiname::Symbol;
         plotdir::String,

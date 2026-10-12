@@ -12,6 +12,8 @@ function integrate_and_observe end
 function get_sime_init(::AbstractMemberFDIC) end
 function get_duration(::AbstractMemberFDIC) end
 
+get_sime_init(memb::Int64, ense::Ensemble) = get_sime_init(ense.memlist[memb].fdic)
+
 function save_algo_state(ense::Ensemble, scrd::AbstractScorecard, rootdir::String)
     write_ensemble(ense, rootdir)
     write_scorecard(scrd, rootdir)
