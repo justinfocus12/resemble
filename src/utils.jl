@@ -93,12 +93,16 @@ function dot2p(s)
     return replace(s,"."=>"p")
 end
 
+function Base.:*(s1::Symbol, s2::Union{String,Symbol})
+    return Symbol(String(s1)*String(s2))
+end
+
 function subscr(k::Int64)
     sss_onedigit = ["₀","₁","₂","₃","₄","₅","₆","₇","₈","₉"]
     kdigs = reverse(digits(abs(k)))
     ss = join([sss_onedigit[kd+1] for kd=kdigs])
     if k < 0
-        ss = "⁻" * ss
+        ss = "₋" * ss
     end
     return ss
 end
