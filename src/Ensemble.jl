@@ -13,13 +13,41 @@ end
 
 struct Ensemble
     memlist::Vector{EnsembleMember}
-    famtree::Graphs.DiGraph
+    famtree::Graphs.AbstractGraph #DiGraph
     function Ensemble() 
         memlist = Vector{EnsembleMember}([])
         famtree = Graphs.SimpleDiGraph(0)
         return new(memlist, famtree)
     end
 end
+
+struct DisjointUnionDiGraph <: Graphs.AbstractGraph
+    subDiGraphs::Vector{Graphs.DiGraph}
+    addresses::Vector{Tuple{Int64,Int64}} # says which subgraph the givn vertex falls into
+end
+
+
+function Graphs.add_vertex!(g::DisjointUnionDiGraph, parentmemb::Ornt{Int64}=nothing)
+    Graphs.add_vertex!(g)
+    if isnothing(parentmemb)
+        newdig = Graphs.SimpleDiGraph(1)
+        push!(g.subDiGraphs, newdig)
+        push!(g.addresses, (length(g.subDiGraphs)+1, 1))
+        Graphs.add_edge!(g, parentmemb, Graphs.nv(g))
+    else
+        i_dig,i_parent = g.addresses[parentmemb]
+        subdig = g.subDiGraphs[i_dig]
+        Graphs.add_vertex!(subdig)
+        Graphs.add_edge!(subdig, i_parent, Graphs.nv(subdig))
+    end
+end
+
+
+
+
+
+function get_fdic(memb::Int64, ense::Ensemble) end
+
 
 function enssize(ense::Ensemble); return length(ense.memlist); end # overloads the size method
 
