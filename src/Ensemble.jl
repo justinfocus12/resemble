@@ -10,38 +10,71 @@ struct EnsembleMember
     sime_init::Int64 # time is measured in "SI" units: snapshot index 
     Nsnap::Int64 # how many time intervals are in this trajectory segment
 end
-
-struct Ensemble
-    memlist::Vector{EnsembleMember}
-    famtree::Graphs.AbstractGraph #DiGraph
-    function Ensemble() 
-        memlist = Vector{EnsembleMember}([])
-        famtree = Graphs.SimpleDiGraph(0)
-        return new(memlist, famtree)
-    end
-end
-
-struct DisjointUnionDiGraph <: Graphs.AbstractGraph
-    subDiGraphs::Vector{Graphs.DiGraph}
+# Extend Graphs to allow disjoint unions 
+struct DisjointUnionDiGraph{Int64} <: Graphs.AbstractGraph{Int64}
+    subDiGraphs::Vector{Graphs.DiGraph{Int64}}
     addresses::Vector{Tuple{Int64,Int64}} # says which subgraph the givn vertex falls into
 end
+function DisjointUnionDiGraph()
+    digs = Vector{Graphs.DiGraph{Int64}}([])
+    addresses = Vector{Tuple{Int64,Int64}}([])
+    g = DisjointUnionDiGraph(digs, addresses)
+    return g
+end
 
-
-function Graphs.add_vertex!(g::DisjointUnionDiGraph, parentmemb::Ornt{Int64}=nothing)
+function Graphs.add_vertex!(g::DisjointUnionDiGraph{Int64}, parentmemb::Ornt{Int64}=nothing)
     Graphs.add_vertex!(g)
     if isnothing(parentmemb)
         newdig = Graphs.SimpleDiGraph(1)
         push!(g.subDiGraphs, newdig)
         push!(g.addresses, (length(g.subDiGraphs)+1, 1))
-        Graphs.add_edge!(g, parentmemb, Graphs.nv(g))
     else
         i_dig,i_parent = g.addresses[parentmemb]
         subdig = g.subDiGraphs[i_dig]
         Graphs.add_vertex!(subdig)
         Graphs.add_edge!(subdig, i_parent, Graphs.nv(subdig))
+        Graphs.add_edge!(g, parentmemb, Graphs.nv(g))
     end
 end
 
+#EnsFamTree = Union{Graphs.SimpleDiGraph{Int64}, DisjointUnionDiGraph{Int64}}
+
+function Base.join(gs::Graphs.SimpleDiGraph{Int64}...)
+    digs = vcat(gs...)
+    addresses = Vector{Tuple{Int64,Int64}}([])
+    for (i,g) in enumerate(gs)
+        append!(addresses, [(i,j) for j=1:Graphs.nv(g)])
+    end
+    return DisjointUnionDiGraph(digs,addresses)
+end
+
+function Base.append!(g::DisjointUnionDiGraph{Int64}, h::Graphs.SimpleDiGraph{Int64})
+    num_digs = length(g.subDiGraphs)
+    append!(g.addresses, [(num_digs+1,j) for j=1:Graphs.nv(h)])
+    append!(g.subDiGraphs, h)
+end
+
+struct Ensemble
+    memlist::Vector{EnsembleMember}
+    famtree::Graphs.AbstractGraph{Int64} #DiGraph
+end
+function Ensemble() 
+    memlist = Vector{EnsembleMember}([])
+    famtree = Graphs.SimpleDiGraph{Int64}(0)
+    return new(memlist, famtree)
+end
+function Ensemble_DisjointUnion()
+    memlist = Vector{EnsembleMember}([])
+    famtree = DisjointUnionDiGraph()
+    @infiltrate
+    return Ensemble(memlist, famtree)
+end
+
+function join_ensembles(ense1::Ensemble, ense2::Ensemble)
+    memlist = vcat(ense1.memlist, ense2.memlist)
+    famtree = join_digraphs(ense1.famtree, ense2.famtree)
+    ense = Ensemble(memlist, famtree)
+end
 
 
 
