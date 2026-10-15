@@ -2,8 +2,8 @@ function get_pert(::AbstractMemberFDIC) end
 function get_sime_pert(::AbstractMemberFDIC) end
 function build_fdic_from_trunk end
 
-abstract type AbstractNextASTRule end
-struct UniformCapacity <: AbstractNextASTRule end
+abstract type AbstractNextWhorlRule end
+struct UniformWhorls <: AbstractNextWhorlRule end
 
 Base.@kwdef struct BranchingParams{NFr<:Real} <: AbstractAlgoParams
     # ----------- meant to be constant ----------
@@ -12,6 +12,7 @@ Base.@kwdef struct BranchingParams{NFr<:Real} <: AbstractAlgoParams
     astmax::Int64 # Longest possible advance split time  (measured in snaps), which might determine when to seed restarts 
     bst::Int64 # how long after the target sime to run  (measured in snaps) 
     qoinames::NTuple{Nqoi,Symbol} where Nqoi
+    # TODO expose more of the AST-choosing logic by including ASTRule as a field 
     # ----------- meant to be mutable ------------
     asts::Vector{Int64}
     whorlcaps::Vector{Int64}
@@ -83,7 +84,7 @@ end
 
 # -------- Common ways the next AST might be chosen --------
 # TODO make multiple dispatches of a single function, set_next_ast, and dispatch on a "rule" type where UniformCapaticity will be one subtype 
-function set_next_ast(UniformCapacity::AbstractNextASTRule, scrd::BranchingScorecard{NFr}, alpm::BranchingParams{NFr}) where NFr<:Real
+function set_next_ast(rule::UniformWhorls, scrd::BranchingScorecard{NFr}, alpm::BranchingParams{NFr}) where NFr<:Real
     Nast = length(alpm.asts)
     whorl_populations = length.(get_membs_by_whorl.(1:Nast, Ref(scrd)))
     i_astnew = argmax(alpm.whorlcaps .- whorl_populations)

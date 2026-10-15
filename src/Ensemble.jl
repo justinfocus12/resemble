@@ -34,6 +34,7 @@ function Graphs.add_vertex!(g::DisjointUnionDiGraph{Int64}, parentmemb::Ornt{Int
         Graphs.add_vertex!(subdig)
         Graphs.add_edge!(subdig, i_parent, Graphs.nv(subdig))
         Graphs.add_edge!(g, parentmemb, Graphs.nv(g))
+        push!(g.addresses, (i_dig, Graphs.nv(subdig)))
     end
 end
 
@@ -48,6 +49,19 @@ function Base.join(gs::Graphs.SimpleDiGraph{Int64}...)
     return DisjointUnionDiGraph(digs,addresses)
 end
 
+function nsubens(ense::Ensemble) # counts the number of sub-ensembles in the 
+    if isa(ense.famtree, DisjointUnionDiGraph{Int64})
+        return length(ense.famtree.subDiGraphs)
+    end
+    error("nsubens only defined for ensembles whose family tree is a DisjointUnionDiGraph")
+end
+
+function subenssizes(ense::Ensemble)
+    if isa(ense.famtree, DisjointUnionDiGraph{Int64})
+        return map(i->Graphs.nv(ense.famtree.subDiGraphs[i]), 1:nsubens(ense))
+    end
+    error("nsubenssizes only defined for ensembles whose family tree is a DisjointUnionDiGraph")
+end
 function Base.append!(g::DisjointUnionDiGraph{Int64}, h::Graphs.SimpleDiGraph{Int64})
     num_digs = length(g.subDiGraphs)
     append!(g.addresses, [(num_digs+1,j) for j=1:Graphs.nv(h)])
@@ -66,18 +80,19 @@ end
 function Ensemble_DisjointUnion()
     memlist = Vector{EnsembleMember}([])
     famtree = DisjointUnionDiGraph()
-    @infiltrate
     return Ensemble(memlist, famtree)
 end
 
-function join_ensembles(ense1::Ensemble, ense2::Ensemble)
+function Base.join(ense1::Ensemble, ense2::Ensemble)
     memlist = vcat(ense1.memlist, ense2.memlist)
-    famtree = join_digraphs(ense1.famtree, ense2.famtree)
+    famtree = join(ense1.famtree, ense2.famtree)
     ense = Ensemble(memlist, famtree)
 end
 
-
-
+function Base.append!(ense1::Ensemble, ense2::Ensemble)
+    append!(ense1.memlist, ense2.memlist)
+    append!(ense1.famtree, ense2.famtree)
+end
 
 function get_fdic(memb::Int64, ense::Ensemble) end
 

@@ -20,6 +20,9 @@ struct CCDF{NFr<:Real}
     levels::Vector{NFr}
     excprobs::Vector{NFr}
 end
+struct CCDF_empty(NFr::Type{<:Real})
+    return CCDF(NFr[], NFr[])
+end
 
 function CCDF_empirical(
         xs::AbstractVector{NFr}
