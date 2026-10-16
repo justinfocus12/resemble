@@ -83,8 +83,8 @@ function evolve_algo_state!(ense::Ensemble, scrd::BranchingScorecard{NFr}, fdic:
 end
 
 # -------- Common ways the next AST might be chosen --------
-# TODO make multiple dispatches of a single function, set_next_ast, and dispatch on a "rule" type where UniformCapaticity will be one subtype 
-function set_next_ast(rule::UniformWhorls, scrd::BranchingScorecard{NFr}, alpm::BranchingParams{NFr}) where NFr<:Real
+# TODO make multiple dispatches of a single function, set_next_whorl, and dispatch on a "rule" type where UniformCapaticity will be one subtype 
+function set_next_whorl(rule::UniformWhorls, scrd::BranchingScorecard{NFr}, alpm::BranchingParams{NFr}) where NFr<:Real
     Nast = length(alpm.asts)
     whorl_populations = length.(get_membs_by_whorl.(1:Nast, Ref(scrd)))
     i_astnew = argmax(alpm.whorlcaps .- whorl_populations)

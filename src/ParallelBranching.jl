@@ -39,22 +39,34 @@ function initialize_ensemble(fdics_root::Vector{AbstractMemberFDIC}, alpm::Paral
 end
 
 # ----- example of choosing next branch ----
+# code that can go inside of "build_fdic"
 function set_next_branch_whorl(nebr::UniformBranchesWhorls,  ense::Ensemble, scrd::ParallelBranchingScorecard{NFr}, alpm::ParallelBranchingParams{NFr}, phpm::AbstractPhysicsParams{NFr}) where NFr<:Real
     branch_sizes = nsubenssizes(ense)
     branch = argmin(branch_sizes)
-    whorl = set_next_ast(UniformBranches(), scrd.brscrds[branch], alpm.bralpms[branch])
+    whorl = set_next_whorl(UniformWhorls(), scrd.brscrds[branch], alpm.bralpms[branch]) # calling the routine from Branching
     return branch,whorl
 end
 # -----------------------------------------
 
-function extend_ensemble!(nebr::AbstractNextBranchRule, ense::Ensemble, scrd::ParallelBranchingScorecard{NFr}, alpm::ParallelBranchingParams{NFr}, phpm::AbstractPhysicsParams{NFr}) where NFr<:Real
-    branch,whorl = set_next_branch_whorl(nebr, ense, scrd, alpm, phpm)
-    if ib <= Resemble.numdigs(ense)
-        fdic = build_fdic_from_trunk(subense, scrd.brscrds[ib], alpm.bralpms[ib], phpm.brphpms[ib])
-        # TODO make a higher-level function to build the fdic from trunk (and call them trunks, not branches)
+function extend_ensemble!(ense::Ensemble, scrd::ParallelBranchingScorecard{NFr}, alpm::ParallelBranchingParams{NFr}, phpm::AbstractPhysicsParams{NFr}) where NFr<:Real
+    fdic,parentmemb = build_fdic(ense, scrd, alpm, phpm)
+    evolve_algo_state!(ense, scrd, fdic, alpm, phpm; parentmemb)
+end
 
-
-
-
-
+function evolve_algo_state!(ense::Ensemble, scrd::ParallelBranchingScorecard{NFr}, fdic::AbstractMemberFDIC, alpm::ParallelBranchingParams{NFr}, phpm::AbstractPhysicsParams{NFr}; parentmemb::Ornt{Int64}) where NFr<:Real
+    # ---------- the main computation happens here ---------
+    qois = integrate_and_observe(phpm, fdic, alpm) 
+    # ------------------------------------------------------
+    for qoiname = alpm.qoinames
+        push!(scrd.qois[qoiname], qois[qoiname])
+    end
+    push!(scrd.perts, get_pert(fdic))
+    push!(scrd.simes_pert, get_sime_pert(fdic))
+    ast_new = alpm.sime_target-get_sime_pert(fdic)
+    whorl = findfirst(==(ast_new), alpm.asts)
+    @infiltrate isnothing(whorl)
+    push!(scrd.whorl_by_memb, whorl) 
+    whorl_size = sum(==(whorl), scrd.whorl_by_memb)
+    push!(scrd.branchrank_by_memb, whorl_size)
+    add_member!(ense, EnsembleMember(fdic, get_sime_init(fdic), get_duration(fdic,alpm)); parentmemb)
 end
