@@ -29,12 +29,9 @@ function initialize_ensemble(fdics_root::Vector{AbstractMemberFDIC}, alpm::Paral
     scrd = ParallelBranchingScorecard()
     qoiccdfs = (; (qn=>Vector{CCDF}([]) for qn=alpm.qoinames)...)
     for (i_root,fdic_root) in enumerate(fdics_root)
-        ense_root,scrd_root = initialize_ensemble(fdic_root, alpm.bralpms[i_root], phpm.brphpms[i_root])
-        append!(ense, ense_root)
-        append!(scrd.brscrds, scrd_root)
-        for qn = alpm.qoinames
-            append!(scrd.qoiccdfs[qn], CCDF_empty())
-        end
+        brense_root,brscrd_root = initialize_ensemble(fdic_root, alpm.bralpms[i_root], phpm.brphpms[i_root])
+        append!(brense, brense_root)
+        append!(scrd.brscrds, brscrd_root)
     end
 end
 
@@ -49,8 +46,17 @@ end
 # -----------------------------------------
 
 function extend_ensemble!(ense::Ensemble, scrd::ParallelBranchingScorecard{NFr}, alpm::ParallelBranchingParams{NFr}, phpm::AbstractPhysicsParams{NFr}) where NFr<:Real
-    fdic,parentmemb = build_fdic(ense, scrd, alpm, phpm)
-    evolve_algo_state!(ense, scrd, fdic, alpm, phpm; parentmemb)
+    new_member_info = build_fdic(ense, scrd, alpm, phpm)
+    (; parentmemb) = new_member_info
+    if isnothing(new_member_info.parentmemb) # the subroutine has decided to launch a new branching
+        (; fdic_root,bralpm) = new_member_info
+        brense_root,brscrd_root = initialize_ensemble(fdic_root,bralpm)
+        append!(ense, brense_root)
+        append!(scrd.brscrds,brscrd_root)
+        return
+    end
+    (; brfdic) = new_member_info
+    evolve_algo_state!(ense, scrd, fdic_new, alpm, phpm; parentmemb)
 end
 
 function evolve_algo_state!(ense::Ensemble, scrd::ParallelBranchingScorecard{NFr}, fdic::AbstractMemberFDIC, alpm::ParallelBranchingParams{NFr}, phpm::AbstractPhysicsParams{NFr}; parentmemb::Ornt{Int64}) where NFr<:Real

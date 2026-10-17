@@ -70,7 +70,7 @@ end
 
 struct Ensemble
     memlist::Vector{EnsembleMember}
-    famtree::Graphs.AbstractGraph{Int64} #DiGraph
+    famtree::Graphs.AbstractGraph{Int64} 
 end
 function Ensemble() 
     memlist = Vector{EnsembleMember}([])
@@ -115,6 +115,7 @@ function write_ensemble(ense::Ensemble, rootdir::String)
 end
 
 # -------- Graphs utilities ----------------
+
 
 function num_whorls(gg::Graphs.DiGraph; born_rule=first)
     (Graphs.nv(gg) == 0) && error("Ill-defined depth for empty graph")
