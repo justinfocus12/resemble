@@ -24,15 +24,16 @@ Base.@kwdef struct ParallelBranchingScorecard{NFr<:Real} <: AbstractScorecard
     trunk_by_memb::Vector{Int64} = [] # each trunk is associated with a different ParallelBranching instance 
 end
 
-function initialize_ensemble(fdics_root::Vector{AbstractMemberFDIC}, alpm::ParallelBranchingParams{NFr}, phpm::AbstractPhysicsParams{NFr}) where NFr<:Real
+function initialize_ensemble(brfdics_root::Vector{AbstractMemberFDIC}, alpm::ParallelBranchingParams{NFr}, phpm::AbstractPhysicsParams{NFr}) where NFr<:Real
     ense = Ensemble_DisjointUnion()
     scrd = ParallelBranchingScorecard()
     qoiccdfs = (; (qn=>Vector{CCDF}([]) for qn=alpm.qoinames)...)
-    for (i_root,fdic_root) in enumerate(fdics_root)
-        brense_root,brscrd_root = initialize_ensemble(fdic_root, alpm.bralpms[i_root], phpm.brphpms[i_root])
-        append!(brense, brense_root)
+    for (i_root,brfdic_root) in enumerate(brfdics_root)
+        brense_root,brscrd_root = initialize_ensemble(brfdic_root, alpm.bralpms[i_root], phpm.brphpms[i_root])
+        append!(ense, brense_root)
         append!(scrd.brscrds, brscrd_root)
     end
+    return ense,scrd
 end
 
 # ----- example of choosing next branch ----
