@@ -10,6 +10,10 @@ struct EnsembleMember
     sime_init::Int64 # time is measured in "SI" units: snapshot index 
     Nsnap::Int64 # how many time intervals are in this trajectory segment
 end
+struct Ensemble
+    memlist::Vector{EnsembleMember}
+    famtree::Graphs.AbstractGraph{Int64} 
+end
 # Extend Graphs to allow disjoint unions 
 struct DisjointUnionDiGraph{Int64} <: Graphs.AbstractGraph{Int64}
     subDiGraphs::Vector{Graphs.DiGraph{Int64}}
@@ -68,14 +72,10 @@ function Base.append!(g::DisjointUnionDiGraph{Int64}, h::Graphs.SimpleDiGraph{In
     append!(g.subDiGraphs, h)
 end
 
-struct Ensemble
-    memlist::Vector{EnsembleMember}
-    famtree::Graphs.AbstractGraph{Int64} 
-end
 function Ensemble() 
     memlist = Vector{EnsembleMember}([])
     famtree = Graphs.SimpleDiGraph{Int64}(0)
-    return new(memlist, famtree)
+    return Ensemble(memlist, famtree)
 end
 function Ensemble_DisjointUnion()
     memlist = Vector{EnsembleMember}([])

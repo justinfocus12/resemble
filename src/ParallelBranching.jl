@@ -3,31 +3,35 @@
 #
 abstract type AbstractNextBranchWhorlRule end # which branching to split next 
 struct UniformBranchesWhorls <: AbstractNextBranchWhorlRule end
+function build_fdic end
 
 Base.@kwdef struct ParallelBranchingParams{NFr<:Real} <: AbstractAlgoParams
-    qoinames::Ntuple{Nqoi,Symbol} where Nqoi # these must be shared across all the sub-alpms 
-    bralpms::Vector{BranchingParams} 
+    qoinames::NTuple{Nqoi,Symbol} where Nqoi # these must be shared across all the sub-alpms 
+    bralpms::Vector{BranchingParams{NFr}} 
 end
-function slug(alpm::ParallelBranchingParams{NFr}) where NFr<Real
+function slug(alpm::ParallelBranchingParams{NFr}) where NFr<:Real
     s = @sprintf("ParallelBranching") # TODO add more bells an whistles in a concise way
     return s
 end
 
-function fullsize(alpm::ParallelBranchingParams{NFr}) where NFr<Real
+function fullsize(alpm::ParallelBranchingParams{NFr}) where NFr<:Real
     return sum(fullsize.(alpm.bralpms))
 end
 
 
-Base.@kwdef struct ParallelBranchingScorecard{NFr<:Real} <: AbstractScorecard
-    brscrds::Vector{BranchingScorecard} = []
-    qoiccdfs::NamedTuple{qoinames,NTuple{Vector{CCDF},Nqoi}} where {qoinames,Nqoi}
+Base.@kwdef struct ParallelBranchingScorecard{NFr<:Real} <: AbstractScorecard{NFr}
+    brscrds::Vector{BranchingScorecard{NFr}} = []
+    qoiccdfs::NamedTuple{qoinames,NTuple{Nqoi,Vector{CCDF}}} where {qoinames,Nqoi}
     trunk_by_memb::Vector{Int64} = [] # each trunk is associated with a different ParallelBranching instance 
 end
 
-function initialize_ensemble(brfdics_root::Vector{AbstractMemberFDIC}, alpm::ParallelBranchingParams{NFr}, phpm::AbstractPhysicsParams{NFr}) where NFr<:Real
+function initialize_ensemble(brfdics_root::Vector{<:AbstractMemberFDIC}, alpm::ParallelBranchingParams{NFr}, phpm::AbstractPhysicsParams{NFr}) where NFr<:Real
     ense = Ensemble_DisjointUnion()
-    scrd = ParallelBranchingScorecard()
+    brscrds = BranchingScorecard{NFr}[]
     qoiccdfs = (; (qn=>Vector{CCDF}([]) for qn=alpm.qoinames)...)
+    trunk_by_memb = Int64[]
+    @infiltrate
+    scrd = ParallelBranchingScorecard(; brscrds, qoiccdfs, trunk_by_mmb)
     for (i_root,brfdic_root) in enumerate(brfdics_root)
         brense_root,brscrd_root = initialize_ensemble(brfdic_root, alpm.bralpms[i_root], phpm.brphpms[i_root])
         append!(ense, brense_root)
