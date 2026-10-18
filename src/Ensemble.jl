@@ -69,7 +69,7 @@ end
 function Base.append!(g::DisjointUnionDiGraph{Int64}, h::Graphs.SimpleDiGraph{Int64})
     num_digs = length(g.subDiGraphs)
     append!(g.addresses, [(num_digs+1,j) for j=1:Graphs.nv(h)])
-    append!(g.subDiGraphs, h)
+    push!(g.subDiGraphs, h)
 end
 
 function Ensemble() 

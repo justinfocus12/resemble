@@ -3,6 +3,7 @@
 #
 abstract type AbstractNextBranchWhorlRule end # which branching to split next 
 struct UniformBranchesWhorls <: AbstractNextBranchWhorlRule end
+struct ADOpt <: AbstractNextBranchWhorlRule end
 function build_fdic end
 
 Base.@kwdef struct ParallelBranchingParams{NFr<:Real} <: AbstractAlgoParams
@@ -20,32 +21,55 @@ end
 
 
 Base.@kwdef struct ParallelBranchingScorecard{NFr<:Real} <: AbstractScorecard{NFr}
-    brscrds::Vector{BranchingScorecard{NFr}} = []
-    qoiccdfs::NamedTuple{qoinames,NTuple{Nqoi,Vector{CCDF}}} where {qoinames,Nqoi}
+    # Same structure as BranchingScorecard, but each field gets concatenated 
+    perts::Vector{Vector{NFr}} = []
+    simes_pert::Vector{Int64} = []
+    # convenience arrays to track tree structure 
+    whorl_by_memb::Vector{Int64} = [] # which whorl each member branches from. 
+    branchrank_by_memb::Vector{Int64} = [] # each member's seniority within its own whorl
+    qois::NamedTuple{qoinames,NTuple{Nqoi,Vector{Array{NFr}}}} where {qoinames,Nqoi} # (quantity of interest, ensemble member, sime)
+    # Additional global address information (redundant with Ensemble.addresses)
     trunk_by_memb::Vector{Int64} = [] # each trunk is associated with a different ParallelBranching instance 
 end
 
+function Base.push!(scrd::ParallelBranchingScorecard{NFr}, brscrd::BranchingScorecard{NFr}, whorl::Int64) where NFr<:Real
+    for fieldname = setdiff(fieldnames(BranchingScorecard), (:qois,))
+        push!(getfield(scrd,fieldname),getfield(brscrd,fieldname))
+    end
+    for qoiname = scrd.qoinames
+        append!(scrd.qois[qoiname], brscrd.qois[qoiname])
+    end
+    scrd.whorl = whorl
+    # TODO keep refactoring
+end
+
+
 function initialize_ensemble(brfdics_root::Vector{<:AbstractMemberFDIC}, alpm::ParallelBranchingParams{NFr}, phpm::AbstractPhysicsParams{NFr}) where NFr<:Real
     ense = Ensemble_DisjointUnion()
-    brscrds = BranchingScorecard{NFr}[]
-    qoiccdfs = (; (qn=>Vector{CCDF}([]) for qn=alpm.qoinames)...)
+    brscrd = BranchingScorecard{NFr}
     trunk_by_memb = Int64[]
-    @infiltrate
-    scrd = ParallelBranchingScorecard(; brscrds, qoiccdfs, trunk_by_mmb)
+    scrd = ParallelBranchingScorecard(; 
+                                      (; (fn=>getfield(brscrd, fn) for fn=fieldnames(BranchingScorecard))...), 
+                                      trunk_by_memb
+                                     )
     for (i_root,brfdic_root) in enumerate(brfdics_root)
         brense_root,brscrd_root = initialize_ensemble(brfdic_root, alpm.bralpms[i_root], phpm.brphpms[i_root])
         append!(ense, brense_root)
-        append!(scrd.brscrds, brscrd_root)
+        push!(scrd.brscrds, brscrd_root)
     end
     return ense,scrd
 end
 
-# ----- example of choosing next branch ----
+# ----- examples of choosing next branch ----
 # code that can go inside of "build_fdic"
-function set_next_branch_whorl(nebr::UniformBranchesWhorls,  ense::Ensemble, scrd::ParallelBranchingScorecard{NFr}, alpm::ParallelBranchingParams{NFr}, phpm::AbstractPhysicsParams{NFr}) where NFr<:Real
-    branch_sizes = nsubenssizes(ense)
+function set_next_branch_whorl(nbwr::UniformBranchesWhorls,  ense::Ensemble, scrd::ParallelBranchingScorecard{NFr}, alpm::ParallelBranchingParams{NFr}, phpm::AbstractPhysicsParams{NFr}) where NFr<:Real
+    branch_sizes = subenssizes(ense)
     branch = argmin(branch_sizes)
     whorl = set_next_whorl(UniformWhorls(), scrd.brscrds[branch], alpm.bralpms[branch]) # calling the routine from Branching
+    return branch,whorl
+end
+function set_next_branch_whorl(nbwr::ADOpt,  ense::Ensemble, scrd::ParallelBranchingScorecard{NFr}, alpm::ParallelBranchingParams{NFr}, phpm::AbstractPhysicsParams{NFr}) where NFr<:Real
+    # TODO us automatic differentiation to choose the best next whorl and branch to perturb
     return branch,whorl
 end
 # -----------------------------------------
@@ -55,18 +79,19 @@ function extend_ensemble!(ense::Ensemble, scrd::ParallelBranchingScorecard{NFr},
     (; parentmemb) = new_member_info
     if isnothing(new_member_info.parentmemb) # the subroutine has decided to launch a new branching
         (; fdic_root,bralpm) = new_member_info
-        brense_root,brscrd_root = initialize_ensemble(fdic_root,bralpm)
+        brense_root,brscrd_root = initialize_ensemble(fdic_root.brfdic,bralpm)
         append!(ense, brense_root)
         append!(scrd.brscrds,brscrd_root)
         return
     end
-    (; brfdic) = new_member_info
-    evolve_algo_state!(ense, scrd, fdic_new, alpm, phpm; parentmemb)
+    (; fdic) = new_member_info
+    evolve_algo_state!(ense, scrd, fdic, alpm, phpm; parentmemb)
 end
 
 function evolve_algo_state!(ense::Ensemble, scrd::ParallelBranchingScorecard{NFr}, fdic::AbstractMemberFDIC, alpm::ParallelBranchingParams{NFr}, phpm::AbstractPhysicsParams{NFr}; parentmemb::Ornt{Int64}) where NFr<:Real
     # ---------- the main computation happens here ---------
-    qois = integrate_and_observe(phpm, fdic, alpm) 
+    home_trunk = ense.famtree.addresses[parentmemb][1]
+    qois = integrate_and_observe(home_trunk, phpm, fdic, alpm) 
     # ------------------------------------------------------
     for qoiname = alpm.qoinames
         push!(scrd.qois[qoiname], qois[qoiname])
