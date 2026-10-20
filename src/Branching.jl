@@ -97,36 +97,54 @@ function load_qoi(ense::Ensemble, scrd::BranchingScorecard{NFr}, qoiname::Symbol
     return map(m->ense.scrd.qois[qoiname][m], 1:Ensemble.enssize(ense))
 end
 
-function plot_spaghetti(
+function plot_qoi_spaghetti(
         ense::Ensemble, scrd::BranchingScorecard{NFr}, alpm::BranchingParams{NFr}, qoiname::Symbol;
-        plotdir::String,
-        label::String="",
+        figfile::String,
+        figlabel::String="",
+        leglabel::String="",
         tofs::Function=identity, # time as a function of sime 
+        dtofds::Function=identity, # time as a function of sime 
     ) where NFr<:Real
-    sroot = alpm.sime_root 
-    starg = alpm.sime_target
-    Nsnap_trunk = get_Nsnap_trunk(alpm)
-    Nmemb = Resemble.enssize(ense)
-    ts_pert = tofs.(scrd.simes_pert)
-    Nast = length(alpm.asts)
-
     thmax = theme_ax()
-    fig = Figure(size=(600,240))
+    thmleg = theme_legend()
+    fig = Figure(size=(700,300))
     lout = fig[1,1] = GridLayout()
-    ax = Axis(lout[1,1]; thmax..., xlabel=@sprintf("𝑡−%.2f", t0), title=label)
-    for memb = vcat(2:Nmemb, 1) 
-        ss = get_sime_root(memb).+(0:get_Nsnap(memb)-1)
-        ts = tofs.(ss)
-        linargs = (
-                   memb==1 ? (;color=:black,linestyle=(:dash,:dense)) : 
-                   (;color=ts_pert[memb], colorrange=extrema(ts_pert), colormap=:managua, linestyle=(:solid)) 
-                  )
-        lines!(ax, ts, scrd.qois[qoiname][memb]; linargs...,)
-        scatter!(ax, ts_pert[memb], scrd.Ss[memb]; color=:red, marker=:star6)
-    end
+    ax = Axis(lout[1,1]; thmax..., xscale=identity, xlabel="𝑡", title=figlabel)
+    plot_qoi_spaghetti!(ax, ense, scrd, alpm, qoiname, tofs, dtodfs)
+    leg = Legend(lout[1,2], ax, leglabel; thmleg...)
+    save(joinpath(plotdir,"spaghetti_$(qoiname).png"), fig)
+end
 
-    vlines!(ax, ts_pert; linestyle=(:dash,:dense), linewidth=0.5, color=ts_pert, colormap=:managua, colorrange=extrema(ts_pert))
-    save(joinpath(plotdir,"spaghetti.png"), fig)
+
+
+function plot_qoi_spaghetti!(
+        ax::Axis,
+        ense::Ensemble, scrd::BranchingScorecard{NFr}, alpm::BranchingParams{NFr}, qoiname::Symbol;
+        tofs::Function=identity, # time as a function of sime 
+        dtofds::Function=identity, # time as a function of sime 
+    ) where NFr<:Real
+    Nmemb = Resemble.enssize(ense)
+    tsnapss = collect(map(memb->tofs.(load_sime(memb, ense)), 1:Nmemb))
+
+    for whorl = 1:length(alpm.asts)
+        ast = alpm.asts[whorl]
+        membs = get_membs_by_whorl(whorl,scrd)
+        it1 = alpm.astmax - ast + 1
+        # ---- klug for plotting order ---
+        membs = setdiff(membs,1)
+        if alpm.asts[whorl] == maximum(alpm.asts); pushfirst!(membs, 1); end
+        # --------------
+        for i_memb = length(membs):-1:1
+            memb = membs[i_memb]
+            @show memb
+            linargs = memb==1 ? (; color=:black, linestyle=(:dash,:dense)) : (; color=whorl, colormap=:roma10, colorrange=(1,length(alpm.asts)))
+            labelargs = memb==1 ? (; label="ctrl") : i_memb==1 ? (; label=@sprintf("𝐴 = %.2f", dtofds(alpm.asts[whorl]))) : (;)
+            it1plot = memb==1 ? 1 : it1
+            lines!(ax,tsnapss[memb][it1plot:end], scrd.qois[qoiname][memb][it1plot:end]; linargs..., labelargs...)
+        end
+        vlines!(ax, tofs(alpm.sime_target - ast); color=whorl, colormap=:roma10, colorrange=(1,length(alpm.asts)))
+        vlines!(ax, tofs(alpm.sime_target); color=:black, linestyle=(:dash,:dense))
+    end
 end
 
 

@@ -14,7 +14,7 @@ struct Ensemble
     memlist::Vector{EnsembleMember}
     famtree::Graphs.AbstractGraph{Int64} 
 end
-# Extend Graphs to allow disjoint unions 
+# Extend Graphs to allow disjoint unions ... but do we really need this? 
 struct DisjointUnionDiGraph{Int64} <: Graphs.AbstractGraph{Int64}
     subDiGraphs::Vector{Graphs.DiGraph{Int64}}
     addresses::Vector{Tuple{Int64,Int64}} # says which subgraph the givn vertex falls into
@@ -26,30 +26,7 @@ function DisjointUnionDiGraph()
     return g
 end
 
-function Graphs.add_vertex!(g::DisjointUnionDiGraph{Int64}, parentmemb::Ornt{Int64}=nothing)
-    if isnothing(parentmemb)
-        newdig = Graphs.SimpleDiGraph(1)
-        push!(g.subDiGraphs, newdig)
-        push!(g.addresses, (length(g.subDiGraphs)+1, 1))
-    else
-        i_dig,i_parent = g.addresses[parentmemb]
-        subdig = g.subDiGraphs[i_dig]
-        Graphs.add_vertex!(subdig)
-        Graphs.add_edge!(subdig, i_parent, Graphs.nv(subdig))
-        push!(g.addresses, (i_dig, Graphs.nv(subdig)))
-    end
-end
 
-function Graphs.nv(g::DisjointUnionDiGraph{Int64})
-    return sum(Graphs.nv.(g.famtree.subDiGraphs))
-end
-
-function Graphs.inneighbors(g::DisjointUnionDiGraph{Int64}, v::Int64)
-    addr = g.addresses[v]
-    return Graphs.inneighbors(g.subDiGraphs[addr[1]], addr[2])
-end
-
-#EnsFamTree = Union{Graphs.SimpleDiGraph{Int64}, DisjointUnionDiGraph{Int64}}
 
 function Base.join(gs::Graphs.SimpleDiGraph{Int64}...)
     digs = vcat(gs...)
