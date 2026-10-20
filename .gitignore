@@ -47,4 +47,5 @@ scripts/compiled/
 .env
 *.swp        # Vim swap files
 *.*.swp        # Vim swap files
+*/**/.*.swp
 *~           # Backup files
