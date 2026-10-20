@@ -27,7 +27,6 @@ function DisjointUnionDiGraph()
 end
 
 function Graphs.add_vertex!(g::DisjointUnionDiGraph{Int64}, parentmemb::Ornt{Int64}=nothing)
-    Graphs.add_vertex!(g)
     if isnothing(parentmemb)
         newdig = Graphs.SimpleDiGraph(1)
         push!(g.subDiGraphs, newdig)
@@ -37,9 +36,17 @@ function Graphs.add_vertex!(g::DisjointUnionDiGraph{Int64}, parentmemb::Ornt{Int
         subdig = g.subDiGraphs[i_dig]
         Graphs.add_vertex!(subdig)
         Graphs.add_edge!(subdig, i_parent, Graphs.nv(subdig))
-        Graphs.add_edge!(g, parentmemb, Graphs.nv(g))
         push!(g.addresses, (i_dig, Graphs.nv(subdig)))
     end
+end
+
+function Graphs.nv(g::DisjointUnionDiGraph{Int64})
+    return sum(Graphs.nv.(g.famtree.subDiGraphs))
+end
+
+function Graphs.inneighbors(g::DisjointUnionDiGraph{Int64}, v::Int64)
+    addr = g.addresses[v]
+    return Graphs.inneighbors(g.subDiGraphs[addr[1]], addr[2])
 end
 
 #EnsFamTree = Union{Graphs.SimpleDiGraph{Int64}, DisjointUnionDiGraph{Int64}}
@@ -101,11 +108,25 @@ function enssize(ense::Ensemble); return length(ense.memlist); end # overloads t
 
 function add_member!(ense::Ensemble, memb::EnsembleMember; parentmemb::Ornt{Int64}=nothing)
     Nmemb = enssize(ense)
-    Graphs.add_vertex!(ense.famtree)
-    if !isnothing(parentmemb)
-        Graphs.add_edge!(ense.famtree, parentmemb, Nmemb+1)
-    end
     push!(ense.memlist, memb)
+    if isa(ense.famtree, Graphs.SimpleDiGraph)
+        Graphs.add_vertex!(ense.famtree)
+        if !isnothing(parentmemb)
+            Graphs.add_edge!(parentmmb, Nmemb+1)
+        end
+    else
+        if isnothing(parentmemb)
+            newdigraph = Graphs.SimpleDiGraph(1)
+            push!(ense.famtree.subDiGraphs, newdigraph)
+            push!(ense.famtree.addresses, (length(ense.famtree.subDiGraphs), 1))
+        else
+            idigraph,pardigm = ense.famtree.addresses[parentmemb]
+            digraph = ense.famtree.subDiGraphs[idigraph]
+            Graphs.add_vertex!(digraph) #, pardigm, Graphs.nv(digraph))
+            Graphs.add_edge!(digraph, pardigm, Nmemb+1)
+            push!(ense.famtree.addresses, (idigraph,Graphs.nv(digraph))) #length(ense.famtree.subDiGraphs), 1))
+        end
+    end
 end
 
 function write_ensemble(ense::Ensemble, rootdir::String)

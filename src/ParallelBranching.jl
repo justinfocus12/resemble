@@ -31,6 +31,15 @@ Base.@kwdef struct ParallelBranchingScorecard{NFr<:Real} <: AbstractScorecard{NF
     branch_by_memb::Vector{Int64} = [] # each trunk is associated with a different ParallelBranching instance 
     qois::NamedTuple{qoinames,NTuple{Nqoi,Vector{Array{NFr}}}} where {qoinames,Nqoi} # (quantity of interest, ensemble member, sime)
 end
+function get_membs_by_whorl(whorl::Int64, branch::Int64, ense::Ensemble, scrd::ParallelBranchingScorecard)
+    return findall(
+                   memb->(
+                          (ense.famtree.addresses[memb][1]==branch) & 
+                          (scrd.whorl_by_memb[memb]==whorl)
+                         ), 
+                   1:enssize(ense)
+                  )
+end
 
 function ParallelBranchingScorecard(alpm::ParallelBranchingParams{NFr}) where NFr<:Real
     qois = (; (qn=>Vector{Array{NFr}}([]) for qn=alpm.qoinames)...)
@@ -68,7 +77,16 @@ end
 function set_next_branch_whorl(nbwr::UniformBranchesWhorls,  ense::Ensemble, scrd::ParallelBranchingScorecard{NFr}, alpm::ParallelBranchingParams{NFr}, phpm::AbstractPhysicsParams{NFr}) where NFr<:Real
     branch_sizes = subenssizes(ense)
     branch = argmin(branch_sizes)
-    whorl = set_next_whorl(UniformWhorls(), scrd.brscrds[branch], alpm.bralpms[branch]) # calling the routine from Branching
+    Nast = length(alpm.bralpms[branch].asts)
+    whorl_populations = zeros(Int64, Nast)
+    try
+        whorl_populations .= map(whorl->length(get_membs_by_whorl(whorl, branch, ense, scrd)), 1:Nast)
+    catch err
+        @infiltrate
+        error()
+    end
+
+    whorl = argmax(alpm.bralpms[branch].whorlcaps .- whorl_populations)
     return branch,whorl
 end
 function set_next_branch_whorl(nbwr::ADOpt,  ense::Ensemble, scrd::ParallelBranchingScorecard{NFr}, alpm::ParallelBranchingParams{NFr}, phpm::AbstractPhysicsParams{NFr}) where NFr<:Real
@@ -94,19 +112,18 @@ end
 
 function evolve_algo_state!(ense::Ensemble, scrd::ParallelBranchingScorecard{NFr}, fdic::AbstractMemberFDIC, alpm::ParallelBranchingParams{NFr}, phpm::AbstractPhysicsParams{NFr}; parentmemb::Int64) where NFr<:Real
     # ---------- the main computation happens here ---------
-    home_trunk = ense.famtree.addresses[parentmemb][1]
-    qois = integrate_and_observe(home_trunk, phpm, fdic, alpm) 
+    home_branch = ense.famtree.addresses[parentmemb][1]
+    qois = integrate_and_observe(home_branch, phpm, fdic, alpm) 
     # ------------------------------------------------------
     for qoiname = alpm.qoinames
         push!(scrd.qois[qoiname], qois[qoiname])
     end
-    push!(scrd.perts, get_pert(fdic))
-    push!(scrd.simes_pert, get_sime_pert(fdic))
-    ast_new = alpm.sime_target-get_sime_pert(fdic)
-    whorl = findfirst(==(ast_new), alpm.asts)
-    @infiltrate isnothing(whorl)
+    push!(scrd.perts, get_pert(fdic.brfdic))
+    push!(scrd.simes_pert, get_sime_pert(fdic.brfdic))
+    ast_new = alpm.bralpms[home_branch].sime_target-get_sime_pert(fdic.brfdic)
+    whorl = findfirst(==(ast_new), alpm.bralpms[home_branch].asts)
     push!(scrd.whorl_by_memb, whorl) 
-    whorl_size = sum(memb->((ense.famtree.addresses[memb][1]==branch)&(scrd.whorl_by_memb[memb]==whorl)), Nmemb+1)
-    push!(scrd.branchrank_by_memb, whorl_size)
-    add_member!(ense, EnsembleMember(fdic, get_sime_init(fdic), get_duration(fdic,alpm)); parentmemb)
+    whorl_size = length(get_membs_by_whorl(whorl, home_branch, ense, scrd))
+    push!(scrd.branchrank_by_memb, whorl_size+1)
+    add_member!(ense, EnsembleMember(fdic, get_sime_init(fdic.brfdic), get_duration(fdic.brfdic,alpm.bralpms[home_branch])); parentmemb)
 end
