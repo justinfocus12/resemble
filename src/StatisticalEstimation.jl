@@ -155,14 +155,14 @@ function TailStatistics(gpdpar::GPDParams, threshold_return_period::NFr, levels:
 end
     
 
-function estimate_tailstats_evt(qoisnaps::Vector{NFr}, blocksize::Int64) where NFr<:Real
+function estimate_tailstats_evt(qoisnaps::Vector{NFr}, blocksize::Int64; Nboot=100) where NFr<:Real
 
-    #quantile_base = quantile(qoisnaps, 1-1/blocksize)
     ccdf_all_emp = CCDF_empirical(filter(>(-Inf), qoisnaps); Nbin=60)
     tast_all_emp = TailStatistics(NFr(1), NFr(1), ccdf_all_emp)
 
     # GEV analysis
     Nblocks = div(length(qoisnaps), blocksize)
+    # TODO UQ by bootstrap
     block_maxima = maximum(reshape(qoisnaps[1:(Nblocks*blocksize)], (blocksize,Nblocks)); dims=1)[1,:]
     ccdf_bmx_emp = CCDF_empirical(block_maxima; Nbin=60)
     tast_bmx_emp = TailStatistics(NFr(blocksize), NFr(blocksize), ccdf_bmx_emp)
@@ -187,6 +187,8 @@ function estimate_tailstats_evt(qoisnaps::Vector{NFr}, blocksize::Int64) where N
     end
     gpdpar = GPDParams(; threshold, scale=NFr(Ext.scale(gpmodel)[]), shape=NFr(Ext.shape(gpmodel)[]))
     tast_pot_gpd = TailStatistics(gpdpar, NFr(threshold_return_period), ccdf_pot_emp.levels)
+
+    # TODO uncertainty quantification 
 
     return (; 
             tast_all_emp,

@@ -11,97 +11,40 @@ struct EnsembleMember
     Nsnap::Int64 # how many time intervals are in this trajectory segment
 end
 struct Ensemble
-    memlist::Vector{EnsembleMember}
-    famtree::Graphs.AbstractGraph{Int64} 
-end
-# Extend Graphs to allow disjoint unions ... but do we really need this? 
-struct DisjointUnionDiGraph{Int64} <: Graphs.AbstractGraph{Int64}
-    subDiGraphs::Vector{Graphs.DiGraph{Int64}}
-    addresses::Vector{Tuple{Int64,Int64}} # says which subgraph the givn vertex falls into
-end
-function DisjointUnionDiGraph()
-    digs = Vector{Graphs.DiGraph{Int64}}([])
-    addresses = Vector{Tuple{Int64,Int64}}([])
-    g = DisjointUnionDiGraph(digs, addresses)
-    return g
-end
-
-
-
-function Base.join(gs::Graphs.SimpleDiGraph{Int64}...)
-    digs = vcat(gs...)
-    addresses = Vector{Tuple{Int64,Int64}}([])
-    for (i,g) in enumerate(gs)
-        append!(addresses, [(i,j) for j=1:Graphs.nv(g)])
-    end
-    return DisjointUnionDiGraph(digs,addresses)
-end
-
-function nsubens(ense::Ensemble) # counts the number of sub-ensembles in the 
-    if isa(ense.famtree, DisjointUnionDiGraph{Int64})
-        return length(ense.famtree.subDiGraphs)
-    end
-    error("nsubens only defined for ensembles whose family tree is a DisjointUnionDiGraph")
-end
-
-function subenssizes(ense::Ensemble)
-    if isa(ense.famtree, DisjointUnionDiGraph{Int64})
-        return map(i->Graphs.nv(ense.famtree.subDiGraphs[i]), 1:nsubens(ense))
-    end
-    error("nsubenssizes only defined for ensembles whose family tree is a DisjointUnionDiGraph")
-end
-function Base.append!(g::DisjointUnionDiGraph{Int64}, h::Graphs.SimpleDiGraph{Int64})
-    num_digs = length(g.subDiGraphs)
-    append!(g.addresses, [(num_digs+1,j) for j=1:Graphs.nv(h)])
-    push!(g.subDiGraphs, h)
+    memblist::Vector{EnsembleMember}
+    famtree::Graphs.SimpleDiGraph{Int64} 
 end
 
 function Ensemble() 
-    memlist = Vector{EnsembleMember}([])
+    memblist = Vector{EnsembleMember}([])
     famtree = Graphs.SimpleDiGraph{Int64}(0)
-    return Ensemble(memlist, famtree)
-end
-function Ensemble_DisjointUnion()
-    memlist = Vector{EnsembleMember}([])
-    famtree = DisjointUnionDiGraph()
-    return Ensemble(memlist, famtree)
+    return Ensemble(memblist, famtree)
 end
 
-function Base.join(ense1::Ensemble, ense2::Ensemble)
-    memlist = vcat(ense1.memlist, ense2.memlist)
-    famtree = join(ense1.famtree, ense2.famtree)
-    ense = Ensemble(memlist, famtree)
+function Base.cat(ense1::Ensemble, ense2::Ensemble)
+    memblist = vcat(ense1.memblist, ense2.memblist)
+    famtree = blockdiag(ense1.famtree, ense2.famtree)
+    ense = Ensemble(memblist, famtree)
+    return ense
 end
+
+function Base.cat(enses::Ensemble...); return reduce(cat, enses); end
 
 function Base.append!(ense1::Ensemble, ense2::Ensemble)
-    append!(ense1.memlist, ense2.memlist)
+    append!(ense1.memblist, ense2.memblist)
     append!(ense1.famtree, ense2.famtree)
 end
 
 function get_fdic(memb::Int64, ense::Ensemble) end
-
-
-function enssize(ense::Ensemble); return length(ense.memlist); end # overloads the size method
+function Base.size(ense::Ensemble); return length(ense.memblist); end # overloads the size method
 
 function add_member!(ense::Ensemble, memb::EnsembleMember; parentmemb::Ornt{Int64}=nothing)
-    Nmemb = enssize(ense)
-    push!(ense.memlist, memb)
+    Nmemb = size(ense)
+    push!(ense.memblist, memb)
     if isa(ense.famtree, Graphs.SimpleDiGraph)
         Graphs.add_vertex!(ense.famtree)
         if !isnothing(parentmemb)
-            Graphs.add_edge!(parentmmb, Nmemb+1)
-        end
-    else
-        if isnothing(parentmemb)
-            newdigraph = Graphs.SimpleDiGraph(1)
-            push!(ense.famtree.subDiGraphs, newdigraph)
-            push!(ense.famtree.addresses, (length(ense.famtree.subDiGraphs), 1))
-        else
-            idigraph,pardigm = ense.famtree.addresses[parentmemb]
-            digraph = ense.famtree.subDiGraphs[idigraph]
-            Graphs.add_vertex!(digraph) #, pardigm, Graphs.nv(digraph))
-            Graphs.add_edge!(digraph, pardigm, Nmemb+1)
-            push!(ense.famtree.addresses, (idigraph,Graphs.nv(digraph))) #length(ense.famtree.subDiGraphs), 1))
+            Graphs.add_edge!(ense.famtree, parentmemb, Nmemb+1)
         end
     end
 end
@@ -163,19 +106,12 @@ function branch_sibrank(gg::Graphs.DiGraph, v::Int64)
     return c,length(siblings)
 end
 
-function index_from_address(gg::Graphs.DiGraph, whorl::Int64, sibrank::Int64)
-    ancestor = 1 # trunk
-    (whorl==0) && (@assert sibrank==1) && (return 1)
-    for wh = 1:whorl
-        descendants = Graphs.outneighbors(gg, ancestor)
-        ancestor = descendants[1] # need to ensure the first child is unperturbed 
-    end
-    return descendants[sibrank]
-end
-
 # ----------- Post-analysis convenience functions -------
 
-function ssnaps_of_member(memb::EnsembleMember)
-    ssnaps = memb.sime_init .+ collect(0:(memb.Nsnap-1))
+function membsimes(memb::EnsembleMember)
+    ssnaps = memb.sime_init .+ collect(0:memb.Nsnap)
     return ssnaps
+end 
+function membsimes(ense::Ensemble, memb::Int64)
+    return membsimes(ense.memblist[memb])
 end 

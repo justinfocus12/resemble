@@ -36,7 +36,7 @@ export
     AbstractScorecard,
 
     # ensemble management
-    enssize,
+    size,
     add_member!,
     write_ensemble,
     siblings_of,

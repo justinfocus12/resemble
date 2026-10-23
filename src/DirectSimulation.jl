@@ -29,10 +29,10 @@ end
 
 
 function extend_ensemble!(ense::Ensemble, scrd::DirectSimulationScorecard{NFr}, alpm::DirectSimulationParams{NFr}, phpm::AbstractPhysicsParams{NFr}, trajdir::String) where NFr<:Real
-    Nmemb = Resemble.enssize(ense)
+    Nmemb = Resemble.size(ense)
     @assert Nmemb>0
     parentmemb = Nmemb
-    fdic_parent = ense.memlist[parentmemb].fdic
+    fdic_parent = ense.memblist[parentmemb].fdic
     fdic = build_fdic_from_parent(ense, scrd, phpm, alpm)
     @assert get_sime_init(fdic) == get_sime_init(fdic_parent) + get_duration(fdic_parent)
     evolve_algo_state!(ense, scrd, fdic, alpm, phpm; parentmemb)
@@ -51,68 +51,6 @@ end
 # ----------- Post-analysis methods --------------
 
 
-function compute_plot_tailstats(
-        qoisnaps::Vector{NFr}
-        ;
-        dtsnap::Rational{Int64}, 
-        blocksizes::Vector{Int64},
-        statsfile::String,
-        figfile::String,
-        title::String="",
-        recompute::Bool=true,
-        replot::Bool=true,
-    ) where NFr<:Real
-    if recompute
-        qoistats = Vector{NamedTuple}()
-        for blocksize = blocksizes
-            tasts = estimate_tailstats_evt(qoisnaps, blocksize)
-            push!(qoistats, (; blocksize, tasts...))
-        end
-        jldopen(statsfile,"w") do f; f["qoistats"] = qoistats; end
-    else
-        qoistats = jldopen(statsfile,"r") do f; f["qoistats"]; end
-    end
-    (;
-     tast_all_emp,
-     tast_bmx_emp,
-     tast_bmx_gev,
-     gevpar,
-     tast_pot_emp,
-     tast_pot_gpd,
-     gpdpar,
-    ) = Resemble.unzipnt(qoistats) 
-    if replot
-        thmax = theme_ax()
-        fig = Figure(size=(750,500))
-        lout = fig[1,1] = GridLayout()
-        ax_gev,ax_gpd = [Axis(lout[i,1]; thmax..., ylabel="Return level", title=title, xscale=log10, xlabel="Return period", xlabelvisible=false, xticklabelsvisible=false, ) for i=1:2]
-        for (ax,tast_emp,tast_evt,evtpar) = (
-                                             (ax_gev,tast_bmx_emp,tast_bmx_gev,gevpar),
-                                             (ax_gpd,tast_pot_emp,tast_pot_gpd,gpdpar)
-                                            )
-            for (ibl,blocksize) in enumerate(blocksizes)
-                colargs = (; color=ibl, colormap=:hawaii, colorrange=(1,length(blocksizes)))  
-                idx_all_emp,idx_emp,idx_evt = [findall(isfinite.(tast.retpers)) for tast=[tast_all_emp[ibl],tast_emp[ibl],tast_evt[ibl]]]
-                #if ibl==1; scatterlines!(ax, tast_all_emp[ibl].retpers[idx_all_emp].*dtsnap, tast_all_emp[ibl].ccdfcond.levels[idx_all_emp]; marker=:circle, markersize=10, color=:grey79); end
-                scatter!(ax, tast_emp[ibl].retpers[idx_emp].*dtsnap, tast_emp[ibl].ccdfcond.levels[idx_emp]; marker=:star6, markersize=5+1.5*(length(blocksizes)-ibl), colargs...)
-                label_pref = @sprintf("%.1E", dtsnap*tast_evt[ibl].retpers[1])
-                lines!(ax, tast_evt[ibl].retpers[idx_evt].*dtsnap, tast_evt[ibl].ccdfcond.levels[idx_evt]; color=ibl, colargs..., label=@sprintf("%s, %s",label_pref, slug(evtpar[ibl])))
-                hlines!(ax, tast_evt[ibl].ccdfcond.levels[1]; colargs...)
-            end
-        end
-        thmleg = theme_legend()
-        leg_gev = Legend(lout[1,2], ax_gev, "block size, GEV(μ,σ,ξ)"; thmleg..., framevisible=true)
-        leg_gpd = Legend(lout[2,2], ax_gpd, "μ-return period, GPD(μ,σ,ξ)"; thmleg..., framevisible=true)
-        colsize!(lout, 1, Relative(3/5))
-        rowgap!(lout,1,0)
-        colgap!(lout,1,0)
-        ax_gpd.xlabelvisible = ax_gpd.xticklabelsvisible = true
-        ax_gpd.titlevisible = false
-        linkaxes!(ax_gev,ax_gpd)
-        save(figfile, fig)
-    end
-end
-
 function vcatclip(R1::Vector{NF}, R2::Vector{NF}) where NF<:Number
     if R1[end] != R2[1]
         error("Endpoints don't match: $(R1[end])!=$(R2[1])")
@@ -127,29 +65,48 @@ end
 
 function load_sime(ense::Ensemble, scrd::DirectSimulationScorecard{NFr}) where NFr<:Real
     return collect(range(
-                         get_sime_init(ense.memlist[1].fdic), 
-                         get_sime_init(ense.memlist[end].fdic)+get_duration(ense.memlist[end].fdic); 
+                         get_sime_init(ense.memblist[1].fdic), 
+                         get_sime_init(ense.memblist[end].fdic)+get_duration(ense.memblist[end].fdic); 
                          step=1)
                   )
+end
+
+function load_simes(ense::Ensemble, alpm::DirectSimulationParams{NFr}) where NFr<:Real
+    ssnapss = map(memb->membsimes(ense.memblist[memb]), 1:size(ense))
+    return reduce(vcatclip, ssnapss)
 end
 
 function load_qoi(ense::Ensemble, scrd::DirectSimulationScorecard{NFr}, qoiname::Symbol) where NFr<:Real
     return reduce(vcatclip, scrd.qois[qoiname])
 end
-function load_qois(ense::Ensemble, scrd::DirectSimulationScorecard{NFr}) where NFr<:Real
-    return (; (qoiname=>load_qoi(ense,scrd,qoiname) for qoiname=keys(scrd.qois))...)
+function load_qois(ense::Ensemble, scrd::DirectSimulationScorecard{NFr}; qoinames::Ornt{NTuple{Nqoi,Symbol}}=nothing) where {NFr<:Real,Nqoi}
+    qoinames = something(qoinames, keys(scrd.qois))
+    return (; (qoiname=>load_qoi(ense,scrd,qoiname) for qoiname=qoinames)...)
 end
 
 function load_qoi_adhoc_scalar(ense::Ensemble; load_observable_fun::Function,)
-    obsmemb(memb) = load_observable_fun(ense.memlist[memb].fdic)
-    return reduce(vcatclip, obsmemb.(1:enssize(ense)))
+    obsmemb(memb) = load_observable_fun(ense.memblist[memb].fdic)
+    return reduce(vcatclip, obsmemb.(1:size(ense)))
 end
 
 function load_qoi_adhoc_tensor(ense::Ensemble; load_observable_fun::Function, dim=nothing)
-    obsmemb(memb) = load_observable_fun(ense.memlist[memb].fdic)
+    obsmemb(memb) = load_observable_fun(ense.memblist[memb].fdic)
     catfun = (q1,q2) -> catclip(q1, q2; dim)
-    return reduce(catfun, obsmemb.(1:enssize(ense)))
+    return reduce(catfun, obsmemb.(1:size(ense)))
 end
+
+function plot_spaghettus_qoi!(ax::Axis, qoinames::NTuple{Nqoi,Symbol}, qoilabels::NTuple{Nqoi,String}, ense::Ensemble, scrd::DirectSimulationScorecard{NFr}, alpm::DirectSimulationParams{NFr}, tofs::Function, dtofds::Function, tmin::Real, tmax::Real) where {NFr<:Real,Nqoi}
+    qois = load_qois(ense, scrd)
+    timestamps = tofs.(load_simes(ense, alpm))
+    itmin = searchsortedfirst(timestamps, tmin)
+    itmax = searchsortedlast(timestamps, tmax)
+    for (i_qoiname,qoiname) in enumerate(qoinames)
+        colargs = (; color=i_qoiname, colormap=:roma10, colorrange=(1,length(qoinames)))
+        lines!(ax,timestamps[itmin:itmax], qois[qoiname][itmin:itmax]; colargs..., label=qoilabels[i_qoiname],) 
+    end
+    return
+end
+
 
 
 function plot_spaghettus(ense::Ensemble, scrd::DirectSimulationScorecard{NFr}, alpm::DirectSimulationParams{NFr}
@@ -168,29 +125,29 @@ function plot_spaghettus(ense::Ensemble, scrd::DirectSimulationScorecard{NFr}, a
         obshi::Ornt{NFr}=nothing,
         obspad::NFr=zero(NFr),
     ) where NFr<:Real
-    Nmemb = enssize(ense)
+    Nmemb = size(ense)
     thmax = theme_ax()
     Rsnaps = let
         if isnothing(load_observable_fun)
             vcat(scrd.Rs[1][1], reduce(vcat, map(Rs->Rs[2:end], scrd.Rs)))
         else
-            Rsnaps = zeros(NFr, ense.memlist[Nmemb].sime_init + ense.memlist[Nmemb].Nsnap - ense.memlist[1].sime_init)
+            Rsnaps = zeros(NFr, ense.memblist[Nmemb].sime_init + ense.memblist[Nmemb].Nsnap - ense.memblist[1].sime_init)
             it = 0
             for memb = 1:Nmemb
-                Rs_memb = load_observable_fun(ense.memlist[memb].fdic)
+                Rs_memb = load_observable_fun(ense.memblist[memb].fdic)
                 if memb > 1
                     if !(Rs_memb[1] == Rsnaps[it+1])
                         @infiltrate
                         error()
                     end
                 end
-                Rsnaps[it+1:it+ense.memlist[memb].Nsnap] .= Rs_memb
-                it += ense.memlist[memb].Nsnap - 1
+                Rsnaps[it+1:it+ense.memblist[memb].Nsnap] .= Rs_memb
+                it += ense.memblist[memb].Nsnap - 1
             end
             Rsnaps
         end
     end
-    #tsnaps = vcat(t_init, reduce(vcat, map(memb->snaps_of_member(ense.memlist[memb][2][2:end], 1:Nmemb))))
+    #tsnaps = vcat(t_init, reduce(vcat, map(memb->snaps_of_member(ense.memblist[memb][2][2:end], 1:Nmemb))))
     tsnaps = t_init .+ dtsnap.*(0:length(Rsnaps)-1)
     if isnothing(tmin_plot); tmin_plot=t_init; end
     if isnothing(tmax_plot); tmax_plot=tsnaps[end]; end
@@ -222,5 +179,121 @@ function plot_spaghettus(ense::Ensemble, scrd::DirectSimulationScorecard{NFr}, a
     colgap!(lout, 1, 20)
     colgap!(lout, 2, 0)
     save(joinpath(plotdir,@sprintf("spaghettus%s.png", figfile_suffix)), fig)
+end
+
+function compute_plot_bodystats(
+        qoinames::NTuple{Nqoi,Symbol},
+        ense::Ensemble,
+        scrd::DirectSimulationScorecard{NFr},
+        ;
+        dtofds::Function,
+        bodystatsfile::String,
+        figfile::String,
+        qoigrouplabel::String,
+        qoilabels::NTuple{Nqoi,String},
+        title=nothing,
+        recompute::Bool=true,
+        replot::Bool=true,
+    ) where {NFr<:Real,Nqoi}
+    if recompute
+        qois = load_qois(ense, scrd; qoinames)
+        ccdfs = Resemble.mapnt(qoi->Resemble.CCDF_empirical(qoi,32), qois)
+        pdfs = Resemble.mapnt(Resemble.pdf_from_ccdf, ccdfs)
+        jldopen(bodystatsfile,"w") do ff
+            ff["ccdfs"] = ccdfs
+            ff["pdfs"] = pdfs
+        end
+    end
+    if replot
+        ccdfs,pdfs = jldopen(bodystatsfile,"r") do ff; ff["ccdfs"],ff["pdfs"]; end
+        midlevels(levs) = (levs[1:end-1].+levs[2:end])./2
+        # Layout: PDF on top, CCDF on bottom
+        thmax = theme_ax()
+        thmleg = theme_legend()
+        fig = Figure(size=(400,300))
+        lout = fig[1,1] = GridLayout()
+        axpdf = Axis(lout[1,1]; thmax..., yscale=identity, title=title, xlabel=qoigrouplabel, xlabelvisible=false, ylabel="PDF")
+        axccdf = Axis(lout[2,1]; thmax..., yscale=log10, title, titlevisible=false, xlabel=qoigrouplabel, ylabel="CCDF")
+        maxspdf = zeros(NFr,length(qoinames))
+        minpdf = NFr(Inf)
+        minccdf = NFr(Inf)
+        for (i_qoiname,qoiname) in enumerate(qoinames)
+            colargs = (; color=i_qoiname,colormap=:roma10,colorrange=(1,length(qoinames)))
+            lines!(axpdf, midlevels(ccdfs[qoiname].levels), pdfs[qoiname]; colargs..., label=qoigrouplabel)
+            lines!(axccdf, ccdfs[qoiname].levels, ccdfs[qoiname].excprobs; colargs..., label=qoigrouplabel)
+            minpdf = min(minpdf,minimum(filter(>(0), pdfs[qoiname])))
+            maxspdf[i_qoiname] = maximum(pdfs[qoiname])
+            minccdf = min(minccdf,minimum(filter(>(0), ccdfs[qoiname].excprobs)))
+        end
+        ylims!(axpdf, 0, min(maximum(maxspdf), 3*minimum(maxspdf)))
+        ylims!(axccdf, minccdf, 1)
+        leg = Legend(lout[1,2], axpdf, qoigrouplabel; thmleg...)
+        colsize!(lout,1,Relative(2/3))
+        colgap!(lout,1,0)
+        save(figfile, fig)
+    end
+end
+
+
+function compute_plot_tailstats(
+        qoisnaps::Vector{NFr}
+        ;
+        dtofds::Function,
+        blocksizes::Vector{Int64},
+        tailstatsfile::String,
+        figfile::String,
+        title::String="",
+        recompute::Bool=true,
+        replot::Bool=true,
+    ) where NFr<:Real
+    if recompute
+        qoitailstats = Vector{NamedTuple}()
+        rng = Random.MersenneTwister(2958)
+        for blocksize = blocksizes
+            tasts = estimate_tailstats_evt(qoisnaps, blocksize)
+            push!(qoitailstats, (; blocksize, tasts...))
+        end
+        jldopen(tailstatsfile,"w") do f; f["qoitailstats"] = qoitailstats; end
+    else
+        qoitailstats = jldopen(statsfile,"r") do f; f["qoitailstats"]; end
+    end
+    (;
+     tast_all_emp,
+     tast_bmx_emp,
+     tast_bmx_gev,
+     gevpar,
+     tast_pot_emp,
+     tast_pot_gpd,
+     gpdpar,
+    ) = Resemble.unzipnt(qoitailstats) 
+    if replot
+        thmax = theme_ax()
+        fig = Figure(size=(750,500))
+        lout = fig[1,1] = GridLayout()
+        ax_gev,ax_gpd = [Axis(lout[i,1]; thmax..., ylabel="Return level", title=title, xscale=log10, xlabel="Return period", xlabelvisible=false, xticklabelsvisible=false, ) for i=1:2]
+        for (ax,tast_emp,tast_evt,evtpar) = (
+                                             (ax_gev,tast_bmx_emp,tast_bmx_gev,gevpar),
+                                             (ax_gpd,tast_pot_emp,tast_pot_gpd,gpdpar)
+                                            )
+            for (ibl,blocksize) in enumerate(blocksizes)
+                colargs = (; color=ibl, colormap=:hawaii, colorrange=(1,length(blocksizes)))  
+                idx_all_emp,idx_emp,idx_evt = [findall(isfinite.(tast.retpers)) for tast=[tast_all_emp[ibl],tast_emp[ibl],tast_evt[ibl]]]
+                scatter!(ax, dtofds.(round.(Int64,tast_emp[ibl].retpers[idx_emp])), tast_emp[ibl].ccdfcond.levels[idx_emp]; marker=:star6, markersize=5+1.5*(length(blocksizes)-ibl), colargs...)
+                label_pref = @sprintf("%.1E", dtofds.(round.(Int64,tast_evt[ibl].retpers[1])))
+                lines!(ax, dtofds.(round.(Int64,tast_evt[ibl].retpers[idx_evt])), tast_evt[ibl].ccdfcond.levels[idx_evt]; color=ibl, colargs..., label=@sprintf("%s, %s",label_pref, slug(evtpar[ibl])))
+                hlines!(ax, tast_evt[ibl].ccdfcond.levels[1]; colargs...)
+            end
+        end
+        thmleg = theme_legend()
+        leg_gev = Legend(lout[1,2], ax_gev, "block size, GEV(μ,σ,ξ)"; thmleg..., framevisible=true)
+        leg_gpd = Legend(lout[2,2], ax_gpd, "μ-return period, GPD(μ,σ,ξ)"; thmleg..., framevisible=true)
+        colsize!(lout, 1, Relative(3/5))
+        rowgap!(lout,1,0)
+        colgap!(lout,1,0)
+        ax_gpd.xlabelvisible = ax_gpd.xticklabelsvisible = true
+        ax_gpd.titlevisible = false
+        linkaxes!(ax_gev,ax_gpd)
+        save(figfile, fig)
+    end
 end
 

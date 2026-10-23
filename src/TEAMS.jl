@@ -71,10 +71,10 @@ end
 
 function extend_ensemble!(ense::Ensemble, scrd::BranchingScorecard{NFr}, alpm::BranchingParams{NFr}, phpm::AbstractPhysicsParams{NFr}, trajdir::String) where NFr<:Real
     # Allow the application code to either replicate part of trunk, or start afresh
-    Nmemb = enssize(ense)
+    Nmemb = size(ense)
     @assert Nmemb>0
     trunk = 1 # which membr it is in the ensemble 
-    trunkEM = ense.memlist[trunk]
+    trunkEM = ense.memblist[trunk]
     # determine which AST is next on the docket 
     Nbranch_sofar_total = length(Graphs.outneighbors(ense.famtree, trunk))
     i_ast = mod(Nbranch_sofar_total, length(alpm.asts)) + 1
@@ -96,7 +96,7 @@ function evolve_algo_state!(ense::Ensemble, scrd::BranchingScorecard{NFr}, fdic:
     push!(scrd.Ss, S)
     push!(scrd.Ss_jac, S_jac)
     push!(scrd.simes_peak, sime_peak)
-    if enssize(ense) == 0
+    if size(ense) == 0
         append!(scrd.Rs_trunk, Rsnaps)
         scrd.S_trunk[] = S
         scrd.sime_peak_trunk[] = sime_peak
@@ -112,11 +112,11 @@ function plot_spaghetti(
         label::String="",
     ) where NFr<:Real
 
-    t0,dtsnap,Nsnap = getfield.(Ref(ense.memlist[1].fdic), (:t_init,:dtsnap,:Nsnap))
-    Nmemb = Resemble.enssize(ense)
+    t0,dtsnap,Nsnap = getfield.(Ref(ense.memblist[1].fdic), (:t_init,:dtsnap,:Nsnap))
+    Nmemb = Resemble.size(ense)
     ts = t0 .+ (0:Nsnap-1).*dtsnap
     ts_peak = t0 .+ (scrd.simes_peak.-alpm.sime_root).*dtsnap
-    ts_pert = [ense.memlist[memb].fdic.t_pert for memb=1:Nmemb]
+    ts_pert = [ense.memblist[memb].fdic.t_pert for memb=1:Nmemb]
     Nast = length(alpm.asts)
 
     thmax = theme_ax()

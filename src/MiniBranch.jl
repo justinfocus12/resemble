@@ -48,12 +48,12 @@ end
 
 
 function extend_ensemble!(ense::Ensemble, scrd::MiniBranchScorecard{NFr}, alpm::MiniBranchParams{NFr}, phpm::AbstractPhysicsParams{NFr}) where NFr<:Real
-    Nmemb = enssize(ense)
+    Nmemb = size(ense)
     @assert Nmemb>0
     i_branch = Nmemb
     sime_init = alpm.sime_root + alpm.Nsnap_trunk - 1
     pert = alpm.pert_scale * NFr(van_der_corput(i_branch) - 1//2)
-    fdic = build_fdic_from_ancestor(ense.memlist[1].fdic, Nmemb, pert, alpm, phpm) # more generally, make this a function of scrd, e.g., for adaptive optimization  
+    fdic = build_fdic_from_ancestor(ense.memblist[1].fdic, Nmemb, pert, alpm, phpm) # more generally, make this a function of scrd, e.g., for adaptive optimization  
     # ---------- the main computation happens here ---------
     dRsnaps,Rsnaps,dS,S = integrate_and_observe(phpm, fdic) 
     # ------------------------------------------------------

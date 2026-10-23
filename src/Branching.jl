@@ -59,7 +59,7 @@ end
 
 function extend_ensemble!(ense::Ensemble, scrd::BranchingScorecard{NFr}, alpm::BranchingParams{NFr}, phpm::AbstractPhysicsParams{NFr}) where NFr<:Real
     # Allow the application code to either replicate part of trunk, or start afresh
-    @assert enssize(ense)>0
+    @assert size(ense)>0
     fdic = build_fdic_from_trunk(ense, scrd, alpm, phpm)
     evolve_algo_state!(ense, scrd, fdic, alpm, phpm; parentmemb=1)
 end
@@ -94,14 +94,14 @@ end
 # ----------- Post-analysis ------------
 
 function load_qoi(ense::Ensemble, scrd::BranchingScorecard{NFr}, qoiname::Symbol) where NFr<:Real
-    return map(m->ense.scrd.qois[qoiname][m], 1:Ensemble.enssize(ense))
+    return map(m->ense.scrd.qois[qoiname][m], 1:Ensemble.size(ense))
 end
 
-function plot_qoi_spaghetti(
+function plot_spaghetti_qoi(
         ense::Ensemble, scrd::BranchingScorecard{NFr}, alpm::BranchingParams{NFr}, qoiname::Symbol;
         figfile::String,
         figlabel::String="",
-        leglabel::String="",
+        qoilabel::String="",
         tofs::Function=identity, # time as a function of sime 
         dtofds::Function=identity, # time as a function of sime 
     ) where NFr<:Real
@@ -111,19 +111,19 @@ function plot_qoi_spaghetti(
     lout = fig[1,1] = GridLayout()
     ax = Axis(lout[1,1]; thmax..., xscale=identity, xlabel="𝑡", title=figlabel)
     plot_qoi_spaghetti!(ax, ense, scrd, alpm, qoiname, tofs, dtodfs)
-    leg = Legend(lout[1,2], ax, leglabel; thmleg...)
+    leg = Legend(lout[1,2], ax, qoilabel; thmleg...)
     save(joinpath(plotdir,"spaghetti_$(qoiname).png"), fig)
 end
 
 
 
-function plot_qoi_spaghetti!(
+function plot_spaghetti_qoi!(
         ax::Axis,
         ense::Ensemble, scrd::BranchingScorecard{NFr}, alpm::BranchingParams{NFr}, qoiname::Symbol;
         tofs::Function=identity, # time as a function of sime 
         dtofds::Function=identity, # time as a function of sime 
     ) where NFr<:Real
-    Nmemb = Resemble.enssize(ense)
+    Nmemb = Resemble.size(ense)
     tsnapss = collect(map(memb->tofs.(load_sime(memb, ense)), 1:Nmemb))
 
     for whorl = 1:length(alpm.asts)
@@ -146,5 +146,7 @@ function plot_qoi_spaghetti!(
         vlines!(ax, tofs(alpm.sime_target); color=:black, linestyle=(:dash,:dense))
     end
 end
+
+
 
 

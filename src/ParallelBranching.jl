@@ -37,7 +37,7 @@ function get_membs_by_whorl(whorl::Int64, branch::Int64, ense::Ensemble, scrd::P
                           (ense.famtree.addresses[memb][1]==branch) & 
                           (scrd.whorl_by_memb[memb]==whorl)
                          ), 
-                   1:enssize(ense)
+                   1:size(ense)
                   )
 end
 
@@ -47,7 +47,7 @@ function ParallelBranchingScorecard(alpm::ParallelBranchingParams{NFr}) where NF
 end
 
 function Base.push!(scrd::ParallelBranchingScorecard{NFr}, brscrd::BranchingScorecard{NFr}, ense::Ensemble, alpm::ParallelBranchingParams{NFr}) where NFr<:Real
-    Nmemb = enssize(ense)
+    Nmemb = size(ense)
     for fieldname = (:perts,:simes_pert,:whorl_by_memb,:branchrank_by_memb)
         append!(getfield(scrd,fieldname),getfield(brscrd,fieldname))
     end
@@ -75,7 +75,7 @@ end
 # ----- examples of choosing next branch ----
 # code that can go inside of "build_fdic"
 function set_next_branch_whorl(nbwr::UniformBranchesWhorls,  ense::Ensemble, scrd::ParallelBranchingScorecard{NFr}, alpm::ParallelBranchingParams{NFr}, phpm::AbstractPhysicsParams{NFr}) where NFr<:Real
-    branch_sizes = subenssizes(ense)
+    branch_sizes = subsizes(ense)
     branch = argmin(branch_sizes)
     Nast = length(alpm.bralpms[branch].asts)
     whorl_populations = zeros(Int64, Nast)

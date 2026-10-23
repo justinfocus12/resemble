@@ -8,6 +8,13 @@ const Ornt{T}=Union{T,Nothing}
 function mapnt(func::Function, nt::NamedTuple{Ks,T}) where {Ks,T}
     return (; (K=>func(nt[K]) for K=Ks)...)
 end
+function subsetnt(nt::NamedTuple{Ks,T}, keysubset::NTuple{N,Symbol}) where {Ks,T,N}
+    ntss = (; (k=>nt[k] for k=keysubset)...)
+    return ntss
+end
+function ntfromdict(d::Dict{Symbol,T}) where T
+    return (; (k=>d[k] for k=keys(d))...)
+end
 
 function unzipnt(v) # v is a homogeneous NamedTuple 
     return (; (

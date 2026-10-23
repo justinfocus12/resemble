@@ -41,10 +41,10 @@ end
 
 
 function extend_ensemble!(ense::Ensemble, scrd::PeriodicBranchingScorecard{NFr}, alpm::PeriodicBranchingParams{NFr}, phpm::AbstractPhysicsParams{NFr}, trajdir::String) where NFr<:Real
-    Nmemb = enssize(ense)
+    Nmemb = size(ense)
     @assert Nmemb>0
     parent = which_branch_to_extend(ense, scrd, alpm)
-    parentEM = ense.memlist[parent]
+    parentEM = ense.memblist[parent]
     sime_init = parentEM.sime_init + parentEM.Nsnap - 1
     branch = length(Graphs.outneighbors(ense.famtree, parent)) + 1
     #pert = phpm.pert_scale * NFr(van_der_corput(branch+1) - 1//2)
@@ -91,7 +91,7 @@ end
 function assemble_responses(ense::Ensemble, scrd::PeriodicBranchingScorecard{NFr}, alpm::PeriodicBranchingParams{NFr}; born_rule=first) where NFr<:Real
     # subtract the ancestor's response
     Nwhorl = num_whorls(ense.famtree; born_rule)
-    Nmemb = enssize(ense)
+    Nmemb = size(ense)
     DRs = NaN.*ones(NFr, (alpm.Nsnap_branch, alpm.Nbranch[], Nwhorl)) # first column is nans
     DSs = NaN.*ones(NFr, (alpm.Nbranch[], Nwhorl))
     Rs_who = NaN.*ones(NFr,(alpm.Nsnap_branch,1,Nwhorl))
@@ -185,7 +185,7 @@ function plot_spaghetti(ense::Ensemble, scrd::PeriodicBranchingScorecard{NFr}, a
     DSabslim = nanmax(abs.(DSs))
     DSlims = DSabslim.*(-1,1)
     whmembs = whorl_members(ense.famtree, whorl)
-    ssnaps1 = ssnaps_of_member(ense.memlist[born_rule(whmembs)])
+    ssnaps1 = ssnaps_of_member(ense.memblist[born_rule(whmembs)])
     tsnaps1 = time_from_sime.(Ref(ense), ssnaps1)
     t0 = tsnaps1[1]
     tsnaps1 .-= t0
@@ -206,7 +206,7 @@ function plot_spaghetti(ense::Ensemble, scrd::PeriodicBranchingScorecard{NFr}, a
                     ) |> unique |> sort 
     for i_memb = reverse(1:length(whmembs))
         memb = whmembs[i_memb]
-        ssnaps = ssnaps_of_member(ense.memlist[memb])
+        ssnaps = ssnaps_of_member(ense.memblist[memb])
         tsnaps = time_from_sime.(Ref(ense), ssnaps)
         tsnaps .-= t0
         lineargs = (; color=(memb==whmembs[1] ? :black : :grey79))
