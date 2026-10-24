@@ -117,7 +117,7 @@ end
 
 
 
-function plot_spaghetti_qoi!(
+function plot_qoi_spaghetti!(
         ax::Axis,
         ense::Ensemble, scrd::BranchingScorecard{NFr}, alpm::BranchingParams{NFr}, qoiname::Symbol;
         tofs::Function=identity, # time as a function of sime 
@@ -132,8 +132,9 @@ function plot_spaghetti_qoi!(
         it1 = alpm.astmax - ast + 1
         # ---- klug for plotting order ---
         membs = setdiff(membs,1)
-        if alpm.asts[whorl] == maximum(alpm.asts); pushfirst!(membs, 1); end
+        if whorl == length(alpm.asts); pushfirst!(membs, 1); end
         # --------------
+        println("starting to spaghetti-plot whorl = $(whorl), with ast = $(ast)")
         for i_memb = length(membs):-1:1
             memb = membs[i_memb]
             @show memb
