@@ -15,6 +15,9 @@ end
 function ntfromdict(d::Dict{Symbol,T}) where T
     return (; (k=>d[k] for k=keys(d))...)
 end
+function ntfromdict(d::Dict{String,T}) where T
+    return (; (Symbol(k)=>d[k] for k=keys(d))...)
+end
 
 function unzipnt(v) # v is a homogeneous NamedTuple 
     return (; (

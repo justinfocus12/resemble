@@ -141,7 +141,12 @@ function plot_qoi_spaghetti!(
             linargs = memb==1 ? (; color=:black, linestyle=(:dash,:dense)) : (; color=whorl, colormap=:roma10, colorrange=(1,length(alpm.asts)))
             labelargs = memb==1 ? (; label="ctrl") : i_memb==1 ? (; label=@sprintf("𝐴 = %.2f", dtofds(alpm.asts[whorl]))) : (;)
             it1plot = memb==1 ? 1 : it1
-            lines!(ax,tsnapss[memb][it1plot:end], scrd.qois[qoiname][memb][it1plot:end]; linargs..., labelargs...)
+            try
+                lines!(ax,tsnapss[memb][it1plot:end], scrd.qois[qoiname][memb][it1plot:end]; linargs..., labelargs...)
+            catch err
+                @infiltrate
+            end
+
         end
         vlines!(ax, tofs(alpm.sime_target - ast); color=whorl, colormap=:roma10, colorrange=(1,length(alpm.asts)))
         vlines!(ax, tofs(alpm.sime_target); color=:black, linestyle=(:dash,:dense))
