@@ -94,7 +94,7 @@ end
 # ----------- Post-analysis ------------
 
 function load_qoi(ense::Ensemble, scrd::BranchingScorecard{NFr}, qoiname::Symbol) where NFr<:Real
-    return map(m->ense.scrd.qois[qoiname][m], 1:Ensemble.size(ense))
+    return map(m->scrd.qois[qoiname][m], 1:size(ense))
 end
 
 function plot_spaghetti_qoi(
@@ -153,14 +153,75 @@ function plot_qoi_spaghetti!(
     end
 end
 
-function compute_plot_tailstats(ense::Ensemble, scrd::BranchingScorecard{NFr}, phpm::AbstractPhysicsParams{NFr}, alpm::BranchingParams{NFr}) where NFr<:Real
+function compute_plot_stats(
+        qoi::Vector{NFr},
+		ense::Ensemble,
+		scrd::BranchingScorecard{NFr},
+		phpm::AbstractPhysicsParams{NFr},
+		alpm::BranchingParams{NFr},
+        ; 
+        statsfile::String,
+        figfile::String,
+        ccdf_ref::Ornt{CCDF{NFr}}=nothing,
+		qoilabel::String="",
+        phpmlabel::String="",
+        recompute=true,
+		replot=true
+    ) where NFr<:Real
+    # NFr will usually be scalar from scrd.qois, but could be something more ad-hoc decided to plot after the fact 
     # TailStats instances to build
     # 1. one at fixed time (the target time)
     # 2. peak over the horizon
     # make these able to easily combine across different Branching instances
-    fig = Figure(size=(400,400))
-    lout = fig[1,1] = GridLayout()
-    ax = Axis(lout[1,1]; xlabel=qoilabel)
+
+
+    # ------------- compute the tail statistics ----------
+    if recompute
+        Nmemb = size(ense)
+        @assert length(qoi) == Nmemb
+        ccdfs = Vector{CCDF}([])
+        levels = isnothing(ccdf_ref) ? nothing : ccdf_ref.levels
+        for whorl = 1:length(alpm.asts)
+            membs = get_membs_by_whorl(whorl, scrd)
+            push!(ccdfs, CCDF_empirical(qoi[membs]; levels))
+        end
+        jldopen(statsfile,"w") do ff
+            ff["ccdfs"] = ccdfs
+        end
+    end
+
+    if replot
+        thmax = Resemble.theme_ax()
+        thmleg = Resemble.theme_legend()
+        ccdfs = jldopen(statsfile,"r") do ff
+            return ff["ccdfs"]
+        end
+        # ------------- Plot ----------------------------------
+        fig = Figure(size=(400,400))
+        lout = fig[1,1] = GridLayout()
+        Nast = length(alpm.asts)
+        axinfo = map(1:Nast) do i
+            ax = Axis(
+                      lout[i,1]; thmax...,
+                      xlabel=qoilabel, xlabelvisible=(i==Nast), xticklabelsvisible=(i==Nast),
+                      ylabel=@sprintf("𝐴=\n%.1f", alpm.asts[i]*phpm.dtsnap), ylabelrotation=0, 
+                      title=@sprintf("CCDFs, %s", phpmlabel), titlevisible=(i==1),
+                     )
+            lines!(ax, ccdfs[i].levels, ccdfs[i].excprobs; color=:firebrick)
+            membs = get_membs_by_whorl(i,scrd)
+            scatter!(ax, qoi[membs], 0.5.*ones(length(membs)); color=:blue, markersize=2)
+            if !isnothing(ccdf_ref)
+                lines!(ax, ccdf_ref.levels, ccdf_ref.excprobs; color=:black, linestyle=(:dash,:dense))
+            end
+            return (ax,ccdfs[i].levels[1],ccdfs[i].levels[end])
+        end
+        axs,levlo,levhi = zip(axinfo...)
+        xlims!.(axs,minimum(levlo),maximum(levhi))
+        ylims!.(axs,0,1)
+        rowgap!.(Ref(lout), 1:Nast-1, 0)
+        
+        save(figfile,fig)
+    end
 end
 
 

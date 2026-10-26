@@ -29,6 +29,7 @@ function CCDF_empirical(
         ; 
         xlo::Ornt{NFr}=nothing, xhi::Ornt{NFr}=nothing,
         Nbin::Ornt{Int64}=nothing,
+        levels::Ornt{AbstractVector{NFr}}=nothing,
     ) where NFr<:Real
     N = length(xs)
     order = sortperm(xs)
@@ -37,12 +38,14 @@ function CCDF_empirical(
     Nsou = length(xsou)
     if isnothing(xlo); xlo = xsou[1]-5*eps(NFr); end
     if isnothing(xhi); xhi = xsou[Nsou]+5*eps(NFr); end
-    if isnothing(Nbin)
-        levels = vcat(xlo, (xsou[1:max(1,Nsou-1)].+xsou[min(Nsou,2):Nsou])./2, xhi)
-    else
-        # divide the xs as evenly as possible among bins 
-        mid_levels = xsou[unique(round.(Int64, range(1, Nsou; length=Nbin-1)))]
-        levels = unique(vcat(xlo, clamp.(mid_levels, xso[1], xso[end]), xhi))
+    if isnothing(levels)
+        if isnothing(Nbin)
+            levels = vcat(xlo, (xsou[1:max(1,Nsou-1)].+xsou[min(Nsou,2):Nsou])./2, xhi)
+        else
+            # divide the xs as evenly as possible among bins 
+            mid_levels = xsou[unique(round.(Int64, range(1, Nsou; length=Nbin-1)))]
+            levels = unique(vcat(xlo, clamp.(mid_levels, xso[1], xso[end]), xhi))
+        end
     end
     Nlev = length(levels)
     excprobs = zeros(NFr, Nlev)
@@ -55,7 +58,14 @@ function CCDF_empirical(
     return CCDF(levels,excprobs)
 end
 
-function CCDF_empirical(xs::AbstractVector{NFr}, weights::AbstractVector{NFr}) where NFr<:Real
+function CCDF_empirical_fixedlevels(xs::AbstractVector{NFr}, levels::Ornt{Vector{NFr}}) where NFr<:Real
+    isnothing(levels) && return 
+    excprobs = mean(xs .> levels'; dims=1)[1,:]
+    return CCDF{NFr}(levels,excprobs)
+end
+
+
+function CCDF_empirical_fixedweights(xs::AbstractVector{NFr}, weights::AbstractVector{NFr}) where NFr<:Real
     @assert maximum(ws) > minimum(ws) >= 0
     N = length(xs)
     order = sortperm(xs)
