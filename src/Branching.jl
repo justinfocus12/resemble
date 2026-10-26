@@ -110,7 +110,7 @@ function plot_spaghetti_qoi(
     fig = Figure(size=(700,300))
     lout = fig[1,1] = GridLayout()
     ax = Axis(lout[1,1]; thmax..., xscale=identity, xlabel="𝑡", title=figlabel)
-    plot_qoi_spaghetti!(ax, ense, scrd, alpm, qoiname, tofs, dtodfs)
+    plot_spaghetti_qoi!(ax, ense, scrd, alpm, qoiname, tofs, dtodfs)
     leg = Legend(lout[1,2], ax, qoilabel; thmleg...)
     save(joinpath(plotdir,"spaghetti_$(qoiname).png"), fig)
 end
@@ -152,6 +152,17 @@ function plot_qoi_spaghetti!(
         vlines!(ax, tofs(alpm.sime_target); color=:black, linestyle=(:dash,:dense))
     end
 end
+
+function compute_plot_tailstats(ense::Ensemble, scrd::BranchingScorecard{NFr}, phpm::AbstractPhysicsParams{NFr}, alpm::BranchingParams{NFr}) where NFr<:Real
+    # TailStats instances to build
+    # 1. one at fixed time (the target time)
+    # 2. peak over the horizon
+    # make these able to easily combine across different Branching instances
+    fig = Figure(size=(400,400))
+    lout = fig[1,1] = GridLayout()
+    ax = Axis(lout[1,1]; xlabel=qoilabel)
+end
+
 
 
 
