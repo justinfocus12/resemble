@@ -49,3 +49,4 @@ scripts/compiled/
 *.*.swp        # Vim swap files
 */**/.*.swp
 *~           # Backup files
+Manifest.toml
