@@ -28,13 +28,6 @@ function Base.cat(ense1::Ensemble, ense2::Ensemble)
     return ense
 end
 
-function Base.cat(enses::Ensemble...); return reduce(cat, enses); end
-
-function Base.append!(ense1::Ensemble, ense2::Ensemble)
-    append!(ense1.memblist, ense2.memblist)
-    append!(ense1.famtree, ense2.famtree)
-end
-
 function get_fdic(memb::Int64, ense::Ensemble) end
 function Base.size(ense::Ensemble); return length(ense.memblist); end # overloads the size method
 
