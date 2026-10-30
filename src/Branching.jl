@@ -132,13 +132,13 @@ function plot_qoi_spaghetti!(
         it1 = alpm.astmax - ast + 1
         # ---- klug for plotting order ---
         membs = setdiff(membs,1)
-        if whorl == length(alpm.asts); pushfirst!(membs, 1); end
+        if whorl == length(alpm.asts); push!(membs, 1); end
         # --------------
         println("starting to spaghetti-plot whorl = $(whorl), with ast = $(ast)")
-        for i_memb = length(membs):-1:1
+        for i_memb = 1:length(membs)
             memb = membs[i_memb]
             @show memb
-            linargs = memb==1 ? (; color=:black, linestyle=(:dash,:dense)) : (; color=whorl, colormap=:roma10, colorrange=(1,length(alpm.asts)))
+            linargs = memb==1 ? (; color=:black, linestyle=(:dash,:dense)) : (; color=whorl, colormap=:lightrainbow, colorrange=(1,length(alpm.asts)))
             labelargs = memb==1 ? (; label="ctrl") : i_memb==1 ? (; label=@sprintf("𝐴 = %.2f", dtofds(alpm.asts[whorl]))) : (;)
             it1plot = memb==1 ? 1 : it1
             try
@@ -148,7 +148,7 @@ function plot_qoi_spaghetti!(
             end
 
         end
-        vlines!(ax, tofs(alpm.sime_target - ast); color=whorl, colormap=:roma10, colorrange=(1,length(alpm.asts)))
+        vlines!(ax, tofs(alpm.sime_target - ast); color=whorl, colormap=:lightrainbow, colorrange=(1,length(alpm.asts)))
         vlines!(ax, tofs(alpm.sime_target); color=:black, linestyle=(:dash,:dense))
     end
 end
@@ -209,7 +209,15 @@ function compute_plot_stats(
                      )
             lines!(ax, ccdfs[i].levels, ccdfs[i].excprobs; color=:firebrick)
             membs = get_membs_by_whorl(i,scrd)
-            scatter!(ax, qoi[membs], 0.5.*ones(length(membs)); color=:blue, markersize=2)
+            scatterlines!(ax, qoi[membs], 0.5.*ones(length(membs)); color=:blue, markersize=5, linewidth=0.75)
+            for confint_width = [0,0.5]
+                confint = quantile.(Ref(qoi[membs]), 1/2 .+ [-1,1].*(confint_width/2))
+                for qq = confint
+                    lines!(ax, qq.*ones(2), [0.45,0.55]; color=:blue, linewidth=0.75)
+                end
+                lines!(ax, confint, 0.55 .* ones(2); color=:blue, linewidth=0.75)
+                lines!(ax, confint, 0.45 .* ones(2); color=:blue, linewidth=0.75)
+            end
             if !isnothing(ccdf_ref)
                 lines!(ax, ccdf_ref.levels, ccdf_ref.excprobs; color=:black, linestyle=(:dash,:dense))
             end
@@ -217,7 +225,8 @@ function compute_plot_stats(
         end
         axs,levlo,levhi = zip(axinfo...)
         xlims!.(axs,minimum(levlo),maximum(levhi))
-        ylims!.(axs,0,1)
+        ylims!.(axs,-0.02,1.02)
+        hlines!.(axs, Ref([0,1]); color=:grey79)
         rowgap!.(Ref(lout), 1:Nast-1, 0)
         
         save(figfile,fig)
