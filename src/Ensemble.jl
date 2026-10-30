@@ -23,7 +23,7 @@ end
 
 function Base.cat(ense1::Ensemble, ense2::Ensemble)
     memblist = vcat(ense1.memblist, ense2.memblist)
-    famtree = blockdiag(ense1.famtree, ense2.famtree)
+    famtree = Graphs.blockdiag(ense1.famtree, ense2.famtree)
     ense = Ensemble(memblist, famtree)
     return ense
 end
@@ -42,8 +42,8 @@ function add_member!(ense::Ensemble, memb::EnsembleMember; parentmemb::Ornt{Int6
     end
 end
 
-function write_ensemble(ense::Ensemble, rootdir::String)
-    jldopen(joinpath(rootdir, "ensemble.jld2"), "w") do f
+function write_ensemble(ense::Ensemble, simdir::String)
+    jldopen(joinpath(simdir, "ensemble.jld2"), "w") do f
         f["ense"] = ense # TODO maybe serialize 
     end
 end

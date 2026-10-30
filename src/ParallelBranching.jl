@@ -42,26 +42,27 @@ function get_membs_by_whorl_limb(whorl::Int64, limb::Int64, ense::Ensemble, scrd
                   )
 end
 
-function Base.push!(scrd::ParallelBranchingScorecard{NFr}, brscrd::BranchingScorecard{NFr}, ense::Ensemble, alpm::ParallelBranchingParams{NFr}) where NFr<:Real
-    Nmemb = size(ense)
-    for fieldname = (:perts,:simes_pert,:branchrank_by_memb,:whorl_by_memb,:limb_by_memb)
+function Base.push!(scrd::ParallelBranchingScorecard{NFr}, brscrd::BranchingScorecard{NFr}) where NFr<:Real
+    Nmemb = length(scrd.whorl_by_memb)
+    Nlimb = reduce(max, scrd.limb_by_memb; init=0)
+    brNmemb = length(brscrd.whorl_by_memb)
+    for fieldname = (:perts,:simes_pert,:branchrank_by_memb,:whorl_by_memb,)
         append!(getfield(scrd,fieldname),getfield(brscrd,fieldname))
     end
-    for qoiname = alpm.qoinames
+    append!(scrd.limb_by_memb, fill(1+Nlimb, brNmemb))
+
+    for qoiname = keys(scrd.qois)
         append!(scrd.qois[qoiname], brscrd.qois[qoiname])
     end
-    branch = ense.famtree.addresses[Nmemb][1]
-    push!(scrd.branch_by_memb, branch)
-    push!(scrd.branchrank_by_memb, 1)
 end
 
 
 function initialize_ensemble(brfdics_root::Vector{TFDIC}, alpm::ParallelBranchingParams{NFr}, phpm::AbstractPhysicsParams{NFr}) where {TFDIC<:AbstractMemberFDIC,NFr<:Real,}
     limb_by_memb = Vector{Int64}([])
-    scrd = ParallelBranchingScorecard{NFr}(qois=(; (qoiname=>Array{NFr}([]) for qoiname=alpm.qoinames)...))
+    scrd = ParallelBranchingScorecard{NFr}(qois=(; (qoiname=>Vector{Array{NFr}}([]) for qoiname=alpm.bralpms[1].qoinames)...))
     enses = Vector{Ensemble}([])
     for (i_root,brfdic_root) in enumerate(brfdics_root)
-        brense_root,brscrd_root = initialize_ensemble(brfdic_root, alpm.bralpms[i_root], phpm.brphpms[i_root])
+        brense_root,brscrd_root = initialize_ensemble(brfdic_root, alpm.bralpms[i_root], phpm.brphpm)
         push!(enses, brense_root)
         push!(scrd, brscrd_root)
     end
@@ -71,22 +72,23 @@ end
 
 # ----- examples of choosing next branch ----
 # code that can go inside of "build_fdic"
-function set_next_branch_whorl(rule::UniformLimbsWhorls,  ense::Ensemble, scrd::ParallelBranchingScorecard{NFr}, alpm::ParallelBranchingParams{NFr}, phpm::AbstractPhysicsParams{NFr}) where NFr<:Real
-    branch_sizes = subsizes(ense)
-    branch = argmin(branch_sizes)
-    Nast = length(alpm.bralpms[branch].asts)
+function set_next_limb_whorl(rule::UniformLimbsWhorls,  ense::Ensemble, scrd::ParallelBranchingScorecard{NFr}, alpm::ParallelBranchingParams{NFr}, phpm::AbstractPhysicsParams{NFr}) where NFr<:Real
+    Nlimb = length(alpm.bralpms)
+    limb_sizes = map(limb->sum(==(limb), scrd.limb_by_memb), 1:Nlimb)
+    limb = argmin(limb_sizes)
+    Nast = length(alpm.bralpms[limb].asts)
     whorl_populations = zeros(Int64, Nast)
     try
-        whorl_populations .= map(whorl->length(get_membs_by_whorl(whorl, branch, ense, scrd)), 1:Nast)
+        whorl_populations .= map(whorl->length(get_membs_by_whorl_limb(whorl, limb, ense, scrd)), 1:Nast)
     catch err
         @infiltrate
         error()
     end
 
-    whorl = argmax(alpm.bralpms[branch].whorlcaps .- whorl_populations)
-    return branch,whorl
+    whorl = argmax(alpm.bralpms[limb].whorlcaps .- whorl_populations)
+    return limb,whorl
 end
-function set_next_branch_whorl(rule::ADOpt,  ense::Ensemble, scrd::ParallelBranchingScorecard{NFr}, alpm::ParallelBranchingParams{NFr}, phpm::AbstractPhysicsParams{NFr}) where NFr<:Real
+function set_next_limb_whorl(rule::ADOpt,  ense::Ensemble, scrd::ParallelBranchingScorecard{NFr}, alpm::ParallelBranchingParams{NFr}, phpm::AbstractPhysicsParams{NFr}) where NFr<:Real
     # TODO us automatic differentiation to choose the best next whorl and branch to perturb
     return branch,whorl
 end
@@ -96,11 +98,10 @@ function extend_ensemble!(ense::Ensemble, scrd::ParallelBranchingScorecard{NFr},
     new_member_info = build_fdic(ense, scrd, alpm, phpm)
     (; parentmemb) = new_member_info
     if isnothing(parentmemb) # the subroutine has decided to launch a new branching (not implemented in any of our own examples yet) 
-        (; fdic_root,bralpm,brphpm) = new_member_info
+        (; fdic_root,bralpm) = new_member_info
         brense_root,brscrd_root = initialize_ensemble(get_brfdic(fdic_root),bralpm)
         append!(ense, brense_root)
         push!(scrd,brscrd_root,ense,alpm)
-        push!(phpm.brphpms, brphpm)
         return
     end
     (; fdic) = new_member_info
@@ -112,7 +113,7 @@ function evolve_algo_state!(ense::Ensemble, scrd::ParallelBranchingScorecard{NFr
     home_limb = scrd.limb_by_memb[parentmemb]
     qois = integrate_and_observe(home_limb, phpm, fdic, alpm) 
     # ------------------------------------------------------
-    for qoiname = alpm.qoinames
+    for qoiname = keys(scrd.qois)
         push!(scrd.qois[qoiname], qois[qoiname])
     end
     push!(scrd.perts, get_pert(get_brfdic(fdic)))
