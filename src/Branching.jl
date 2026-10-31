@@ -97,7 +97,7 @@ function load_qoi(ense::Ensemble, scrd::BranchingScorecard{NFr}, qoiname::Symbol
     return map(m->scrd.qois[qoiname][m], 1:size(ense))
 end
 
-function plot_spaghetti_qoi(
+function ploti_qoi_spaghetti(
         ense::Ensemble, scrd::BranchingScorecard{NFr}, alpm::BranchingParams{NFr}, qoiname::Symbol;
         figfile::String,
         figlabel::String="",
@@ -110,7 +110,7 @@ function plot_spaghetti_qoi(
     fig = Figure(size=(700,300))
     lout = fig[1,1] = GridLayout()
     ax = Axis(lout[1,1]; thmax..., xscale=identity, xlabel="𝑡", title=figlabel)
-    plot_spaghetti_qoi!(ax, ense, scrd, alpm, qoiname, tofs, dtodfs)
+    ploti_qoi_spaghetti!(ax, ense, scrd, alpm, qoiname, tofs, dtodfs)
     leg = Legend(lout[1,2], ax, qoilabel; thmleg...)
     save(joinpath(plotdir,"spaghetti_$(qoiname).png"), fig)
 end
@@ -123,7 +123,7 @@ function plot_qoi_spaghetti!(
         tofs::Function=identity, # time as a function of sime 
         dtofds::Function=identity, # time as a function of sime 
     ) where NFr<:Real
-    Nmemb = Resemble.size(ense)
+    Nmemb = size(ense)
     tsnapss = collect(map(memb->tofs.(load_sime(memb, ense)), 1:Nmemb))
 
     for whorl = 1:length(alpm.asts)
@@ -230,6 +230,7 @@ function compute_plot_stats(
         rowgap!.(Ref(lout), 1:Nast-1, 0)
         
         save(figfile,fig)
+
     end
 end
 

@@ -42,6 +42,24 @@ function get_membs_by_whorl_limb(whorl::Int64, limb::Int64, ense::Ensemble, scrd
                   )
 end
 
+function get_membs_by_limb(limb::Int64, scrd::ParallelBranchingScorecard{NFr}) where NFr<:Real
+    return findall(==(limb), scrd.limb_by_memb)
+end
+
+function get_limb_brscrd(scrd::ParallelBranchingScorecard{NFr}, limb::Int64, ) where NFr<:Real
+    membs = get_membs_by_limb(limb, scrd)
+    brscrd = BranchingScorecard{NFr}(;
+                                     perts=scrd.perts[membs],
+                                     simes_pert=scrd.simes_pert[membs],
+                                     branchrank_by_memb=scrd.branchrank_by_memb[membs],
+                                     whorl_by_memb=scrd.whorl_by_memb[membs],
+                                     qois=(; (qoiname=>scrd.qois[qoiname][membs] for qoiname=keys(scrd.qois))...)
+                                    )
+    return brscrd
+end
+
+
+
 function Base.push!(scrd::ParallelBranchingScorecard{NFr}, brscrd::BranchingScorecard{NFr}) where NFr<:Real
     Nmemb = length(scrd.whorl_by_memb)
     Nlimb = reduce(max, scrd.limb_by_memb; init=0)
@@ -121,9 +139,23 @@ function evolve_algo_state!(ense::Ensemble, scrd::ParallelBranchingScorecard{NFr
     ast_new = alpm.bralpms[home_limb].sime_target-get_sime_pert(get_brfdic(fdic))
     whorl = findfirst(==(ast_new), alpm.bralpms[home_limb].asts)
     push!(scrd.whorl_by_memb, whorl) 
-    whorl_size = length(get_membs_by_whorl(whorl, home_limb, ense, scrd))
+    whorl_size = length(get_membs_by_whorl_limb(whorl, home_limb, ense, scrd))
     push!(scrd.branchrank_by_memb, whorl_size+1)
     push!(scrd.limb_by_memb, home_limb)
     brfdic = get_brfdic(fdic)
-    add_member!(ense, EnsembleMember(fdic, get_sime_init(brfdic), get_duration(brfdic,alpm.bralpms[home_branch])); parentmemb)
+    add_member!(ense, EnsembleMember(fdic, get_sime_init(brfdic), get_duration(brfdic,alpm.bralpms[home_limb])); parentmemb)
 end
+
+function plot_qoi_spaghetti!(
+        ax::Axis,
+        ense::Ensemble, scrd::ParallelBranchingScorecard{NFr}, alpm::ParallelBranchingParams{NFr}, qoiname::Symbol;
+        limb::Int64,
+        tofs::Function=identity, # time as a function of sime 
+        dtofds::Function=identity, # time as a function of sime 
+    ) where NFr<:Real
+    membs = findall(==(limb),scrd.limb_by_memb)
+    brense,vmap = get_subensemble(ense,membs)
+    brscrd = get_limb_brscrd(scrd, limb)
+    plot_qoi_spaghetti!(ax, brense, brscrd, alpm.bralpms[limb], qoiname,; tofs, dtofds)
+end
+

@@ -28,6 +28,22 @@ function Base.cat(ense1::Ensemble, ense2::Ensemble)
     return ense
 end
 
+function get_subensemble(ense::Ensemble, membs::Vector{Int64}) 
+    famtree,vmap = Graphs.induced_subgraph(ense.famtree, membs)
+    return Ensemble(ense.memblist[membs],famtree),vmap
+
+    #famtree = Graphs.SimpleDiGraph{Int64}(0)
+    #for v in Graphs.edges(ense.famtree)
+    #    s,d = Graphs.src(v),Graphs.dst(v)
+    #    ssub = findfirst(==(s),membs)
+    #    dsub = findfirst(==(d),membs)
+    #    if (!isnothing(ssub)) && (!isnothing(dsub))
+    #        Graphs.add_edge!(famtree, ssub, dsub)
+    #    end
+    #end
+    #return Ensemble(ense.memblist[membs],famtree)
+end
+
 function get_fdic(memb::Int64, ense::Ensemble) end
 function Base.size(ense::Ensemble); return length(ense.memblist); end # overloads the size method
 
