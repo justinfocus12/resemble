@@ -167,26 +167,25 @@ end
 
 function estimate_tailstats_evt(qoisnaps::Vector{NFr}, blocksize::Int64; Nboot=100) where NFr<:Real
 
-    ccdf_all_emp = CCDF_empirical(filter(>(-Inf), qoisnaps); Nbin=60)
+    ccdf_all_emp = CCDF_empirical(filter(>(-Inf), qoisnaps);) # Nbin=60)
     tast_all_emp = TailStatistics(NFr(1), NFr(1), ccdf_all_emp)
 
     # GEV analysis
     Nblocks = div(length(qoisnaps), blocksize)
     # TODO UQ by bootstrap
     block_maxima = maximum(reshape(qoisnaps[1:(Nblocks*blocksize)], (blocksize,Nblocks)); dims=1)[1,:]
-    ccdf_bmx_emp = CCDF_empirical(block_maxima; Nbin=60)
+    ccdf_bmx_emp = CCDF_empirical(block_maxima;) # Nbin=60)
     tast_bmx_emp = TailStatistics(NFr(blocksize), NFr(blocksize), ccdf_bmx_emp)
     gevmodel = Ext.gevfitpwm(block_maxima)
     gevpar = GEVParams(; location=NFr(Ext.location(gevmodel)[]), scale=NFr(Ext.scale(gevmodel)[]), shape=NFr(Ext.shape(gevmodel)[]))
     tast_bmx_gev = TailStatistics(gevpar, blocksize, ccdf_bmx_emp.levels)
 
     # GPD analysis
-    order = sortperm(qoisnaps, rev=true)
-    threshold = qoisnaps[order[max(8, div(length(qoisnaps),blocksize))]]
-    excprob_threshold = NFr(mean(>(threshold), qoisnaps))
-    qoispeak,itspeak = Resemble.find_peaks_over_threshold(qoisnaps,threshold,div(blocksize,1))
+    excprob_threshold = 1/blocksize
+    threshold = NFr(quantile(qoisnaps, 1-excprob_threshold))
+    qoispeak,itspeak = Resemble.find_peaks_over_threshold(qoisnaps,threshold,div(blocksize,2))
     threshold_return_period = mean(diff(itspeak))
-    ccdf_pot_emp = CCDF_empirical(qoispeak; Nbin=60, xlo=threshold)
+    ccdf_pot_emp = CCDF_empirical(qoispeak; xlo=threshold) #, Nbin=60)
     tast_pot_emp = TailStatistics(NFr(threshold_return_period), NFr(threshold_return_period), ccdf_pot_emp)
     gpmodel = Ext.gpfitpwm(qoispeak .- threshold)
     @infiltrate !all(isfinite.(gpmodel.θ̂))

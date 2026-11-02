@@ -3,8 +3,7 @@
 #
 abstract type AbstractNextLimbWhorlRule end # which branching to split next. The word Limb here emphasizes the split is coming off the main line, keeping each Branching's graph depth to 1 
 struct UniformLimbsWhorls <: AbstractNextLimbWhorlRule end
-struct ADOpt <: AbstractNextLimbWhorlRule end
-struct MultilevelSplitting <: AbstractNextLimbWhorlRule end
+struct MultilevelSplitting <: AbstractNextLimbWhorlRule end # TODO put this into a different Algorithm definition, which extends ParallelBranching by composition
 function build_fdic end
 function get_brfdic(fdic::AbstractMemberFDIC) end 
 
@@ -105,10 +104,6 @@ function set_next_limb_whorl(rule::UniformLimbsWhorls,  ense::Ensemble, scrd::Pa
 
     whorl = argmax(alpm.bralpms[limb].whorlcaps .- whorl_populations)
     return limb,whorl
-end
-function set_next_limb_whorl(rule::ADOpt,  ense::Ensemble, scrd::ParallelBranchingScorecard{NFr}, alpm::ParallelBranchingParams{NFr}, phpm::AbstractPhysicsParams{NFr}) where NFr<:Real
-    # TODO us automatic differentiation to choose the best next whorl and branch to perturb
-    return branch,whorl
 end
 # -----------------------------------------
 

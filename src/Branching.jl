@@ -197,9 +197,9 @@ function compute_plot_stats(
             return ff["ccdfs"]
         end
         # ------------- Plot ----------------------------------
-        fig = Figure(size=(400,400))
-        lout = fig[1,1] = GridLayout()
         Nast = length(alpm.asts)
+        fig = Figure(size=(450,100*Nast))
+        lout = fig[1,1] = GridLayout()
         axinfo = map(1:Nast) do i
             ax = Axis(
                       lout[i,1]; thmax...,
