@@ -1,9 +1,6 @@
 function build_fdic_from_parent(ense, scrd, phpm, alpm) end
 
 Base.@kwdef struct DirectSimulationParams{NFr<:Real} <: AbstractAlgoParams
-    sime_root::Int64  # sime for "snapshot time": (physical time) / (snapshot interval)
-    duration_chunk::Ref{Int64} # 
-    Nchunk::Ref{Int64} # we might want to extend the number of whorls / trunk segments 
     qoinames::NTuple{Nqoi,Symbol} where Nqoi
 end
 function slug(alpm::DirectSimulationParams)
@@ -13,23 +10,29 @@ end
 
 Base.@kwdef struct DirectSimulationScorecard{NFr<:Real} <: AbstractScorecard{NFr}
     qois::NamedTuple{qoinames,NTuple{Nqoi,Vector{Vector{NFr}}}} where {qoinames,Nqoi} # (quantity of interest, ensemble member, sime)
-
+    sime_root::Int64  # sime for "snapshot time": (physical time) / (snapshot interval)
+    durations::Vector{Int64} # 
+    starts::Vector{Int64}
+    stops::Vector{Int64}
 end
-function DirectSimulationScorecard(alpm::DirectSimulationParams{NFr}) where NFr<:Real
+function DirectSimulationScorecard(alpm::DirectSimulationParams{NFr}, sime_root::Int64, ) where NFr<:Real
     qois = (; (qn=>Vector{Vector{NFr}}([]) for qn=alpm.qoinames)...)
-    return DirectSimulationScorecard{NFr}(qois=qois)
+    durations = Vector{Int64}([])
+    starts = Vector{Int64}([])
+    stops = Vector{Int64}([])
+    return DirectSimulationScorecard{NFr}(; qois, sime_root, durations, starts, stops)
 end
 
 function initialize_ensemble(fdic_root::AbstractMemberFDIC, alpm::DirectSimulationParams{NFr}, phpm::AbstractPhysicsParams{NFr}) where NFr<:Real
     ense = Ensemble()
-    scrd = DirectSimulationScorecard(alpm)
+    scrd = DirectSimulationScorecard(alpm, get_sime_init(fdic_root))
     evolve_algo_state!(ense, scrd, fdic_root, alpm, phpm; parentmemb=nothing)
     return ense, scrd
 end
 
 
 function extend_ensemble!(ense::Ensemble, scrd::DirectSimulationScorecard{NFr}, alpm::DirectSimulationParams{NFr}, phpm::AbstractPhysicsParams{NFr}, trajdir::String) where NFr<:Real
-    Nmemb = Resemble.size(ense)
+    Nmemb = size(ense)
     @assert Nmemb>0
     parentmemb = Nmemb
     fdic_parent = ense.memblist[parentmemb].fdic
@@ -45,7 +48,12 @@ function evolve_algo_state!(ense::Ensemble, scrd::DirectSimulationScorecard{NFr}
     for qoiname = alpm.qoinames
         push!(scrd.qois[qoiname], qois[qoiname])
     end
-    add_member!(ense, EnsembleMember(fdic, get_sime_init(fdic), get_duration(fdic)); parentmemb)
+    sime_init = get_sime_init(fdic)
+    duration = get_duration(fdic)
+    push!(scrd.durations, duration)
+    push!(scrd.starts, sime_init)
+    push!(scrd.stops, sime_init+duration)
+    add_member!(ense, EnsembleMember(fdic, sime_init, duration); parentmemb)
 end
 
 # ----------- Post-analysis methods --------------
@@ -59,21 +67,12 @@ function vcatclip(R1::Vector{NF}, R2::Vector{NF}) where NF<:Number
 end
 
 function catclip(U1::Array{NF,ndim}, U2::Array{NF,ndim}; dim::Ornt{Int64}=nothing) where {NF<:Number, ndim}
-    if isnothing(dim); dim=ndim; end
+    dim = something(dim,ndims(U1))
     return cat(U1, selectdim(U2, dim, 2:size(U2,dim)); dims=dim)
 end
 
-function load_sime(ense::Ensemble, scrd::DirectSimulationScorecard{NFr}) where NFr<:Real
-    return collect(range(
-                         get_sime_init(ense.memblist[1].fdic), 
-                         get_sime_init(ense.memblist[end].fdic)+get_duration(ense.memblist[end].fdic); 
-                         step=1)
-                  )
-end
-
-function load_simes(ense::Ensemble, alpm::DirectSimulationParams{NFr}) where NFr<:Real
-    ssnapss = map(memb->membsimes(ense.memblist[memb]), 1:size(ense))
-    return reduce(vcatclip, ssnapss)
+function load_simerange(ense::Ensemble, scrd::DirectSimulationScorecard{NFr}) where NFr<:Real
+    return collect(range(scrd.starts[1], scrd.stops[end]; step=1))
 end
 
 function load_qoi(ense::Ensemble, scrd::DirectSimulationScorecard{NFr}, qoiname::Symbol) where NFr<:Real
@@ -97,7 +96,8 @@ end
 
 function plot_spaghettus_qoi!(ax::Axis, qoinames::NTuple{Nqoi,Symbol}, qoilabels::NTuple{Nqoi,String}, ense::Ensemble, scrd::DirectSimulationScorecard{NFr}, alpm::DirectSimulationParams{NFr}, tofs::Function, dtofds::Function, tmin::Real, tmax::Real) where {NFr<:Real,Nqoi}
     qois = load_qois(ense, scrd)
-    timestamps = tofs.(load_simes(ense, alpm))
+    @infiltrate
+    timestamps = tofs.(load_simerange(ense, scrd))
     itmin = searchsortedfirst(timestamps, tmin)
     itmax = searchsortedlast(timestamps, tmax)
     for (i_qoiname,qoiname) in enumerate(qoinames)
@@ -105,80 +105,6 @@ function plot_spaghettus_qoi!(ax::Axis, qoinames::NTuple{Nqoi,Symbol}, qoilabels
         lines!(ax,timestamps[itmin:itmax], qois[qoiname][itmin:itmax]; colargs..., label=qoilabels[i_qoiname],) 
     end
     return
-end
-
-
-
-function plot_spaghettus(ense::Ensemble, scrd::DirectSimulationScorecard{NFr}, alpm::DirectSimulationParams{NFr}
-        ;
-        load_observable_fun::Ornt{Function}=nothing,
-        t_init::Rational{Int64},
-        dtsnap::Rational{Int64},
-        plotdir::String,
-        Rlabel::Ornt{String}=nothing,
-        title::Ornt{String}=nothing,
-        tmin_plot::Ornt{Rational{Int64}}=nothing,
-        tmax_plot::Ornt{Rational{Int64}}=nothing,
-        figfile_suffix::String="",
-        obsscale=identity,
-        obslo::Ornt{NFr}=nothing,
-        obshi::Ornt{NFr}=nothing,
-        obspad::NFr=zero(NFr),
-    ) where NFr<:Real
-    Nmemb = size(ense)
-    thmax = theme_ax()
-    Rsnaps = let
-        if isnothing(load_observable_fun)
-            vcat(scrd.Rs[1][1], reduce(vcat, map(Rs->Rs[2:end], scrd.Rs)))
-        else
-            Rsnaps = zeros(NFr, ense.memblist[Nmemb].sime_init + ense.memblist[Nmemb].Nsnap - ense.memblist[1].sime_init)
-            it = 0
-            for memb = 1:Nmemb
-                Rs_memb = load_observable_fun(ense.memblist[memb].fdic)
-                if memb > 1
-                    if !(Rs_memb[1] == Rsnaps[it+1])
-                        @infiltrate
-                        error()
-                    end
-                end
-                Rsnaps[it+1:it+ense.memblist[memb].Nsnap] .= Rs_memb
-                it += ense.memblist[memb].Nsnap - 1
-            end
-            Rsnaps
-        end
-    end
-    #tsnaps = vcat(t_init, reduce(vcat, map(memb->snaps_of_member(ense.memblist[memb][2][2:end], 1:Nmemb))))
-    tsnaps = t_init .+ dtsnap.*(0:length(Rsnaps)-1)
-    if isnothing(tmin_plot); tmin_plot=t_init; end
-    if isnothing(tmax_plot); tmax_plot=tsnaps[end]; end
-    if isnothing(obslo); obslo=minimum(Rsnaps); end
-    if isnothing(obshi); obshi=maximum(Rsnaps); end
-    obslo,obshi = Resemble.padbounds(obslo,obshi,max(obspad, (obshi/20)))
-    
-    # PDFs, both long- and short-term
-    Rlims = (obslo,obshi)
-    bin_edges = collect(range(Rlims...; length=33))
-    bin_centers = (bin_edges[2:end] .+ bin_edges[1:end-1])./2
-    Rccdf = mean(Rsnaps .> bin_edges'; dims=1)[1,:]
-    Rpdf = -diff(Rccdf)./diff(bin_edges)
-
-    fig = Figure(size=(700,200))
-    lout = fig[1,1] = GridLayout()
-
-    ax1 = Axis(lout[1,1]; thmax..., xlabel=@sprintf("𝑡"), ylabel=@sprintf("𝑅(𝑡)%s", (isnothing(Rlabel) ? "" : " =\n"*Rlabel)),  title=title, ylabelrotation=0, xlabelvisible=true, xticklabelsvisible=true, limits=((tmin_plot,tmax_plot), Rlims), yscale=obsscale)
-    lineargs = (; color=:black, linewidth=1, linestyle=:solid)
-    lines!(ax1, tsnaps, Rsnaps; lineargs...)
-
-    Rpdflims = extrema(filter(>(0),Rpdf))
-    ax2 = Axis(lout[1,2]; thmax..., xlabel="ℙ{𝑅∈𝑟±(½)𝑑𝑟}/𝑑𝑟", ylabel="𝑟", title="PDF", yticklabelsvisible=false, limits=(Rpdflims, Rlims), xscale=log10, yscale=obsscale)
-    lines!(ax2, max.(vcat(Rpdflims[1]/2, vec(hcat(Rpdf, Rpdf)'), Rpdflims[1]/2), Rpdflims[1]+eps(NFr)), vec(hcat(bin_edges, bin_edges)'), color=:black)
-    ax3 = Axis(lout[1,3]; thmax..., xlabel="ℙ{𝑅>𝑟}", title="CCDF", yticklabelsvisible=false, limits=((minimum(filter(>(0),Rccdf)),1), Rlims), xscale=log10, yscale=obsscale)
-    scatterlines!(ax3, Rccdf, bin_edges; color=:black)
-
-    colsize!(lout, 1, Relative(2/3))
-    colgap!(lout, 1, 20)
-    colgap!(lout, 2, 0)
-    save(joinpath(plotdir,@sprintf("spaghettus%s.png", figfile_suffix)), fig)
 end
 
 function compute_plot_bodystats(
@@ -218,7 +144,7 @@ function compute_plot_bodystats(
         minpdf = NFr(Inf)
         minccdf = NFr(Inf)
         for (i_qoiname,qoiname) in enumerate(qoinames)
-            colargs = (; color=i_qoiname,colormap=:roma10,colorrange=(1,length(qoinames)))
+            colargs = (; color=i_qoiname,colormap=:managua,colorrange=(1,length(qoinames)))
             lines!(axpdf, midlevels(ccdfs[qoiname].levels), pdfs[qoiname]; colargs..., label=qoilabels[i_qoiname])
             lines!(axccdf, ccdfs[qoiname].levels, ccdfs[qoiname].excprobs; colargs..., label=qoilabels[i_qoiname])
             minpdf = min(minpdf,minimum(filter(>(0), pdfs[qoiname])))
@@ -276,7 +202,7 @@ function compute_plot_tailstats(
                                              (ax_gpd,tast_pot_emp,tast_pot_gpd,gpdpar)
                                             )
             for (ibl,blocksize) in enumerate(blocksizes)
-                colargs = (; color=ibl, colormap=:hawaii, colorrange=(1,length(blocksizes)))  
+                colargs = (; color=ibl, colormap=:managua, colorrange=(1,length(blocksizes)))  
                 idx_all_emp,idx_emp,idx_evt = [findall(isfinite.(tast.retpers)) for tast=[tast_all_emp[ibl],tast_emp[ibl],tast_evt[ibl]]]
                 scatter!(ax, dtofds.(round.(Int64,tast_emp[ibl].retpers[idx_emp])), tast_emp[ibl].ccdfcond.levels[idx_emp]; marker=:star6, markersize=5+1.5*(length(blocksizes)-ibl), colargs...)
                 label_pref = @sprintf("%.1E", dtofds.(round.(Int64,tast_evt[ibl].retpers[1])))

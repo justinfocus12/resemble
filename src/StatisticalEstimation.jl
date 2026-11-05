@@ -43,6 +43,7 @@ function CCDF_empirical(
             levels = vcat(xlo, (xsou[1:max(1,Nsou-1)].+xsou[min(Nsou,2):Nsou])./2, xhi)
         else
             # divide the xs as evenly as possible among bins 
+            @infiltrate Nbin==2
             mid_levels = xsou[unique(round.(Int64, range(1, Nsou; length=Nbin-1)))]
             levels = unique(vcat(xlo, clamp.(mid_levels, xso[1], xso[end]), xhi))
         end
@@ -167,25 +168,25 @@ end
 
 function estimate_tailstats_evt(qoisnaps::Vector{NFr}, blocksize::Int64; Nboot=100) where NFr<:Real
 
-    ccdf_all_emp = CCDF_empirical(filter(>(-Inf), qoisnaps);) # Nbin=60)
+    ccdf_all_emp = CCDF_empirical(filter(>(-Inf), qoisnaps); Nbin=min(257,length(qoisnaps))) # Nbin=60)
     tast_all_emp = TailStatistics(NFr(1), NFr(1), ccdf_all_emp)
 
     # GEV analysis
     Nblocks = div(length(qoisnaps), blocksize)
     # TODO UQ by bootstrap
     block_maxima = maximum(reshape(qoisnaps[1:(Nblocks*blocksize)], (blocksize,Nblocks)); dims=1)[1,:]
-    ccdf_bmx_emp = CCDF_empirical(block_maxima;) # Nbin=60)
+    ccdf_bmx_emp = CCDF_empirical(block_maxima; Nbin=min(257,length(qoisnaps))) # Nbin=60)
     tast_bmx_emp = TailStatistics(NFr(blocksize), NFr(blocksize), ccdf_bmx_emp)
     gevmodel = Ext.gevfitpwm(block_maxima)
     gevpar = GEVParams(; location=NFr(Ext.location(gevmodel)[]), scale=NFr(Ext.scale(gevmodel)[]), shape=NFr(Ext.shape(gevmodel)[]))
     tast_bmx_gev = TailStatistics(gevpar, blocksize, ccdf_bmx_emp.levels)
 
     # GPD analysis
-    excprob_threshold = 1/blocksize
-    threshold = NFr(quantile(qoisnaps, 1-excprob_threshold))
+    threshold = NFr(median(block_maxima)) 
     qoispeak,itspeak = Resemble.find_peaks_over_threshold(qoisnaps,threshold,div(blocksize,2))
+    @infiltrate length(itspeak)<=5
     threshold_return_period = mean(diff(itspeak))
-    ccdf_pot_emp = CCDF_empirical(qoispeak; xlo=threshold) #, Nbin=60)
+    ccdf_pot_emp = CCDF_empirical(qoispeak; xlo=threshold, Nbin=min(257, length(qoispeak)))
     tast_pot_emp = TailStatistics(NFr(threshold_return_period), NFr(threshold_return_period), ccdf_pot_emp)
     gpmodel = Ext.gpfitpwm(qoispeak .- threshold)
     @infiltrate !all(isfinite.(gpmodel.θ̂))

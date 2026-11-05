@@ -14,23 +14,29 @@ function get_duration(::AbstractMemberFDIC) end
 
 get_sime_init(memb::Int64, ense::Ensemble) = get_sime_init(ense.memblist[memb].fdic)
 
-function save_algo_state(ense::Ensemble, scrd::AbstractScorecard, rootdir::String)
-    write_ensemble(ense, rootdir)
-    write_scorecard(scrd, rootdir)
+function save_algo_state(ense::Ensemble, scrd::AbstractScorecard, simdir::String)
+    write_ensemble(ense, simdir)
+    write_scorecard(scrd, simdir)
 end
 
-function load_algo_state(rootdir::String)
-    ense = jldopen(joinpath(rootdir, "ensemble.jld2"), "r") do f
+function load_algo_state(simdir::String)
+    ense = jldopen(joinpath(simdir, "ensemble.jld2"), "r") do f
         return f["ense"] # TODO maybe serialize 
     end
-    scrd = jldopen(joinpath(rootdir, "scorecard.jld2"), "r") do f
+    scrd = jldopen(joinpath(simdir, "scorecard.jld2"), "r") do f
         return f["scrd"] # TODO maybe serialize 
     end
     return ense, scrd
 end
 
-function write_scorecard(scrd::AbstractScorecard, rootdir::String)
-    jldopen(joinpath(rootdir, "scorecard.jld2"), "w") do f
+function write_algopar(alpm::AbstractAlgoParams, simdir::String)
+    jldopen(joinpath(simdir, "algopar.jld2"), "w") do f
+        f["alpm"] = alpm # TODO maybe serialize 
+    end
+end
+
+function write_scorecard(scrd::AbstractScorecard, simdir::String)
+    jldopen(joinpath(simdir, "scorecard.jld2"), "w") do f
         f["scrd"] = scrd # TODO maybe serialize 
     end
 end
