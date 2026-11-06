@@ -190,6 +190,8 @@ function compute_plot_stats(
 		phpm::AbstractPhysicsParams{NFr},
 		alpm::BranchingParams{NFr},
         ; 
+        qoi_gradients::Ornt{Matrix{NFr}}=nothing,
+        pert_cov::Ornt{Matrix{NFr}}=nothing, # assumed input distribution 
         statsfile::String,
         figfile::String,
         ccdf_ref::Ornt{CCDF{NFr}}=nothing,
@@ -217,6 +219,18 @@ function compute_plot_stats(
         end
         jldopen(statsfile,"w") do ff
             ff["ccdfs"] = ccdfs
+        end
+        if !isnothing(qoi_gradients)
+            ccdfs_linapprox = Vector{CCDF}([])
+            for whorl = 1:length(scrd.asts)
+                membs = get_membs_by_whorl(whorl, scrd)
+                perts = reduce(hcat, scrd.perts[membs])'
+                qois_linapprox = qoi[memb0] .+ perts * qoi_gradients[:,memb0]
+                qoi_cov = something
+                order = sortperm(qois_linapprox)
+                push!(ccdfs, CCDF(sortqois_linapprox[order], Dist.ccdf(Dist.Normal(qoi[memb0], qoi_pert_std))))
+                # TODO
+            end
         end
     end
 
