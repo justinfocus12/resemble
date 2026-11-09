@@ -228,7 +228,7 @@ function compute_plot_stats(
                 qois_linapprox = qoi[memb0] .+ perts * qoi_gradients[:,memb0]
                 qoi_cov = something
                 order = sortperm(qois_linapprox)
-                push!(ccdfs, CCDF(sortqois_linapprox[order], Dist.ccdf(Dist.Normal(qoi[memb0], qoi_pert_std))))
+                push!(ccdfs, CCDF(qois_linapprox[order], Dist.ccdf(Dist.Normal(qoi[memb0], qoi_pert_std))))
                 # TODO
             end
         end

@@ -56,12 +56,62 @@ function CCDF_empirical(
         excprobs[ilev] = Nxgt/N
     end
     @infiltrate !all(<=(0), diff(excprobs))
+    @infiltrate eltype(levels)!==NFr
     return CCDF(levels,excprobs)
 end
 
-function CCDF_empirical_fixedlevels(xs::AbstractVector{NFr}, levels::Ornt{Vector{NFr}}) where NFr<:Real
-    isnothing(levels) && return 
-    excprobs = mean(xs .> levels'; dims=1)[1,:]
+function CCDF_with_errbars_grouped(xss::Vector{Vector{NFr}}) where NFr<:Real
+    Ngroups = length(xss)
+    ccdf_agg = CCDF_empirical(reduce(vcat, xss))
+    levels = ccdf_agg.levels
+    ccdfs = map(xs->CCDF_empirical_fixedlevels(xs, levels), xss)
+    Nlev = length(levels)
+    rng = Random.MersenneTwister(1930381)
+    Nboot = 1000
+    ccdf_excprobs_boot = zeros(NFr, (Nboot,Nlev))
+    for ib = 1:Nboot
+        subset = Random.rand(rng, 1:Ngroups, Ngroups)
+        ccdf_excprobs_boot[ib,:] .= sum(.+, [ccdfs[g].excprobs for g=subset])./length(subset)
+    end
+    # Get quantiles 
+    confint = 0.5
+    plo,pmid,phi = map(
+                       q->mapslices(
+                                    p->NFr(quantile(p,q)), ccdf_excprobs_boot; dims=1
+                                   )[1,:], 
+                       0.5 .+ [-confint/2,0,confint/2]
+                      )
+    ccdf_lo,ccdf_mid,ccdf_hi = (CCDF_empirical_fixedlevels(p, levels) for p=(plo,pmid,phi))
+    return ccdf_agg,ccdf_mid,ccdf_lo,ccdf_hi
+end
+
+function CCDF_with_errbars(xs::AbstractVector{NFr}) where NFr<:Real
+    Nx = length(xs)
+    ccdf_agg = CCDF_empirical(xs)
+    levels = ccdf_agg.levels
+    Nlev = length(levels)
+    rng = Random.MersenneTwister(1930381)
+    Nboot = 1000
+    ccdf_excprobs_boot = zeros(NFr, (Nboot,Nlev))
+    for ib = 1:Nboot
+        subset = Random.rand(rng, 1:Nx, Nx)
+        ccdf_subset = CCDF_empirical_fixedlevels(xs[subset], levels)
+        ccdf_excprobs_boot[ib,:] .= ccdf_subset.excprobs
+    end
+    # Get quantiles 
+    confint = 0.5
+    plo,pmid,phi = map(
+                       q->mapslices(
+                                    p->quantile(p,q), ccdf_excprobs_boot; dims=1
+                                   )[1,:], 
+                       0.5 .+ [-confint/2,0,confint/2]
+                      )
+    ccdf_lo,ccdf_mid,ccdf_hi = (CCDF_empirical_fixedlevels(p, levels) for p=(plo,pmid,phi))
+    return ccdf_agg,ccdf_mid,ccdf_lo,ccdf_hi
+end
+
+function CCDF_empirical_fixedlevels(xs::AbstractVector{NFr}, levels::Vector{NFr}) where NFr<:Real
+    excprobs = mean(xs .> levels'; dims=1)[1,:] .|> NFr
     return CCDF{NFr}(levels,excprobs)
 end
 
