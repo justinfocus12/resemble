@@ -6,6 +6,7 @@ struct UniformLimbsWhorls <: AbstractNextLimbWhorlRule end
 struct MultilevelSplitting <: AbstractNextLimbWhorlRule end # TODO put this into a different Algorithm definition, which extends ParallelBranching by composition
 function build_fdic end
 function get_limbfdic(fdic::AbstractMemberFDIC) end 
+function get_limbphpm(phpm::AbstractPhysicsParams) end 
 
 Base.@kwdef struct ParallelBranchingParams{NFr<:Real} <: AbstractAlgoParams
     limbalpm::BranchingParams{NFr}
@@ -47,7 +48,7 @@ function initialize_ensemble(limbfdics_root::NTuple{Nlimb,TFDIC}, limbscrds_init
     scrd = ParallelBranchingScorecard{NFr}()
     enses = Vector{Ensemble}([])
     for i_root = 1:Nlimb
-        limbense_root,limbscrd_root = initialize_ensemble(limbscrds_init_root[i_root], limbfdics_root[i_root], alpm.limbalpm, phpm.limbphpm)
+        limbense_root,limbscrd_root = initialize_ensemble(limbscrds_init_root[i_root], limbfdics_root[i_root], alpm.limbalpm, get_limbphpm(phpm))
         push!(enses, limbense_root)
         push!(scrd, limbscrd_root)
     end
@@ -72,13 +73,15 @@ function set_next_limb_whorl(rule::UniformLimbsWhorls,  ense::Ensemble, scrd::Pa
     try
         whorl_populations .= map(whorl->length(get_membs_by_whorl_limb(whorl, limb, ense, scrd)), 1:Nast)
     catch err
-        @infiltrate
         error()
     end
 
     whorl = argmax(scrd.limbscrds[limb].whorlcaps .- whorl_populations)
     return limb,whorl
 end
+function set_next_limb_whorl(rule::MultilevelSplitting, ense::Ensemble, scrd::ParallelBranchingScorecard{NFr}, alpm::ParallelBranchingParams{NFr}, phpm::AbstractPhysicsParams{NFr}) where NFr<:Real
+end
+
 # -----------------------------------------
 
 function extend_ensemble!(ense::Ensemble, scrd::ParallelBranchingScorecard{NFr}, alpm::ParallelBranchingParams{NFr}, phpm::AbstractPhysicsParams{NFr}) where NFr<:Real
@@ -98,7 +101,7 @@ end
 function evolve_algo_state!(ense::Ensemble, scrd::ParallelBranchingScorecard{NFr}, fdic::AbstractMemberFDIC, alpm::ParallelBranchingParams{NFr}, phpm::AbstractPhysicsParams{NFr}; parentmemb::Int64) where NFr<:Real
     # ---------- the main computation happens here ---------
     home_limb = scrd.limb_by_memb[parentmemb]
-    evolve_algo_state!(ense, scrd.limbscrds[home_limb], fdic.limbfdic, alpm.limbalpm, phpm.limbphpm; parentmemb)
+    evolve_algo_state!(ense, scrd.limbscrds[home_limb], get_limbfdic(fdic), alpm.limbalpm, get_limbphpm(phpm); parentmemb)
     push!(scrd.limb_by_memb, home_limb)
     push!(scrd.limbrank_by_memb, get_limbsize(scrd.limbscrds[home_limb]))
 end
@@ -115,26 +118,41 @@ function get_target_qoisnaps(ense::Ensemble, scrd::ParallelBranchingScorecard{NF
     return qois_at_target
 end
 
-function compute_plot_ccdfs(ense::Ensemble, scrd::ParallelBranchingScorecard{NFr}, alpm::ParallelBranchingParams{NFr}, qoivals::Vector{Vector{NFr}}; ccdf_ref::Ornt{CCDF}=nothing, dtofds::Function, qoilabel::String, statsfile::String, figfile::String, recompute::Bool=true, replot::Bool=true) where NFr<:Real
+function compute_plot_ccdfs(
+        ense::Ensemble, scrd::ParallelBranchingScorecard{NFr}, alpm::ParallelBranchingParams{NFr}, qoivals::Vector{Vector{NFr}}; 
+        ccdf_ref::Ornt{CCDF}=nothing, dtofds::Function, qoilabel::String, figlabel::String, statsfile::String, figfile::String, recompute::Bool=true, replot::Bool=true
+    ) where NFr<:Real
     if recompute
-        ccdf_agg,ccdf_mid,ccdf_lo,ccdf_hi = CCDF_with_errbars_grouped(qoivals)
+        # need to group by whorl as well as limb
+        asts_agg = unique(reduce(vcat, getfield.(scrd.limbscrds,:asts)))
+        Nlimb = get_Nlimb(scrd)
+        function aggregate_ccdfs_by_ast(ast::Int64)
+            membss_at_ast = map(limb->get_membs_by_ast(ast, scrd.limbscrds[limb]), 1:Nlimb)
+            qoivals_at_ast = map(limb->qoivals[limb][membss_at_ast[limb]], 1:Nlimb)
+            return CCDF_with_errbars_grouped(qoivals_at_ast)
+        end
+        ccdfs_agg,ccdfs_mid,ccdfs_lo,ccdfs_hi = zip(map(aggregate_ccdfs_by_ast, asts_agg)...)
         jldopen(statsfile,"w") do f
-            f["ccdf_agg"] = ccdf_agg
-            f["ccdf_mid"] = ccdf_mid
-            f["ccdf_lo"] = ccdf_lo
-            f["ccdf_hi"] = ccdf_hi
+            f["ccdfs_agg"] = ccdfs_agg
+            f["ccdfs_mid"] = ccdfs_mid
+            f["ccdfs_lo"] = ccdfs_lo
+            f["ccdfs_hi"] = ccdfs_hi
+            f["asts_agg"] = asts_agg
         end
     end
     if replot
-        ccdf_agg,ccdf_mid,ccdf_lo,ccdf_hi = jldopen(statsfile,"r") do f
-            return [f[v] for v=["ccdf_agg","ccdf_mid","ccdf_lo","ccdf_hi"]]
+        asts_agg,ccdfs_agg,ccdfs_mid,ccdfs_lo,ccdfs_hi = jldopen(statsfile,"r") do f
+            return [f[v] for v=["asts_agg","ccdfs_agg","ccdfs_mid","ccdfs_lo","ccdfs_hi"]]
         end
-        Nast = length(scrd.asts)
+        Nast = length(asts_agg)
         fig = Figure(size=(450,100*Nast))
         lout = fig[1,1] = GridLayout()
-        axs = map(whorl->Axis(lout[whorl,1]; xlabel=qoilabel, xlabelvisible=(whorl==Nast), xticklabelsvisible=(whorl==Nast), title=figlabel, titlevisible=(whorl==1), ylabel=@sprintf("𝐴=\n%.2f",dtofds(scrd.asts[whorl])), ylabelrotation=0), 1:Nast)
+        thmax = theme_ax()
+        axs = map(whorl->Axis(lout[whorl,1]; thmax..., xlabel=qoilabel, xlabelvisible=(whorl==Nast), xticklabelsvisible=(whorl==Nast), title=figlabel, titlevisible=(whorl==1), ylabel=@sprintf("𝐴=\n%.2f",dtofds(asts_agg[whorl])), ylabelrotation=0), 1:Nast)
         for (whorl,ax) in enumerate(axs)
-            for (ccdf,linestyle) in zip((ccdf_agg,ccdf_mid,ccdf_lo,ccdf_hi), (:solid,((:dash,:dense) for _=1:3)...))
+            for (ccdf,linestyle) in zip(
+                                        getindex.((ccdfs_agg,ccdfs_mid,ccdfs_lo,ccdfs_hi), whorl),
+                                        (:solid,((:dash,:dense) for _=1:3)...))
                 lines!(ax, ccdf.levels, ccdf.excprobs; color=:firebrick, linestyle)
             end
             if !isnothing(ccdf_ref)

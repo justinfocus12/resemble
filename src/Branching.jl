@@ -75,6 +75,7 @@ end
 
 
 get_membs_by_whorl(whorl::Int64, scrd::BranchingScorecard) = findall(==(whorl), scrd.whorl_by_memb)
+get_membs_by_ast(ast::Int64, scrd::BranchingScorecard) = get_membs_by_whorl(findfirst(==(ast), scrd.asts), scrd)
 get_duration_trunk(alpm::BranchingParams{NFr}) where {NFr<:Real} = alpm.astmax + alpm.bst
 get_duration(fdic::AbstractMemberFDIC, scrd::BranchingScorecard{NFr}, alpm::BranchingParams{NFr}, ) where {NFr<:Real} = scrd.sime_target - get_sime_init(fdic) + alpm.bst
 

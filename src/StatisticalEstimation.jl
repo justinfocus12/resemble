@@ -74,14 +74,16 @@ function CCDF_with_errbars_grouped(xss::Vector{Vector{NFr}}) where NFr<:Real
         ccdf_excprobs_boot[ib,:] .= sum(.+, [ccdfs[g].excprobs for g=subset])./length(subset)
     end
     # Get quantiles 
-    confint = 0.5
-    plo,pmid,phi = map(
-                       q->mapslices(
-                                    p->NFr(quantile(p,q)), ccdf_excprobs_boot; dims=1
-                                   )[1,:], 
-                       0.5 .+ [-confint/2,0,confint/2]
-                      )
-    ccdf_lo,ccdf_mid,ccdf_hi = (CCDF_empirical_fixedlevels(p, levels) for p=(plo,pmid,phi))
+    confint = 0.95
+    (
+     plo,pmid,phi
+    ) = map(
+            q->mapslices(
+                         p->NFr(quantile(p,q)), ccdf_excprobs_boot; dims=1
+                        )[1,:], 
+            0.5 .+ [-confint/2,0,confint/2]
+           )
+    ccdf_lo,ccdf_mid,ccdf_hi = map(p->CCDF(ccdf_agg.levels, p), [plo,pmid,phi])
     return ccdf_agg,ccdf_mid,ccdf_lo,ccdf_hi
 end
 
@@ -100,13 +102,17 @@ function CCDF_with_errbars(xs::AbstractVector{NFr}) where NFr<:Real
     end
     # Get quantiles 
     confint = 0.5
-    plo,pmid,phi = map(
-                       q->mapslices(
-                                    p->quantile(p,q), ccdf_excprobs_boot; dims=1
-                                   )[1,:], 
-                       0.5 .+ [-confint/2,0,confint/2]
-                      )
-    ccdf_lo,ccdf_mid,ccdf_hi = (CCDF_empirical_fixedlevels(p, levels) for p=(plo,pmid,phi))
+    (
+     ccdflo,ccdfmid,ccdfhi
+    ) = map(
+            q->mapslices(
+                         p->NFr(quantile(p,q), ccdf_excprobs_boot; dims=1)
+                        )[1,:], 
+            0.5 .+ [-confint/2,0,confint/2]
+           )
+            
+    #ccdf_lo,ccdf_mid,ccdf_hi = (CCDF_empirical_fixedlevels(p, levels) for p=(plo,pmid,phi))
+    @infiltrate
     return ccdf_agg,ccdf_mid,ccdf_lo,ccdf_hi
 end
 
