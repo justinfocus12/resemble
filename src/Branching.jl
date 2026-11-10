@@ -1,6 +1,6 @@
 function get_pert(::AbstractMemberFDIC) end
-function get_sime_pert(::AbstractMemberFDIC) end
-function build_fdic_from_trunk end
+function get_sime_pert(::AbstractMemberFDIC) end # time of FIRST split relative to parent. For simple branching off of one main trunk, there is one and only parent for everybody 
+function build_fdic end
 
 
 abstract type AbstractNextWhorlRule end
@@ -76,6 +76,7 @@ end
 
 get_membs_by_whorl(whorl::Int64, scrd::BranchingScorecard) = findall(==(whorl), scrd.whorl_by_memb)
 get_membs_by_ast(ast::Int64, scrd::BranchingScorecard) = get_membs_by_whorl(findfirst(==(ast), scrd.asts), scrd)
+get_membs_by_parent_ast(parentmemb::Int64, ast::Int64, ense::Ensemble, scrd::BranchingScorecard) = intersect(Graphs.outneighbors(ense.famtree,parentmemb), get_membs_by_ast(ast, scrd))
 get_duration_trunk(alpm::BranchingParams{NFr}) where {NFr<:Real} = alpm.astmax + alpm.bst
 get_duration(fdic::AbstractMemberFDIC, scrd::BranchingScorecard{NFr}, alpm::BranchingParams{NFr}, ) where {NFr<:Real} = scrd.sime_target - get_sime_init(fdic) + alpm.bst
 
@@ -91,14 +92,17 @@ end
 function extend_ensemble!(ense::Ensemble, scrd::BranchingScorecard{NFr}, alpm::BranchingParams{NFr}, phpm::AbstractPhysicsParams{NFr}) where NFr<:Real
     # Allow the application code to either replicate part of trunk, or start afresh
     @assert size(ense)>0
-    fdic = build_fdic_from_trunk(ense, scrd, alpm, phpm)
-    evolve_algo_state!(ense, scrd, fdic, alpm, phpm; parentmemb=1)
+    fdic = build_fdic(ense, scrd, alpm, phpm)
+    new_member_info = build_fdic(ense, scrd, alpm, phpm)
+    (; parentmemb, fdic) = new_member_info
+    evolve_algo_state!(ense, scrd, fdic, alpm, phpm; parentmemb)
 end
 
 function evolve_algo_state!(ense::Ensemble, scrd::BranchingScorecard{NFr}, fdic::AbstractMemberFDIC, alpm::BranchingParams{NFr}, phpm::AbstractPhysicsParams{NFr}; parentmemb::Ornt{Int64}) where NFr<:Real
     # ---------- the main computation happens here ---------
     qois = integrate_and_observe(phpm, fdic, alpm) 
     # ------------------------------------------------------
+    @infiltrate
     for qoiname = alpm.qoinames
         push!(scrd.qois[qoiname], qois[qoiname])
     end
@@ -106,6 +110,7 @@ function evolve_algo_state!(ense::Ensemble, scrd::BranchingScorecard{NFr}, fdic:
     push!(scrd.simes_pert, get_sime_pert(fdic))
     ast_new = scrd.sime_target-get_sime_pert(fdic)
     whorl = findfirst(==(ast_new), scrd.asts)
+    # TODO fix this up, no longer index by whorl as a one-dimensional address; turn into a richer address. Also maybe change definition of ast, esp if there are multiple splits AFTER divergence from parent 
     @infiltrate isnothing(whorl)
     push!(scrd.whorl_by_memb, whorl) 
     whorl_size = sum(==(whorl), scrd.whorl_by_memb)
@@ -115,11 +120,13 @@ end
 
 # -------- Common ways the next AST might be chosen --------
 # TODO make multiple dispatches of a single function, set_next_whorl, and dispatch on a "rule" type where UniformCapaticity will be one subtype 
-function set_next_whorl(rule::UniformWhorls, scrd::BranchingScorecard{NFr}, alpm::BranchingParams{NFr}) where NFr<:Real
+function set_next_parent_ast(rule::UniformWhorls, scrd::BranchingScorecard{NFr}, alpm::BranchingParams{NFr}) where NFr<:Real
+    # TODO consider changing to a QMC over possible ASTs 
     Nast = length(scrd.asts)
     whorl_populations = length.(get_membs_by_whorl.(1:Nast, Ref(scrd)))
     i_astnew = argmax(scrd.whorlcaps .- whorl_populations)
-    return i_astnew
+    parentmemb = 1
+    return (parentmemb,scrd.asts[i_astnew])
 end
 # -----------------------------------------------------------
 # ----------- Post-analysis ------------

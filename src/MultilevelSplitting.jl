@@ -36,15 +36,16 @@ function initialize_ensemble(limbfdics_root::NTuple{Nlimb,TFDIC}, pabrscrd_init_
     return ense,scrd
 end
 
-function grow_capacity!(scrd::MultilevelSplittingScorecard{NFr}, whorlcaps::Vector{Int64}, asts::Vector{Int64}) where NFr<:Real
-    for limbscrd = scrd.limbscrds
-        grow_capacity!(limbscrd, whorlcaps, asts)
-    end
+function grow_capacity!(scrd::MultilevelSplittingScorecard{NFr}, levelcap::Int64, Ndeaths::Int64, Nbirths::Int64) where NFr<:Real
+    @assert levelcap >= scrd.levelcap[]
+    scrd.levelcap[] = levelcap
+    scrd.Ndeaths[] = Ndeaths
+    scrd.Nbirths[] = Nbirths
 end
 
 # ----- examples of choosing next branch ----
 # code that can go inside of "build_fdic"
-function set_next_limb_whorl(rule::UniformLimbsWhorls,  ense::Ensemble, scrd::MultilevelSplittingScorecard{NFr}, alpm::MultilevelSplittingParams{NFr}, phpm::AbstractPhysicsParams{NFr}) where NFr<:Real
+function set_next_parent_ast(rule::MultilevelSplitting,  ense::Ensemble, scrd::MultilevelSplittingScorecard{NFr}, alpm::MultilevelSplittingParams{NFr}, phpm::AbstractPhysicsParams{NFr}) where NFr<:Real
     Nlimb = get_Nlimb(scrd)
     limb_sizes = map(get_limbsize, scrd.limbscrds)
     limb = argmin(limb_sizes)

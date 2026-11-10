@@ -96,7 +96,6 @@ end
 
 function plot_spaghettus_qoi!(ax::Axis, qoinames::NTuple{Nqoi,Symbol}, qoilabels::NTuple{Nqoi,String}, ense::Ensemble, scrd::DirectSimulationScorecard{NFr}, alpm::DirectSimulationParams{NFr}, tofs::Function, dtofds::Function, tmin::Real, tmax::Real) where {NFr<:Real,Nqoi}
     qois = load_qois(ense, scrd)
-    @infiltrate
     timestamps = tofs.(load_simerange(ense, scrd))
     itmin = searchsortedfirst(timestamps, tmin)
     itmax = searchsortedlast(timestamps, tmax)
