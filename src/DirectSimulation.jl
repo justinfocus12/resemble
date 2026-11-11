@@ -100,7 +100,7 @@ function plot_spaghettus_qoi!(ax::Axis, qoinames::NTuple{Nqoi,Symbol}, qoilabels
     itmin = searchsortedfirst(timestamps, tmin)
     itmax = searchsortedlast(timestamps, tmax)
     for (i_qoiname,qoiname) in enumerate(qoinames)
-        colargs = (; color=i_qoiname, colormap=:roma10, colorrange=(1,length(qoinames)))
+        colargs = (; color=i_qoiname, colormap=:managua, colorrange=length(qoinames).*(0,1))
         lines!(ax,timestamps[itmin:itmax], qois[qoiname][itmin:itmax]; colargs..., label=qoilabels[i_qoiname],) 
     end
     return
@@ -143,7 +143,7 @@ function compute_plot_bodystats(
         minpdf = NFr(Inf)
         minccdf = NFr(Inf)
         for (i_qoiname,qoiname) in enumerate(qoinames)
-            colargs = (; color=i_qoiname,colormap=:managua,colorrange=(1,length(qoinames)))
+            colargs = (; color=i_qoiname,colormap=:managua,colorrange=length(qoinames).*(0,1))
             lines!(axpdf, midlevels(ccdfs[qoiname].levels), pdfs[qoiname]; colargs..., label=qoilabels[i_qoiname])
             lines!(axccdf, ccdfs[qoiname].levels, ccdfs[qoiname].excprobs; colargs..., label=qoilabels[i_qoiname])
             minpdf = min(minpdf,minimum(filter(>(0), pdfs[qoiname])))
@@ -201,7 +201,7 @@ function compute_plot_tailstats(
                                              (ax_gpd,tast_pot_emp,tast_pot_gpd,gpdpar)
                                             )
             for (ibl,blocksize) in enumerate(blocksizes)
-                colargs = (; color=ibl, colormap=:managua, colorrange=(1,length(blocksizes)))  
+                colargs = (; color=ibl, colormap=:managua, colorrange=length(blocksizes).*(0,1))  
                 idx_all_emp,idx_emp,idx_evt = [findall(isfinite.(tast.retpers)) for tast=[tast_all_emp[ibl],tast_emp[ibl],tast_evt[ibl]]]
                 scatter!(ax, dtofds.(round.(Int64,tast_emp[ibl].retpers[idx_emp])), tast_emp[ibl].ccdfcond.levels[idx_emp]; marker=:star6, markersize=5+1.5*(length(blocksizes)-ibl), colargs...)
                 label_pref = @sprintf("%.1E", dtofds.(round.(Int64,tast_evt[ibl].retpers[1])))

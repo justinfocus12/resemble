@@ -6,6 +6,9 @@ function build_fdic end
 abstract type AbstractNextWhorlRule end
 struct UniformWhorls <: AbstractNextWhorlRule end
 struct RandomWhorls <: AbstractNextWhorlRule end
+struct BinaryTree <: AbstractNextWhorlRule end
+struct LargestIntegral <: AbstractNextWhorlRule end
+struct LargestRunningIntegral <: AbstractNextWhorlRule end
 
 Base.@kwdef struct BranchingParams{NFr<:Real} <: AbstractAlgoParams
     # ----------- meant to be constant ----------
@@ -103,6 +106,34 @@ function set_next_split(rule::RandomWhorls, rng::Random.AbstractRNG, ense::Ensem
     sime_split = rand(rng, sime_split_min:sime_split_max)
     return (; parentmemb,sime_split)
 end
+function set_next_split(rule::BinaryTree, ense::Ensemble, scrd::BranchingScorecard{NFr}, alpm::BranchingParams{NFr}) where NFr<:Real
+    Nmemb = size(ense)
+    depth = floor(Int64,log2(Nmemb))
+    width = 2^depth
+    parentmemb = Nmemb - width + 1
+    sime_split = clamp(
+                       round(Int64, alpm.horizon * (1 - 1/width)),
+                       1, alpm.horizon-1
+                      ) + scrd.sime_root
+    return (; parentmemb, sime_split)
+end
+function set_next_split(rule::LargestIntegral, qoiname::Symbol, ense::Ensemble, scrd::BranchingScorecard{NFr}, alpm::BranchingParams{NFr}) where NFr<:Real
+    Nmemb = size(ense)
+    depth = Nmemb + 1
+    qoi_integrals = map(memb->mean(scrd.qois[qoiname][memb]), 1:Nmemb)
+    parentmemb = argmax(qoi_integrals)
+    sime_split = round(Int64, (scrd.simes_split[parentmemb] + (scrd.sime_root + alpm.horizon))/2)
+    return (; parentmemb, sime_split)
+end
+function set_next_split(rule::LargestRunningIntegral, qoiname::Symbol, ense::Ensemble, scrd::BranchingScorecard{NFr}, alpm::BranchingParams{NFr}) where NFr<:Real
+    Nmemb = size(ense)
+    depth = Nmemb + 1
+    qoi_integrals = map(memb->mean(scrd.qois[qoiname][memb]), 1:Nmemb)
+    parentmemb = argmax(qoi_integrals)
+    sime_split = round(Int64, (scrd.simes_split[parentmemb] + (scrd.sime_root + alpm.horizon))/2)
+    return (; parentmemb, sime_split)
+end
+
 # -----------------------------------------------------------
 # ----------- Post-analysis ------------
 
@@ -110,6 +141,7 @@ function load_qoi(ense::Ensemble, scrd::BranchingScorecard{NFr}, qoiname::Symbol
     return map(m->scrd.qois[qoiname][m], 1:size(ense))
 end
 
+#=
 function ploti_qoi_spaghetti(
         ense::Ensemble, scrd::BranchingScorecard{NFr}, alpm::BranchingParams{NFr}, qoiname::Symbol;
         figfile::String,
@@ -128,24 +160,27 @@ function ploti_qoi_spaghetti(
     save(joinpath(plotdir,"spaghetti_$(qoiname).png"), fig)
 end
 
-
+=#
 
 function plot_qoi_spaghetti!(
         ax::Axis,
         ense::Ensemble, scrd::BranchingScorecard{NFr}, alpm::BranchingParams{NFr}, qoiname::Symbol;
         tofs::Function=identity, # time as a function of sime 
         dtofds::Function=identity, # time as a function of sime 
+        qoi_transform::Function=identity,
     ) where NFr<:Real
     Nmemb = size(ense)
     tsnapss = collect(map(memb->tofs.(load_sime(memb, ense)), 1:Nmemb))
-    for memb = reverse(1:size(ense))
+    for memb = 1:size(ense)
         it1 = scrd.simes_split[memb] - get_sime_init(ense.memblist[memb].fdic) + 1
-        linargs = memb==1 ? (; color=:black, linestyle=(:dash,:dense)) : (; color=scrd.simes_split[memb], colormap=:lightrainbow, colorrange=(scrd.sime_root,scrd.sime_root+alpm.horizon))
+        linargs = memb==1 ? (; color=:black, linestyle=(:dash,:dense)) : (; color=ceil(Int,log2(memb)), colormap=:rainbow, colorrange=(0,ceil(log2(Nmemb))))
+                  
         labelargs = memb==1 ? (; label="ctrl") : (;)
         try
-            lines!(ax,tsnapss[memb][it1:end], scrd.qois[qoiname][memb][it1:end]; linargs..., labelargs...)
+            lines!(ax,tsnapss[memb][it1:end], qoi_transform(scrd.qois[qoiname][memb])[it1:end]; linargs..., labelargs...)
         catch err
             @infiltrate
+            error()
         end
         vlines!(ax, tsnapss[memb][it1]; linargs...)
     end
