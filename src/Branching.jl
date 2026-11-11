@@ -1,88 +1,60 @@
-function get_pert(::AbstractMemberFDIC) end
-function get_sime_pert(::AbstractMemberFDIC) end # time of FIRST split relative to parent. For simple branching off of one main trunk, there is one and only parent for everybody 
+function get_pert_split(::AbstractMemberFDIC) end
+function get_sime_split(::AbstractMemberFDIC) end # time of FIRST split relative to parent. For simple branching off of one main trunk, there is one and only parent for everybody 
 function build_fdic end
 
 
 abstract type AbstractNextWhorlRule end
 struct UniformWhorls <: AbstractNextWhorlRule end
+struct RandomWhorls <: AbstractNextWhorlRule end
 
 Base.@kwdef struct BranchingParams{NFr<:Real} <: AbstractAlgoParams
     # ----------- meant to be constant ----------
-    astmax::Int64 # Longest possible advance split time  (measured in snaps), which might determine when to seed restarts 
-    bst::Int64 # how long after the target sime to run  (measured in snaps) 
+    horizon::Int64 # Longest possible advance split time  (measured in snaps), which might determine when to seed restarts 
     qoinames::NTuple{Nqoi,Symbol} where Nqoi
     # TODO expose more of the AST-choosing logic by including ASTRule as a field 
 end
 
 function slug(alpm::BranchingParams)
-    s = @sprintf("Branching_ast%d_bst%d", alpm.astmax, alpm.bst)
+    s = @sprintf("Branching_hrz%d", alpm.horizon)
     return s
 end
 
 Base.@kwdef struct BranchingScorecard{NFr<:Real} <: AbstractScorecard{NFr}
-    asts::Vector{Int64}
-    whorlcaps::Vector{Int64}
-    sime_root::Int64 # when the "trunk" begins, which must be <= sime_target - astmax. GCMs will likely launch from a common restart placed at sime_root. 
-    sime_target::Int64 # e.g., timing of the peak of the DS
-    perts::Vector{Vector{NFr}} = []
-    simes_pert::Vector{Int64} = []
-    # convenience arrays to track tree structure 
-    branchrank_by_memb::Vector{Int64} = [] # each member's seniority within its own whorl
-    whorl_by_memb::Vector{Int64} = [] # which whorl each member branches from. 
     qois::NamedTuple{qoinames,NTuple{Nqoi,Vector{Array{NFr}}}} where {qoinames,Nqoi} # (quantity of interest, ensemble member, sime)
+    sime_root::Int64 # when the "trunk" begins. GCMs will likely launch from a common restart placed at sime_root. 
+    simes_split::Vector{Int64} = [] # refers to the last time when a trajectory leaves its parent. There is only one sime_split for a given member. Not all perturbations are splits, because a child could be copying its parents. 
+    perts_split::Vector{Array{NFr}} = []
+    # convenience arrays to track tree structure 
+    sibling_ranks::Vector{Int64} = [] # each member's seniority within its own whorl
+    parent_by_memb::Vector{Int64} = [] # which whorl each member branches from. 
+    Nbranch_limit::Ref{Int64} = Ref(1)
 end
-function BranchingScorecard(alpm::BranchingParams{NFr}; asts::Vector{Int64}, whorlcaps::Vector{Int64}, sime_target::Int64) where NFr<:Real
+function BranchingScorecard(alpm::BranchingParams{NFr}; sime_root::Int64) where NFr<:Real
     qois = (; (qn=>Vector{Array{NFr}}([]) for qn=alpm.qoinames)...)
-    @assert maximum(asts) == alpm.astmax
-    @assert minimum(asts) >= 0
-    Nast = length(asts)
-    sime_root = sime_target - alpm.astmax
-    return BranchingScorecard{NFr}(; asts, whorlcaps, sime_root, sime_target, qois)
+    return BranchingScorecard{NFr}(; qois, sime_root)
 end
 function slug(scrd::BranchingScorecard)
-    s = @sprintf("stg%d", scrd.sime_target)
+    s = @sprintf("srt%d", scrd.sime_root)
 end
 
 function fullsize(scrd::BranchingScorecard{NFr}) where NFr<:Real
-    return 1 + sum(scrd.whorlcaps)
+    return 1 + scrd.Nbranch_limit[]
 end
-function grow_capacity!(scrd::BranchingScorecard{NFr}, whorlcaps::Vector{Int64}, asts::Vector{Int64}) where NFr<:Real
-    Nast_old = length(scrd.asts)
-    Nast_new = length(asts)
-    @assert Nast_old <= Nast_new
-    @assert all(scrd.asts .== asts[1:Nast_old])
-    @assert all(scrd.whorlcaps .<= whorlcaps[1:Nast_old])
-    append!(scrd.asts, asts[Nast_old+1:Nast_new])
-    scrd.whorlcaps .= whorlcaps[1:Nast_old]
-    append!(scrd.whorlcaps, whorlcaps[Nast_old+1:Nast_new])
+function grow_capacity!(scrd::BranchingScorecard{NFr}, Nbranch_limit::Int64) where NFr<:Real #whorlcaps::Vector{Int64}, asts::Vector{Int64}) where NFr<:Real
+    @assert Nbranch_limit >= scrd.Nbranch_limit[]
+    scrd.Nbranch_limit[] = Nbranch_limit
 end
 
-
-function grow_capacity!(scrd::BranchingScorecard{NFr}; bigger_whorlcaps::Ornt{Vector{Int64}}=nothing, new_asts::Vector{Int64}=[], new_whorlcaps::Vector{Int64}=[]) where NFr<:Real
-    if !isnothing(bigger_whorlcaps)
-        @assert length(bigger_whorlcaps) == length(scrd.whorlcaps)
-        @assert all(bigger_whorlcaps .> scrd.whorlcaps)
-        scrd.whorlcaps .= bigger_whorlcaps
-    end
-    Nnew = length(new_asts)
-    @assert length(new_whorlcaps) == Nnew
-    if Nnew > 0
-        @assert isdisjoint(new_asts, scrd.asts)
-        append!(scrd.asts, new_asts)
-        append!(scrd.whorlcaps, new_whorlcaps)
-    end
+function get_membs_by_whorl(parentmemb::Int64, split_sime::Int64, ense::Ensemble, scrd::BranchingScorecard)
+    children = Graphs.outneighbors(ense.famtree,parentmemb) 
+    membs = children[findall(==(split_sime), scrd.simes_split[children])]
+    return membs
 end
-
-
-get_membs_by_whorl(whorl::Int64, scrd::BranchingScorecard) = findall(==(whorl), scrd.whorl_by_memb)
-get_membs_by_ast(ast::Int64, scrd::BranchingScorecard) = get_membs_by_whorl(findfirst(==(ast), scrd.asts), scrd)
-get_membs_by_parent_ast(parentmemb::Int64, ast::Int64, ense::Ensemble, scrd::BranchingScorecard) = intersect(Graphs.outneighbors(ense.famtree,parentmemb), get_membs_by_ast(ast, scrd))
-get_duration_trunk(alpm::BranchingParams{NFr}) where {NFr<:Real} = alpm.astmax + alpm.bst
-get_duration(fdic::AbstractMemberFDIC, scrd::BranchingScorecard{NFr}, alpm::BranchingParams{NFr}, ) where {NFr<:Real} = scrd.sime_target - get_sime_init(fdic) + alpm.bst
 
 function initialize_ensemble(scrd_init::BranchingScorecard{NFr}, fdic_root::AbstractMemberFDIC, alpm::BranchingParams{NFr}, phpm::AbstractPhysicsParams{NFr}) where NFr<:Real
     # fdic_root must have an initial time at least Nsnap_asts[end] before the event. 
-    @assert get_sime_init(fdic_root) == scrd_init.sime_target - alpm.astmax
+    @assert get_sime_init(fdic_root) == scrd_init.sime_root
+    @assert get_duration(fdic_root) == alpm.horizon
     ense = Ensemble()
     scrd = deepcopy(scrd_init) 
     evolve_algo_state!(ense, scrd, fdic_root, alpm, phpm; parentmemb=nothing) 
@@ -102,31 +74,34 @@ function evolve_algo_state!(ense::Ensemble, scrd::BranchingScorecard{NFr}, fdic:
     # ---------- the main computation happens here ---------
     qois = integrate_and_observe(phpm, fdic, alpm) 
     # ------------------------------------------------------
-    @infiltrate
     for qoiname = alpm.qoinames
         push!(scrd.qois[qoiname], qois[qoiname])
     end
-    push!(scrd.perts, get_pert(fdic))
-    push!(scrd.simes_pert, get_sime_pert(fdic))
-    ast_new = scrd.sime_target-get_sime_pert(fdic)
-    whorl = findfirst(==(ast_new), scrd.asts)
-    # TODO fix this up, no longer index by whorl as a one-dimensional address; turn into a richer address. Also maybe change definition of ast, esp if there are multiple splits AFTER divergence from parent 
-    @infiltrate isnothing(whorl)
-    push!(scrd.whorl_by_memb, whorl) 
-    whorl_size = sum(==(whorl), scrd.whorl_by_memb)
-    push!(scrd.branchrank_by_memb, whorl_size)
-    add_member!(ense, EnsembleMember(fdic, get_sime_init(fdic), get_duration(fdic,scrd,alpm)); parentmemb)
+    push!(scrd.perts_split, get_pert_split(fdic))
+    push!(scrd.simes_split, get_sime_split(fdic))
+    whorl_size = isnothing(parentmemb) ? 0 : length(get_membs_by_whorl(parentmemb, get_sime_split(fdic), ense, scrd))
+    push!(scrd.sibling_ranks, whorl_size+1)
+    if !isnothing(parentmemb); push!(scrd.parent_by_memb, parentmemb); end
+    add_member!(ense, EnsembleMember(fdic, get_sime_init(fdic), get_duration(fdic)); parentmemb)
 end
 
 # -------- Common ways the next AST might be chosen --------
 # TODO make multiple dispatches of a single function, set_next_whorl, and dispatch on a "rule" type where UniformCapaticity will be one subtype 
-function set_next_parent_ast(rule::UniformWhorls, scrd::BranchingScorecard{NFr}, alpm::BranchingParams{NFr}) where NFr<:Real
+function set_next_split(rule::UniformWhorls, ense::Ensemble, scrd::BranchingScorecard{NFr}, alpm::BranchingParams{NFr}) where NFr<:Real
     # TODO consider changing to a QMC over possible ASTs 
     Nast = length(scrd.asts)
     whorl_populations = length.(get_membs_by_whorl.(1:Nast, Ref(scrd)))
     i_astnew = argmax(scrd.whorlcaps .- whorl_populations)
     parentmemb = 1
     return (parentmemb,scrd.asts[i_astnew])
+end
+function set_next_split(rule::RandomWhorls, rng::Random.AbstractRNG, ense::Ensemble, scrd::BranchingScorecard{NFr}, alpm::BranchingParams{NFr}) where NFr<:Real
+    # TODO consider changing to a QMC over possible ASTs 
+    parentmemb = rand(rng, 1:size(ense))
+    sime_split_min = get_sime_split(ense.memblist[parentmemb].fdic)
+    sime_split_max = scrd.sime_root + alpm.horizon - 1
+    sime_split = rand(rng, sime_split_min:sime_split_max)
+    return (; parentmemb,sime_split)
 end
 # -----------------------------------------------------------
 # ----------- Post-analysis ------------
@@ -163,31 +138,16 @@ function plot_qoi_spaghetti!(
     ) where NFr<:Real
     Nmemb = size(ense)
     tsnapss = collect(map(memb->tofs.(load_sime(memb, ense)), 1:Nmemb))
-
-    for whorl = 1:length(scrd.asts)
-        ast = scrd.asts[whorl]
-        membs = get_membs_by_whorl(whorl,scrd)
-        it1 = alpm.astmax - ast + 1
-        # ---- klug for plotting order ---
-        membs = setdiff(membs,1)
-        if whorl == length(scrd.asts); push!(membs, 1); end
-        # --------------
-        println("starting to spaghetti-plot whorl = $(whorl), with ast = $(ast)")
-        for i_memb = 1:length(membs)
-            memb = membs[i_memb]
-            @show memb
-            linargs = memb==1 ? (; color=:black, linestyle=(:dash,:dense)) : (; color=whorl, colormap=:lightrainbow, colorrange=(1,length(scrd.asts)))
-            labelargs = memb==1 ? (; label="ctrl") : i_memb==1 ? (; label=@sprintf("𝐴 = %.2f", dtofds(scrd.asts[whorl]))) : (;)
-            it1plot = memb==1 ? 1 : it1
-            try
-                lines!(ax,tsnapss[memb][it1plot:end], scrd.qois[qoiname][memb][it1plot:end]; linargs..., labelargs...)
-            catch err
-                @infiltrate
-            end
-
+    for memb = reverse(1:size(ense))
+        it1 = scrd.simes_split[memb] - get_sime_init(ense.memblist[memb].fdic) + 1
+        linargs = memb==1 ? (; color=:black, linestyle=(:dash,:dense)) : (; color=scrd.simes_split[memb], colormap=:lightrainbow, colorrange=(scrd.sime_root,scrd.sime_root+alpm.horizon))
+        labelargs = memb==1 ? (; label="ctrl") : (;)
+        try
+            lines!(ax,tsnapss[memb][it1:end], scrd.qois[qoiname][memb][it1:end]; linargs..., labelargs...)
+        catch err
+            @infiltrate
         end
-        vlines!(ax, tofs(scrd.sime_target - ast); color=whorl, colormap=:lightrainbow, colorrange=(1,length(scrd.asts)))
-        vlines!(ax, tofs(scrd.sime_target); color=:black, linestyle=(:dash,:dense))
+        vlines!(ax, tsnapss[memb][it1]; linargs...)
     end
 end
 
