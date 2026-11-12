@@ -1,14 +1,14 @@
 function get_pert_split(::AbstractMemberFDIC) end
 function get_sime_split(::AbstractMemberFDIC) end # time of FIRST split relative to parent. For simple branching off of one main trunk, there is one and only parent for everybody 
-function build_fdic end
+function build_fdic(ense, scrd, alpm, phpm) end
 
 
-abstract type AbstractNextWhorlRule end
-struct UniformWhorls <: AbstractNextWhorlRule end
-struct RandomWhorls <: AbstractNextWhorlRule end
-struct BinaryTree <: AbstractNextWhorlRule end
-struct LargestIntegral <: AbstractNextWhorlRule end
-struct LargestMaximum <: AbstractNextWhorlRule end
+abstract type AbstractNextSplitRule end
+struct UniformWhorls <: AbstractNextSplitRule end
+struct RandomWhorls <: AbstractNextSplitRule end
+struct BinaryTree <: AbstractNextSplitRule end
+struct LargestIntegral <: AbstractNextSplitRule end
+struct LargestMaximum <: AbstractNextSplitRule end
 
 Base.@kwdef struct BranchingParams{NFr<:Real} <: AbstractAlgoParams
     # ----------- meant to be constant ----------
