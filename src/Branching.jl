@@ -8,7 +8,7 @@ struct UniformWhorls <: AbstractNextWhorlRule end
 struct RandomWhorls <: AbstractNextWhorlRule end
 struct BinaryTree <: AbstractNextWhorlRule end
 struct LargestIntegral <: AbstractNextWhorlRule end
-struct LargestRunningIntegral <: AbstractNextWhorlRule end
+struct LargestMaximum <: AbstractNextWhorlRule end
 
 Base.@kwdef struct BranchingParams{NFr<:Real} <: AbstractAlgoParams
     # ----------- meant to be constant ----------
@@ -125,12 +125,17 @@ function set_next_split(rule::LargestIntegral, qoiname::Symbol, ense::Ensemble, 
     sime_split = round(Int64, (scrd.simes_split[parentmemb] + (scrd.sime_root + alpm.horizon))/2)
     return (; parentmemb, sime_split)
 end
-function set_next_split(rule::LargestRunningIntegral, qoiname::Symbol, ense::Ensemble, scrd::BranchingScorecard{NFr}, alpm::BranchingParams{NFr}) where NFr<:Real
+function set_next_split(rule::LargestMaximum, qoiname::Symbol, advance_split_sime::Int64, ense::Ensemble, scrd::BranchingScorecard{NFr}, alpm::BranchingParams{NFr}) where NFr<:Real
     Nmemb = size(ense)
     depth = Nmemb + 1
-    qoi_integrals = map(memb->mean(scrd.qois[qoiname][memb]), 1:Nmemb)
-    parentmemb = argmax(qoi_integrals)
-    sime_split = round(Int64, (scrd.simes_split[parentmemb] + (scrd.sime_root + alpm.horizon))/2)
+    qoi_maxima = map(memb->maximum(scrd.qois[qoiname][memb]), 1:Nmemb)
+    parentmemb = argmax(qoi_maxima)
+    sime_init_parent = get_sime_init(ense.memblist[parentmemb].fdic)
+    sime_split_parent = get_sime_split(ense.memblist[parentmemb].fdic)
+    isnap_peak = argmax(scrd.qois[qoiname][parentmemb])
+    sime_peak = sime_init_parent + isnap_peak - 1
+    if sime_peak < sime_init_parent # if peak happens before split, then that peak is shared by the parent, so the parent should have been selected as the maximizer
+    sime_split = max(sime_split_parent, div(sime_split_parent+sime_peak, 2)) #max(sime_init_parent, sime_peak - advance_split_sime)
     return (; parentmemb, sime_split)
 end
 

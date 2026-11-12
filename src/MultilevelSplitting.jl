@@ -2,77 +2,51 @@
 # - should be flexible enough to allow Bayesian optimization
 #
 abstract type AbstractNextLimbWhorlRule end # which branching to split next. The word Limb here emphasizes the split is coming off the main line, keeping each Branching's graph depth to 1 
-struct UniformLimbsWhorls <: AbstractNextLimbWhorlRule end
-struct MultilevelSplitting <: AbstractNextLimbWhorlRule end # TODO put this into a different Algorithm definition, which extends MultilevelSplitting by composition
 function build_fdic end
-function get_pabrfdic(fdic::AbstractMemberFDIC) end 
-function get_pabrphpm(phpm::AbstractPhysicsParams) end 
+function get_branfdic(fdic::AbstractMemberFDIC) end 
+function get_branphpm(phpm::AbstractPhysicsParams) end 
+function compute_membscore(membqois::NamedTuple{qoinames,NTuple{Nqoi,Array{NFr}}}, phpm::AbstractPhysicsParams) where {Nqoi,NFr} end
+function initialize_scorelevels!(scrd, phpm) end
 
 Base.@kwdef struct MultilevelSplittingParams{NFr<:Real} <: AbstractAlgoParams
-    pabralpm::ParallelBranchingParams{NFr}
+    branalpm::BranchingParams{NFr}
+    qoiname_score::Symbol  # which quantity of interest to score trajectories by. It must be one of the qois from the branching. 
+    # Could further parameterize by number of splits per level, but keep it simple for now: just replenish the population 
 end
 function slug(alpm::MultilevelSplittingParams{NFr}) where NFr<:Real
-    return "Multilevel"*slug(alpm.pabralpm)
+    return "Multilevel"*slug(alpm.branalpm)
 end
 
 Base.@kwdef struct MultilevelSplittingScorecard{NFr<:Real} <: AbstractScorecard{NFr}
     # Same structure as BranchingScorecard, but each field gets concatenated 
     # convenience arrays to track tree structure 
-    pabrscrd::ParallelBranchingScorecard{NFr} 
-    scorelevels::Vector{NFr} = []
-    scores::Vector{NFr} = [] #
-    weights::Vector{NFr} = []
-    levelcap::Ref{Int64} = Ref(1) # maximum numer of levels 
-    Ndeaths::Ref{Int64} = 1
-    Nbirths::Ref{Int64} = 1
+    branscrd::BranchingScorecard{NFr} where Nanc
+    membscores::Vector{NFr} = [] #
+    membweights::Vector{NFr} = []
+    scorelevels::Vector{NFr} = [] 
+    levelfluxes::Vector{NFr} = [] 
 end
-function fullsize(scrd::MultilevelSplittingScorecard{NFr}) where NFr<:Real; return get_Nlimb(scrd.pabrscrd) + scrd.Nbirths[]*(scrd.levelcap[] - 1); end
-
-function Base.push!(scrd::MultilevelSplittingScorecard{NFr}, limbscrd::BranchingScorecard{NFr}) where NFr<:Real; push!(scrd.pabrscrd.limbscrds, limbscrd); end
-
-function initialize_ensemble(limbfdics_root::NTuple{Nlimb,TFDIC}, pabrscrd_init_root::ParallelBranchingScorecard{NFr}, alpm::MultilevelSplittingParams{NFr}, phpm::AbstractPhysicsParams{NFr}) where {TFDIC<:AbstractMemberFDIC,NFr<:Real,Nlimb}
-    ense,pabrscrd = initialize_ensemble(limbfdics_root,tuple(pabrscrd_init_root.limbscrds...), alpm.pabralpm, get_pabrphpm(phpm))
-    scrd = MultilevelSplittingScorecard{NFr}(pabrscrd)
-    return ense,scrd
-end
-
-function grow_capacity!(scrd::MultilevelSplittingScorecard{NFr}, levelcap::Int64, Ndeaths::Int64, Nbirths::Int64) where NFr<:Real
-    @assert levelcap >= scrd.levelcap[]
-    scrd.levelcap[] = levelcap
-    scrd.Ndeaths[] = Ndeaths
-    scrd.Nbirths[] = Nbirths
-end
-
-# ----- examples of choosing next branch ----
-# code that can go inside of "build_fdic"
-function set_next_parent_ast(rule::MultilevelSplitting,  ense::Ensemble, scrd::MultilevelSplittingScorecard{NFr}, alpm::MultilevelSplittingParams{NFr}, phpm::AbstractPhysicsParams{NFr}) where NFr<:Real
-    Nlimb = get_Nlimb(scrd)
-    limb_sizes = map(get_limbsize, scrd.limbscrds)
-    limb = argmin(limb_sizes)
-    Nast = length(scrd.limbscrds[limb].asts)
-    whorl_populations = zeros(Int64, Nast)
-    try
-        whorl_populations .= map(whorl->length(get_membs_by_whorl_limb(whorl, limb, ense, scrd)), 1:Nast)
-    catch err
-        error()
+function initialize_ensemble(scrd_init::MultilevelSplittingScorecard{NFr}, fdic_root::AbstractMemberFDIC, alpm::MultilevelSplittingParams{NFr}, phpm::AbstractPhysicsParams{NFr}) where NFr<:Real
+    ense,branscrd = initialize_ensemble(scrd_init.branscrd, fdic_root, alpm.branalpm, phpm.branphpm)
+    scrd = MultilevelSplittingScorecard(; branscrd, membscores, membweights, scorelevels, levelfluxes) 
+    ancestormemb = 1
+    membscore = compute_membscore((; (qoiname=>branscrd.qois[qoiname][ancestormemb] for qoiname=qoinames)...))
+    push!(scrd.membscores, membscore)
+    push!(scrd.membweights, 1)
+    initialize_scorelevels!(scrd, alpm, phpm)
+    for (isl,scorelevel) in enumerate(scorelevels)
+        push!(levelfluxes, 1.0 * (membscore > scorelevel))
     end
-
-    whorl = argmax(scrd.limbscrds[limb].whorlcaps .- whorl_populations)
-    return limb,whorl
 end
-function set_next_limb_whorl(rule::MultilevelSplitting, ense::Ensemble, scrd::MultilevelSplittingScorecard{NFr}, alpm::MultilevelSplittingParams{NFr}, phpm::AbstractPhysicsParams{NFr}) where NFr<:Real
-end
-
-# -----------------------------------------
 
 function extend_ensemble!(ense::Ensemble, scrd::MultilevelSplittingScorecard{NFr}, alpm::MultilevelSplittingParams{NFr}, phpm::AbstractPhysicsParams{NFr}) where NFr<:Real
     new_member_info = build_fdic(ense, scrd, alpm, phpm)
     (; parentmemb) = new_member_info
     if isnothing(parentmemb) # the subroutine has decided to launch a new branching (not implemented in any of our own examples yet) 
-        (; fdic_root,limbalpm) = new_member_info
-        limbense_root,limbscrd_root = initialize_ensemble(get_limbfdic(fdic_root),limbalpm)
+        (; fdic_root,branalpm) = new_member_info
+        limbense_root,branscrd_root = initialize_ensemble(get_branfdic(fdic_root),branalpm)
         append!(ense, limbense_root)
-        push!(scrd,limbscrd_root,ense,alpm)
+        push!(scrd,branscrd_root,ense,alpm)
         return
     end
     (; fdic) = new_member_info
@@ -82,18 +56,18 @@ end
 function evolve_algo_state!(ense::Ensemble, scrd::MultilevelSplittingScorecard{NFr}, fdic::AbstractMemberFDIC, alpm::MultilevelSplittingParams{NFr}, phpm::AbstractPhysicsParams{NFr}; parentmemb::Int64) where NFr<:Real
     # ---------- the main computation happens here ---------
     home_limb = scrd.limb_by_memb[parentmemb]
-    evolve_algo_state!(ense, scrd.limbscrds[home_limb], fdic.limbfdic, alpm.limbalpm, phpm.limbphpm; parentmemb)
+    evolve_algo_state!(ense, scrd.branscrds[home_limb], fdic.branfdic, alpm.branalpm, phpm.branphpm; parentmemb)
     push!(scrd.limb_by_memb, home_limb)
-    push!(scrd.limbrank_by_memb, get_limbsize(scrd.limbscrds[home_limb]))
+    push!(scrd.limbrank_by_memb, get_limbsize(scrd.branscrds[home_limb]))
 end
 
 # --------------- analysis -------------
 function get_target_qoisnaps(ense::Ensemble, scrd::MultilevelSplittingScorecard{NFr}, qoiname_oft::Symbol, isnaps_of_interest::Ornt{Vector{Int64}}=nothing) where NFr<:Real
-    qois_at_target = [zeros(NFr, get_limbsize(limbscrd)) for limbscrd=scrd.limbscrds]
-    for (limb,limbscrd) in enumerate(scrd.limbscrds)
+    qois_at_target = [zeros(NFr, get_limbsize(branscrd)) for branscrd=scrd.branscrds]
+    for (limb,branscrd) in enumerate(scrd.branscrds)
         for (limbmemb,memb) in enumerate(get_membs_by_limb(limb,scrd))
-            isnap = isnothing(isnaps_of_interest) ? limbscrd.sime_target - get_sime_init(ense.memblist[memb].fdic) + 1 : isnaps_of_interest[memb]
-            qois_at_target[limb][limbmemb] = limbscrd.qois[qoiname_oft][limbmemb][isnap]
+            isnap = isnothing(isnaps_of_interest) ? branscrd.sime_target - get_sime_init(ense.memblist[memb].fdic) + 1 : isnaps_of_interest[memb]
+            qois_at_target[limb][limbmemb] = branscrd.qois[qoiname_oft][limbmemb][isnap]
         end
     end
     return qois_at_target
@@ -105,10 +79,10 @@ function compute_plot_ccdfs(
     ) where NFr<:Real
     if recompute
         # need to group by whorl as well as limb
-        asts_agg = unique(reduce(vcat, getfield.(scrd.limbscrds,:asts)))
+        asts_agg = unique(reduce(vcat, getfield.(scrd.branscrds,:asts)))
         Nlimb = get_Nlimb(scrd)
         function aggregate_ccdfs_by_ast(ast::Int64)
-            membss_at_ast = map(limb->get_membs_by_ast(ast, scrd.limbscrds[limb]), 1:Nlimb)
+            membss_at_ast = map(limb->get_membs_by_ast(ast, scrd.branscrds[limb]), 1:Nlimb)
             qoivals_at_ast = map(limb->qoivals[limb][membss_at_ast[limb]], 1:Nlimb)
             return CCDF_with_errbars_grouped(qoivals_at_ast)
         end
@@ -156,7 +130,7 @@ function plot_qoi_spaghetti!(
     ) where NFr<:Real
     membs = findall(==(limb),scrd.limb_by_memb)
     limbense,vmap = get_subensemble(ense,membs)
-    limbscrd = scrd.limbscrds[limb]
-    plot_qoi_spaghetti!(ax, limbense, limbscrd, alpm.limbalpm, qoiname,; tofs, dtofds)
+    branscrd = scrd.branscrds[limb]
+    plot_qoi_spaghetti!(ax, limbense, branscrd, alpm.branalpm, qoiname,; tofs, dtofds)
 end
 
