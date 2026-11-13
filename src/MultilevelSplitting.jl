@@ -4,8 +4,6 @@
 function build_fdic(ense, scrd, alpm, phpm, parentmemb, sime_split) end
 function get_branfdic(fdic::AbstractMemberFDIC) end 
 function get_branphpm(phpm::AbstractPhysicsParams) end 
-function compute_membscore(membqois::NamedTuple{qoinames,NTuple{Nqoi,Array{NFr}}}, phpm::AbstractPhysicsParams) where {Nqoi,NFr} end
-function initialize_scorelevels!(scrd, phpm) end
 
 Base.@kwdef struct MultilevelSplittingParams{NFr<:Real} <: AbstractAlgoParams
     branalpm::BranchingParams{NFr}
@@ -14,11 +12,14 @@ function slug(alpm::MultilevelSplittingParams{NFr}) where NFr<:Real
     return "Multilevel"*slug(alpm.branalpm)
 end
 
+function compute_membscore(branmemb::Int64, branscrd::BranchingScorecard, ense::Ensemble, alpm::MultilevelSplittingParams, phpm::AbstractPhysicsParams) end #membqois::NamedTuple{qoinames,NTuple{Nqoi,Array{NFr}}}, phpm::AbstractPhysicsParams) where {Nqoi,NFr} end
+
+
 Base.@kwdef struct MultilevelSplittingScorecard{NFr<:Real} <: AbstractScorecard{NFr}
     # Same structure as BranchingScorecard, but each field gets concatenated 
     # convenience arrays to track tree structure 
-    branscrds::Vector{BranchingScorecard{NFr}} where Nanc
     rng::AbstractRNG = MersenneTwister(914)
+    branscrds::Vector{BranchingScorecard{NFr}} where Nanc
     membbrans::Vector{Int64} = [] # which Branching each member belongs to 
     membscores::Vector{NFr} = [] #
     membweights::Vector{NFr} = []
@@ -37,29 +38,22 @@ function initialize_ensemble(
     ) where NFr<:Real
     Nbran = length(scrds_init)
     branenses,branscrds = zip(map(ibran->initialize_ensemble(scrds_init[ibran], fdics_root[ibran], alpm.branalpm, phpm.branphpm), 1:Nbran)...)
-    membscores = map(
-                     branscrd->compute_membscore(
-                                                 (; (qoiname=>branscrd.qois[qoiname][memb] for qoiname=alpm.branalpm.qoinames)...)
-                                                ),
-                     branscrds
-                    )
+    membscores = map(branscrd->compute_membscore(1, branscrd, ense, alpm, phpm), branscrds)
     membweights = ones(NFr, Nbran)
-    levelfluxes = map(scorelevel=>sum(membweights .* (membscores .> scorelevel)), scorelevels)
+    if isnothing(scorelevels)
+        scoremin,scoremax = extrema(membscores)
+        scorelevels = collect(range(1.05*scoremin-0.05*scoremax, 1.05*scoremax-0.05*scoremin; length=Nscorelevels))
+    end
+
+    levelfluxes = zeros(NFr,length(scorelevels))
     ense = reduce(cat, branenses...)
-    scrd = MultilevelSplittingScorecard(; 
-                                        branscrds, 
-                                        membscores, membweights, scorelevels, levelfluxes) 
-    ancestormemb = 1
-    membscore = compute_membscore((; (qoiname=>branscrd.qois[qoiname][ancestormemb] for qoiname=qoinames)...))
-    push!(scrd.membscores, membscore)
-    push!(scrd.membweights, 1.0)
-    initialize_scorelevels!(scrd, alpm, phpm)
+    scrd = MultilevelSplittingScorecard(; branscrds, membscores, membweights, scorelevels, levelfluxes)
     compute_fluxes!(scrd)
 end
 
 function compute_fluxes!(scrd::MultilevelSplittingScorecard{NFr})
     for (ilevel,scorelevel) in enumerate(scorelevels)
-        scrd.levelfluxes[ilevel] = sum(scrd.membweights .* (scrd.membscores > level))/sum(scrd.membweights)
+        scrd.levelfluxes[ilevel] = sum(scrd.membweights .* (scrd.membscores .> level))
     end
 end
 
