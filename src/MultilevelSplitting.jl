@@ -17,27 +17,56 @@ end
 Base.@kwdef struct MultilevelSplittingScorecard{NFr<:Real} <: AbstractScorecard{NFr}
     # Same structure as BranchingScorecard, but each field gets concatenated 
     # convenience arrays to track tree structure 
-    branscrd::BranchingScorecard{NFr} where Nanc
+    branscrds::Vector{BranchingScorecard{NFr}} where Nanc
     rng::AbstractRNG = MersenneTwister(914)
+    membbrans::Vector{Int64} = [] # which Branching each member belongs to 
     membscores::Vector{NFr} = [] #
     membweights::Vector{NFr} = []
-    levelfluxes::Vector{NFr} # TODO make this a statically-sized vector 
+    levelfluxes::Vector{NFr} 
     scorelevels::NTuple{Nlev,NFr} where Nlev
 end
-function initialize_ensemble(scrd_init::MultilevelSplittingScorecard{NFr}, fdic_root::AbstractMemberFDIC, alpm::MultilevelSplittingParams{NFr}, phpm::AbstractPhysicsParams{NFr}) where NFr<:Real
-    ense,branscrd = initialize_ensemble(scrd_init.branscrd, fdic_root, alpm.branalpm, phpm.branphpm)
-    scrd = MultilevelSplittingScorecard(; branscrd, membscores, membweights, scorelevels, levelfluxes) 
+function initialize_ensemble(
+        scrds_init::Vector{MultilevelSplittingScorecard{NFr}},
+        fdics_root::Vector{AbstractMemberFDIC}, 
+        alpm::MultilevelSplittingParams{NFr}, 
+        phpm::AbstractPhysicsParams{NFr}
+        ;
+        rngseed::Int64,
+        scorelevels::Ornt{Vector{NFr}} = nothing,
+        Nscorelevels::Int64 = 7, # only relevant is scoreleveis is nothing
+    ) where NFr<:Real
+    Nbran = length(scrds_init)
+    branenses,branscrds = zip(map(ibran->initialize_ensemble(scrds_init[ibran], fdics_root[ibran], alpm.branalpm, phpm.branphpm), 1:Nbran)...)
+    membscores = map(
+                     branscrd->compute_membscore(
+                                                 (; (qoiname=>branscrd.qois[qoiname][memb] for qoiname=alpm.branalpm.qoinames)...)
+                                                ),
+                     branscrds
+                    )
+    membweights = ones(NFr, Nbran)
+    levelfluxes = map(scorelevel=>sum(membweights .* (membscores .> scorelevel)), scorelevels)
+    ense = reduce(cat, branenses...)
+    scrd = MultilevelSplittingScorecard(; 
+                                        branscrds, 
+                                        membscores, membweights, scorelevels, levelfluxes) 
     ancestormemb = 1
     membscore = compute_membscore((; (qoiname=>branscrd.qois[qoiname][ancestormemb] for qoiname=qoinames)...))
     push!(scrd.membscores, membscore)
     push!(scrd.membweights, 1.0)
     initialize_scorelevels!(scrd, alpm, phpm)
-    for (isl,scorelevel) in enumerate(scorelevels)
-        push!(levelfluxes, 1.0 * (membscore > scorelevel))
+    compute_fluxes!(scrd)
+end
+
+function compute_fluxes!(scrd::MultilevelSplittingScorecard{NFr})
+    for (ilevel,scorelevel) in enumerate(scorelevels)
+        scrd.levelfluxes[ilevel] = sum(scrd.membweights .* (scrd.membscores > level))/sum(scrd.membweights)
     end
 end
 
+
+
 function extend_ensemble!(ense::Ensemble, scrd::MultilevelSplittingScorecard{NFr}, alpm::MultilevelSplittingParams{NFr}, phpm::AbstractPhysicsParams{NFr}) where NFr<:Real
+    # the decision is based only on one tree, but when there are multiple trees growing in parallel, the "grower" decides which tree to grow next 
     parentmemb = ddd
     sime_split = ddd
     new_member_info = build_fdic(ense, scrd, alpm, phpm, parentmemb, sime_split)
