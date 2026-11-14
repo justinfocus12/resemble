@@ -30,8 +30,9 @@ Base.@kwdef struct BranchingScorecard{NFr<:Real} <: AbstractScorecard{NFr}
     # convenience arrays to track tree structure 
     sibling_ranks::Vector{Int64} = [] # each member's seniority within its own whorl
     parent_by_memb::Vector{Int64} = [] # which whorl each member branches from. 
-    Nbranch_limit::Ref{Int64} = Ref(1)
+    Nleaf_limit::Ref{Int64} = Ref(1)
 end
+function Base.size(scrd::BranchingScorecard); return length(scrd.simes_split); end
 function BranchingScorecard(alpm::BranchingParams{NFr}; sime_root::Int64) where NFr<:Real
     qois = (; (qn=>Vector{Array{NFr}}([]) for qn=alpm.qoinames)...)
     return BranchingScorecard{NFr}(; qois, sime_root)
@@ -41,11 +42,11 @@ function slug(scrd::BranchingScorecard)
 end
 
 function fullsize(scrd::BranchingScorecard{NFr}) where NFr<:Real
-    return 1 + scrd.Nbranch_limit[]
+    return 1 + scrd.Nleaf_limit[]
 end
-function grow_capacity!(scrd::BranchingScorecard{NFr}, Nbranch_limit::Int64) where NFr<:Real #whorlcaps::Vector{Int64}, asts::Vector{Int64}) where NFr<:Real
-    @assert Nbranch_limit >= scrd.Nbranch_limit[]
-    scrd.Nbranch_limit[] = Nbranch_limit
+function grow_capacity!(scrd::BranchingScorecard{NFr}, Nleaf_limit::Int64) where NFr<:Real #whorlcaps::Vector{Int64}, asts::Vector{Int64}) where NFr<:Real
+    @assert Nleaf_limit >= scrd.Nleaf_limit[]
+    scrd.Nleaf_limit[] = Nleaf_limit
 end
 
 function get_membs_by_whorl(parentmemb::Int64, split_sime::Int64, ense::Ensemble, scrd::BranchingScorecard)
@@ -90,14 +91,6 @@ end
 
 # -------- Common ways the next AST might be chosen --------
 # TODO make multiple dispatches of a single function, set_next_whorl, and dispatch on a "rule" type where UniformCapaticity will be one subtype 
-function set_next_split(rule::UniformWhorls, ense::Ensemble, scrd::BranchingScorecard{NFr}, alpm::BranchingParams{NFr}) where NFr<:Real
-    # TODO consider changing to a QMC over possible ASTs 
-    Nast = length(scrd.asts)
-    whorl_populations = length.(get_membs_by_whorl.(1:Nast, Ref(scrd)))
-    i_astnew = argmax(scrd.whorlcaps .- whorl_populations)
-    parentmemb = 1
-    return (parentmemb,scrd.asts[i_astnew])
-end
 function set_next_split(rule::RandomWhorls, rng::Random.AbstractRNG, ense::Ensemble, scrd::BranchingScorecard{NFr}, alpm::BranchingParams{NFr}) where NFr<:Real
     # TODO consider changing to a QMC over possible ASTs 
     parentmemb = rand(rng, 1:size(ense))
@@ -135,6 +128,8 @@ function set_next_split(rule::LargestMaximum, qoiname::Symbol, advance_split_sim
     isnap_peak = argmax(scrd.qois[qoiname][parentmemb])
     sime_peak = sime_init_parent + isnap_peak - 1
     if sime_peak < sime_init_parent # if peak happens before split, then that peak is shared by the parent, so the parent should have been selected as the maximizer
+        error()
+    end
     sime_split = max(sime_split_parent, div(sime_split_parent+sime_peak, 2)) #max(sime_init_parent, sime_peak - advance_split_sime)
     return (; parentmemb, sime_split)
 end
@@ -285,8 +280,3 @@ function compute_plot_stats(
 
     end
 end
-
-
-
-
-

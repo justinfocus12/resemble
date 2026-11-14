@@ -121,6 +121,6 @@ function membsimes(memb::EnsembleMember)
     ssnaps = memb.sime_init .+ collect(0:memb.Nsnap)
     return ssnaps
 end 
-function membsimes(ense::Ensemble, memb::Int64)
+function membsimes(memb::Int64, ense::Ensemble)
     return membsimes(ense.memblist[memb])
 end 

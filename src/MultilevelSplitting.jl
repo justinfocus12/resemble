@@ -18,13 +18,19 @@ function compute_membscore(branmemb::Int64, branscrd::BranchingScorecard, ense::
 Base.@kwdef struct MultilevelSplittingScorecard{NFr<:Real} <: AbstractScorecard{NFr}
     # Same structure as BranchingScorecard, but each field gets concatenated 
     # convenience arrays to track tree structure 
-    rng::AbstractRNG = MersenneTwister(914)
+    rng::Random.AbstractRNG = MersenneTwister(914)
     branscrds::Vector{BranchingScorecard{NFr}} where Nanc
-    membbrans::Vector{Int64} = [] # which Branching each member belongs to 
-    membscores::Vector{NFr} = [] #
+    bran_by_memb::Vector{Int64} = [] # which Branching each member belongs to 
+    branrank_by_memb::Vector{Int64} = [] # get a member's address within its branch 
+    membscores::Vector{Vector{NFr}} = [] #
+    membscore_peaks::Vector{NFr} = []
     membweights::Vector{NFr} = []
     levelfluxes::Vector{NFr} 
     scorelevels::NTuple{Nlev,NFr} where Nlev
+    # info for deciding where to split next 
+end
+function fullsize(scrd::MultilevelSplittingScorecard{NFr}) where NFr<:Real
+    return sum(fullsize.(scrd.branscrds))
 end
 function initialize_ensemble(
         scrds_init::Vector{MultilevelSplittingScorecard{NFr}},
@@ -39,40 +45,67 @@ function initialize_ensemble(
     Nbran = length(scrds_init)
     branenses,branscrds = zip(map(ibran->initialize_ensemble(scrds_init[ibran], fdics_root[ibran], alpm.branalpm, phpm.branphpm), 1:Nbran)...)
     membscores = map(branscrd->compute_membscore(1, branscrd, ense, alpm, phpm), branscrds)
+    membscore_peaks = map(max, membscores)
     membweights = ones(NFr, Nbran)
     if isnothing(scorelevels)
-        scoremin,scoremax = extrema(membscores)
+        scoremin,scoremax = extrema(membscore_peaks)
         scorelevels = collect(range(1.05*scoremin-0.05*scoremax, 1.05*scoremax-0.05*scoremin; length=Nscorelevels))
     end
 
     levelfluxes = zeros(NFr,length(scorelevels))
     ense = reduce(cat, branenses...)
-    scrd = MultilevelSplittingScorecard(; branscrds, membscores, membweights, scorelevels, levelfluxes)
+    scrd = MultilevelSplittingScorecard(; branscrds, membscores, membscore_peaks, membweights, scorelevels, levelfluxes)
     compute_fluxes!(scrd)
 end
 
-function compute_fluxes!(scrd::MultilevelSplittingScorecard{NFr})
+function compute_fluxes!(scrd::MultilevelSplittingScorecard{NFr}) where NFr<:Real
     for (ilevel,scorelevel) in enumerate(scorelevels)
-        scrd.levelfluxes[ilevel] = sum(scrd.membweights .* (scrd.membscores .> level))
+        scrd.levelfluxes[ilevel] = sum(scrd.membweights .* (scrd.membscore_peaks .> level))
     end
 end
 
+function get_sime_upcross(threshold, memb, ense)
+    score = scrd.membscores[memb]
+    simes = membsimes(ense, memb)
+    return simes[findfirst(>(threshold), score)]
+end
 
 
 function extend_ensemble!(ense::Ensemble, scrd::MultilevelSplittingScorecard{NFr}, alpm::MultilevelSplittingParams{NFr}, phpm::AbstractPhysicsParams{NFr}) where NFr<:Real
-    # the decision is based only on one tree, but when there are multiple trees growing in parallel, the "grower" decides which tree to grow next 
-    parentmemb = ddd
-    sime_split = ddd
-    new_member_info = build_fdic(ense, scrd, alpm, phpm, parentmemb, sime_split)
-    (; parentmemb) = new_member_info
-    if isnothing(parentmemb) # the subroutine has decided to launch a new branching (not implemented in any of our own examples yet) 
-        (; fdic_root,branalpm) = new_member_info
-        branense_root,branscrd_root = initialize_ensemble(get_branfdic(fdic_root),branalpm)
-        append!(ense, branense_root)
-        push!(scrd,branscrd_root,ense,alpm)
-        return
+    which_rule = 1
+    # -------------------------------
+    # RULE 0: cycle through the levels 
+    # Figure out which level was most recently split-from 
+    if which_rule == 1
+        fluxes_unweighted = sum(scrd.membscores .> scrd.scorelevels'; dims=1)[1,:]
+        ilev_target = argmin(diff(fluxes_unwighted)) + 1
+        ilev_base = ilev_target - 1
+        threshold = scrd.scorelevels[ilev_base]
+        candidate_parents = findall(>(threshold), scrd.membscores)
+        cumsum_weights = cumsum(scrd.membweights[candidate_parents])
+        U = rand(scrd.rng, NFr)*cumsum_weights[end]
+        parentmemb = findfirst(>(U), cumsum_wights)
+        sime_split = get_sime_upcross(threshold, parentmemb, ense)j
     end
-    (; fdic) = new_member_info
+
+    # -------------------------------
+    # RULE 1: choose the (bran,level) with the lowest ratio of (within-bran flux) / (globally estimated flux)
+    
+    # -------------------------------
+    # RULE 2
+    # -------------------------------
+    # RULE 3
+    # -------------------------------
+    bran = scrd.bran_by_memb[parentmemb]
+    new_member_info = build_fdic(
+                                 ense, 
+                                 scrd.branscrds[bran], 
+                                 alpm.branalpm, 
+                                 phpm.branphpm, 
+                                 scrd.branrank_by_memb[parentmemb], 
+                                 sime_split
+                                )
+    (; fdic, parentmemb) = new_member_info
     evolve_algo_state!(ense, scrd, fdic, alpm, phpm; parentmemb)
 end
 
