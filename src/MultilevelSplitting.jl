@@ -33,18 +33,19 @@ function fullsize(scrd::MultilevelSplittingScorecard{NFr}) where NFr<:Real
     return sum(fullsize.(scrd.branscrds))
 end
 function initialize_ensemble(
-        scrds_init::Vector{MultilevelSplittingScorecard{NFr}},
-        fdics_root::Vector{AbstractMemberFDIC}, 
+        branscrds_init::Vector{BranchingScorecard{NFr}},
+        fdics_root::Vector{<:AbstractMemberFDIC}, 
         alpm::MultilevelSplittingParams{NFr}, 
-        phpm::AbstractPhysicsParams{NFr}
+        phpm::AbstractPhysicsParams{NFr},
         ;
         rngseed::Int64,
         scorelevels::Ornt{Vector{NFr}} = nothing,
         Nscorelevels::Int64 = 7, # only relevant is scoreleveis is nothing
     ) where NFr<:Real
-    Nbran = length(scrds_init)
-    branenses,branscrds = zip(map(ibran->initialize_ensemble(scrds_init[ibran], fdics_root[ibran], alpm.branalpm, phpm.branphpm), 1:Nbran)...)
-    membscores = map(branscrd->compute_membscore(1, branscrd, ense, alpm, phpm), branscrds)
+    Nbran = length(branscrds_init)
+    z = zip(map(ibran->initialize_ensemble(branscrds_init[ibran], fdics_root[ibran], alpm.branalpm, phpm.branphpm), 1:Nbran)...)
+    branenses,branscrds  = z
+    membscores = map(ibran->compute_membscore(1, branscrds[ibran], branenses[ibran], alpm, phpm), 1:Nbran)
     membscore_peaks = map(max, membscores)
     membweights = ones(NFr, Nbran)
     if isnothing(scorelevels)
@@ -53,9 +54,11 @@ function initialize_ensemble(
     end
 
     levelfluxes = zeros(NFr,length(scorelevels))
-    ense = reduce(cat, branenses...)
+    ense = reduce(cat, branenses)
     scrd = MultilevelSplittingScorecard(; branscrds, membscores, membscore_peaks, membweights, scorelevels, levelfluxes)
     compute_fluxes!(scrd)
+    @infiltrate
+    return ense,scrd
 end
 
 function compute_fluxes!(scrd::MultilevelSplittingScorecard{NFr}) where NFr<:Real
