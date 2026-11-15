@@ -1,7 +1,7 @@
 # A collection of Boostings, with a to-be-implemented rule of which tree and which leaf to split next (note that splitting a leaf spawns a new tree) 
 # - should be flexible enough to allow Bayesian optimization
+struct UniformUnweightedFluxes <: AbstractNextSplitRule end
 #
-function build_fdic(ense, scrd, alpm, phpm, parentmemb, sime_split) end
 function get_branfdic(fdic::AbstractMemberFDIC) end 
 function get_branphpm(phpm::AbstractPhysicsParams) end 
 
@@ -18,15 +18,16 @@ function compute_membscore(branmemb::Int64, branscrd::BranchingScorecard, ense::
 Base.@kwdef struct MultilevelSplittingScorecard{NFr<:Real} <: AbstractScorecard{NFr}
     # Same structure as BranchingScorecard, but each field gets concatenated 
     # convenience arrays to track tree structure 
-    rng::Random.AbstractRNG = MersenneTwister(914)
-    branscrds::Vector{BranchingScorecard{NFr}} where Nanc
+    rng::Random.AbstractRNG = Random.MersenneTwister(914)
+    branscrds::Vector{BranchingScorecard{NFr}} 
+    levelfluxes::Vector{NFr} 
+    scorelevels::Vector{NFr}
     bran_by_memb::Vector{Int64} = [] # which Branching each member belongs to 
+    membs_by_bran::Vector{Vector{Int64}} = []
     branrank_by_memb::Vector{Int64} = [] # get a member's address within its branch 
     membscores::Vector{Vector{NFr}} = [] #
     membscore_peaks::Vector{NFr} = []
     membweights::Vector{NFr} = []
-    levelfluxes::Vector{NFr} 
-    scorelevels::NTuple{Nlev,NFr} where Nlev
     # info for deciding where to split next 
 end
 function fullsize(scrd::MultilevelSplittingScorecard{NFr}) where NFr<:Real
@@ -46,69 +47,73 @@ function initialize_ensemble(
     z = zip(map(ibran->initialize_ensemble(branscrds_init[ibran], fdics_root[ibran], alpm.branalpm, phpm.branphpm), 1:Nbran)...)
     branenses,branscrds  = z
     membscores = map(ibran->compute_membscore(1, branscrds[ibran], branenses[ibran], alpm, phpm), 1:Nbran)
-    membscore_peaks = map(max, membscores)
+    membscore_peaks = map(maximum, membscores)
     membweights = ones(NFr, Nbran)
     if isnothing(scorelevels)
         scoremin,scoremax = extrema(membscore_peaks)
-        scorelevels = collect(range(1.05*scoremin-0.05*scoremax, 1.05*scoremax-0.05*scoremin; length=Nscorelevels))
+        scorelevels = NFr.(collect(range(1.05*scoremin-0.05*scoremax, 1.05*scoremax-0.05*scoremin; length=Nscorelevels)))
     end
 
     levelfluxes = zeros(NFr,length(scorelevels))
     ense = reduce(cat, branenses)
-    scrd = MultilevelSplittingScorecard(; branscrds, membscores, membscore_peaks, membweights, scorelevels, levelfluxes)
+    # TODO need to pass arguments more pedantically, understand the rules of constructing kwdef structs
+    rng = Random.MersenneTwister(rngseed)
+    scrd = MultilevelSplittingScorecard(; 
+                                        rng,
+                                        branscrds=[branscrds...], 
+                                        levelfluxes,
+                                        scorelevels,
+                                        bran_by_memb=collect(1:Nbran), 
+                                        membs_by_bran = map(bran->[bran], 1:Nbran),
+                                        branrank_by_memb = ones(Int64, Nbran),
+                                        membscores, 
+                                        membscore_peaks, 
+                                        membweights,
+                                       )
     compute_fluxes!(scrd)
-    @infiltrate
     return ense,scrd
 end
 
 function compute_fluxes!(scrd::MultilevelSplittingScorecard{NFr}) where NFr<:Real
-    for (ilevel,scorelevel) in enumerate(scorelevels)
-        scrd.levelfluxes[ilevel] = sum(scrd.membweights .* (scrd.membscore_peaks .> level))
+    for (ilevel,scorelevel) in enumerate(scrd.scorelevels)
+        scrd.levelfluxes[ilevel] = sum(scrd.membweights .* (scrd.membscore_peaks .> scorelevel))
     end
 end
 
-function get_sime_upcross(threshold, memb, ense)
+function get_sime_upcross(threshold::NFr, memb::Int64, scrd::MultilevelSplittingScorecard{NFr}, ense::Ensemble) where NFr<:Real
     score = scrd.membscores[memb]
-    simes = membsimes(ense, memb)
+    simes = membsimes(memb, ense)
     return simes[findfirst(>(threshold), score)]
 end
 
+function set_next_split(rule::UniformUnweightedFluxes, ense::Ensemble, scrd::MultilevelSplittingScorecard{NFr}, alpm::MultilevelSplittingParams{NFr}, phpm::AbstractPhysicsParams{NFr}) where NFr<:Real
+    fluxes_unweighted = sum(scrd.membscore_peaks .> scrd.scorelevels'; dims=1)[1,:]
+    ilev_target = argmin(diff(fluxes_unweighted)) + 1
+    ilev_base = ilev_target - 1
+    threshold = scrd.scorelevels[ilev_base]
+    candidate_parents = findall(>(threshold), scrd.membscore_peaks)
+    cumsum_weights = cumsum(scrd.membweights[candidate_parents])
+    U = rand(scrd.rng, NFr)*cumsum_weights[end]
+    parentmemb = searchsortedfirst(cumsum_weights, U)
+    sime_split = get_sime_upcross(threshold, parentmemb, scrd, ense)
+    return parentmemb,sime_split
+end
 
 function extend_ensemble!(ense::Ensemble, scrd::MultilevelSplittingScorecard{NFr}, alpm::MultilevelSplittingParams{NFr}, phpm::AbstractPhysicsParams{NFr}) where NFr<:Real
     which_rule = 1
-    # -------------------------------
-    # RULE 0: cycle through the levels 
-    # Figure out which level was most recently split-from 
-    if which_rule == 1
-        fluxes_unweighted = sum(scrd.membscores .> scrd.scorelevels'; dims=1)[1,:]
-        ilev_target = argmin(diff(fluxes_unwighted)) + 1
-        ilev_base = ilev_target - 1
-        threshold = scrd.scorelevels[ilev_base]
-        candidate_parents = findall(>(threshold), scrd.membscores)
-        cumsum_weights = cumsum(scrd.membweights[candidate_parents])
-        U = rand(scrd.rng, NFr)*cumsum_weights[end]
-        parentmemb = findfirst(>(U), cumsum_wights)
-        sime_split = get_sime_upcross(threshold, parentmemb, ense)j
-    end
-
-    # -------------------------------
-    # RULE 1: choose the (bran,level) with the lowest ratio of (within-bran flux) / (globally estimated flux)
-    
-    # -------------------------------
-    # RULE 2
-    # -------------------------------
-    # RULE 3
-    # -------------------------------
     bran = scrd.bran_by_memb[parentmemb]
-    new_member_info = build_fdic(
-                                 ense, 
-                                 scrd.branscrds[bran], 
-                                 alpm.branalpm, 
-                                 phpm.branphpm, 
-                                 scrd.branrank_by_memb[parentmemb], 
-                                 sime_split
-                                )
-    (; fdic, parentmemb) = new_member_info
+    branense,_ = get_subensemble(ense, scrd.membs_by_bran[bran])
+    @infiltrate
+    fdic = build_fdic(
+                      branense,
+                      scrd.branscrds[bran], 
+                      alpm.branalpm, 
+                      phpm.branphpm, 
+                      scrd.branrank_by_memb[parentmemb], 
+                      sime_split,
+                      size(ense)+1, # global address
+                     )
+    @infiltrate
     evolve_algo_state!(ense, scrd, fdic, alpm, phpm; parentmemb)
 end
 
@@ -117,6 +122,7 @@ function evolve_algo_state!(ense::Ensemble, scrd::MultilevelSplittingScorecard{N
     home_bran = scrd.bran_by_memb[parentmemb]
     evolve_algo_state!(ense, scrd.branscrds[home_bran], fdic.branfdic, alpm.branalpm, phpm.branphpm; parentmemb)
     push!(scrd.bran_by_memb, home_bran)
+    push!(scrd.membs_by_bran[home_bran], size(ense)+1)
     push!(scrd.branrank_by_memb, get_bransize(scrd.branscrds[home_bran]))
 end
 
@@ -124,7 +130,7 @@ end
 function get_target_qoisnaps(ense::Ensemble, scrd::MultilevelSplittingScorecard{NFr}, qoiname_oft::Symbol, isnaps_of_interest::Ornt{Vector{Int64}}=nothing) where NFr<:Real
     qois_at_target = [zeros(NFr, get_bransize(branscrd)) for branscrd=scrd.branscrds]
     for (bran,branscrd) in enumerate(scrd.branscrds)
-        for (branmemb,memb) in enumerate(get_membs_by_bran(bran,scrd))
+        for (branmemb,memb) in enumerate(scrd.membs_by_bran[bran])
             isnap = isnothing(isnaps_of_interest) ? branscrd.sime_target - get_sime_init(ense.memblist[memb].fdic) + 1 : isnaps_of_interest[memb]
             qois_at_target[bran][branmemb] = branscrd.qois[qoiname_oft][branmemb][isnap]
         end

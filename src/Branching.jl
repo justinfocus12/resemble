@@ -1,7 +1,5 @@
 function get_pert_split(::AbstractMemberFDIC) end
 function get_sime_split(::AbstractMemberFDIC) end # time of FIRST split relative to parent. For simple branching off of one main trunk, there is one and only parent for everybody 
-function build_fdic(ense, scrd, alpm, phpm) end
-
 
 abstract type AbstractNextSplitRule end
 struct UniformWhorls <: AbstractNextSplitRule end
@@ -12,17 +10,19 @@ struct LargestMaximum <: AbstractNextSplitRule end
 
 Base.@kwdef struct BranchingParams{NFr<:Real} <: AbstractAlgoParams
     # ----------- meant to be constant ----------
+    nextsplitrule::AbstractNextSplitRule
     horizon::Int64 # Longest possible advance split time  (measured in snaps), which might determine when to seed restarts 
     qoinames::NTuple{Nqoi,Symbol} where Nqoi
     # TODO expose more of the AST-choosing logic by including ASTRule as a field 
 end
 
 function slug(alpm::BranchingParams)
-    s = @sprintf("Branching_hrz%d", alpm.horizon)
+    s = @sprintf("Branching_nsr%s_hrz%d", typeof(alpm.nextsplitrule), alpm.horizon)
     return s
 end
 
 Base.@kwdef struct BranchingScorecard{NFr<:Real} <: AbstractScorecard{NFr}
+    rng::Random.AbstractRNG = Random.MersenneTwister(5587)
     qois::NamedTuple{qoinames,NTuple{Nqoi,Vector{Array{NFr}}}} where {qoinames,Nqoi} # (quantity of interest, ensemble member, sime)
     sime_root::Int64 # when the "trunk" begins. GCMs will likely launch from a common restart placed at sime_root. 
     simes_split::Vector{Int64} = [] # refers to the last time when a trajectory leaves its parent. There is only one sime_split for a given member. Not all perturbations are splits, because a child could be copying its parents. 
@@ -31,6 +31,17 @@ Base.@kwdef struct BranchingScorecard{NFr<:Real} <: AbstractScorecard{NFr}
     sibling_ranks::Vector{Int64} = [] # each member's seniority within its own whorl
     parent_by_memb::Vector{Int64} = [] # which whorl each member branches from. 
     Nleaf_limit::Ref{Int64} = Ref(1)
+end
+function build_fdic(
+        ense::Ensemble,
+        scrd::BranchingScorecard{NFr},
+        alpm::BranchingParams{NFr},
+        phpm::AbstractPhysicsParams{NFr},
+        parentmemb::Int64,
+        sime_split::Int64,
+        global_address::Int64,
+    ) where NFr<:Real
+    error("No implementtion exists for parameter phpm of type $(typeof(phpm))")
 end
 function Base.size(scrd::BranchingScorecard); return length(scrd.simes_split); end
 function BranchingScorecard(alpm::BranchingParams{NFr}; sime_root::Int64) where NFr<:Real
@@ -68,15 +79,15 @@ end
 function extend_ensemble!(ense::Ensemble, scrd::BranchingScorecard{NFr}, alpm::BranchingParams{NFr}, phpm::AbstractPhysicsParams{NFr}) where NFr<:Real
     # Allow the application code to either replicate part of trunk, or start afresh
     @assert size(ense)>0
-    fdic = build_fdic(ense, scrd, alpm, phpm)
-    new_member_info = build_fdic(ense, scrd, alpm, phpm)
-    (; parentmemb, fdic) = new_member_info
+    parentmemb,sime_split = set_next_split(alpm.nextsplitrule, ense, scrd, alpm, phpm)
+    fdic = build_fdic(ense, scrd, alpm, phpm, parentmemb, sime_split)
     evolve_algo_state!(ense, scrd, fdic, alpm, phpm; parentmemb)
 end
 
 function evolve_algo_state!(ense::Ensemble, scrd::BranchingScorecard{NFr}, fdic::AbstractMemberFDIC, alpm::BranchingParams{NFr}, phpm::AbstractPhysicsParams{NFr}; parentmemb::Ornt{Int64}) where NFr<:Real
     # ---------- the main computation happens here ---------
     qois = integrate_and_observe(phpm, fdic, alpm) 
+    @infiltrate
     # ------------------------------------------------------
     for qoiname = alpm.qoinames
         push!(scrd.qois[qoiname], qois[qoiname])
@@ -91,15 +102,15 @@ end
 
 # -------- Common ways the next AST might be chosen --------
 # TODO make multiple dispatches of a single function, set_next_whorl, and dispatch on a "rule" type where UniformCapaticity will be one subtype 
-function set_next_split(rule::RandomWhorls, rng::Random.AbstractRNG, ense::Ensemble, scrd::BranchingScorecard{NFr}, alpm::BranchingParams{NFr}) where NFr<:Real
+function set_next_split(rule::RandomWhorls, ense::Ensemble, scrd::BranchingScorecard{NFr}, alpm::BranchingParams{NFr}, phpm::AbstractPhysicsParams{NFr}) where NFr<:Real
     # TODO consider changing to a QMC over possible ASTs 
-    parentmemb = rand(rng, 1:size(ense))
+    parentmemb = rand(scrd.rng, 1:size(ense))
     sime_split_min = get_sime_split(ense.memblist[parentmemb].fdic)
     sime_split_max = scrd.sime_root + alpm.horizon - 1
-    sime_split = rand(rng, sime_split_min:sime_split_max)
+    sime_split = rand(scrd.rng, sime_split_min:sime_split_max)
     return (; parentmemb,sime_split)
 end
-function set_next_split(rule::BinaryTree, ense::Ensemble, scrd::BranchingScorecard{NFr}, alpm::BranchingParams{NFr}) where NFr<:Real
+function set_next_split(rule::BinaryTree, ense::Ensemble, scrd::BranchingScorecard{NFr}, alpm::BranchingParams{NFr}, phpm::AbstractPhysicsParams{NFr}) where NFr<:Real
     Nmemb = size(ense)
     depth = floor(Int64,log2(Nmemb))
     width = 2^depth
@@ -110,7 +121,7 @@ function set_next_split(rule::BinaryTree, ense::Ensemble, scrd::BranchingScoreca
                       ) + scrd.sime_root
     return (; parentmemb, sime_split)
 end
-function set_next_split(rule::LargestIntegral, qoiname::Symbol, ense::Ensemble, scrd::BranchingScorecard{NFr}, alpm::BranchingParams{NFr}) where NFr<:Real
+function set_next_split(rule::LargestIntegral, ense::Ensemble, scrd::BranchingScorecard{NFr}, alpm::BranchingParams{NFr}, phpm::AbstractPhysicsParams{NFr}) where NFr<:Real
     Nmemb = size(ense)
     depth = Nmemb + 1
     qoi_integrals = map(memb->mean(scrd.qois[qoiname][memb]), 1:Nmemb)
@@ -118,10 +129,10 @@ function set_next_split(rule::LargestIntegral, qoiname::Symbol, ense::Ensemble, 
     sime_split = round(Int64, (scrd.simes_split[parentmemb] + (scrd.sime_root + alpm.horizon))/2)
     return (; parentmemb, sime_split)
 end
-function set_next_split(rule::LargestMaximum, qoiname::Symbol, advance_split_sime::Int64, ense::Ensemble, scrd::BranchingScorecard{NFr}, alpm::BranchingParams{NFr}) where NFr<:Real
+function set_next_split(rule::LargestMaximum, ense::Ensemble, scrd::BranchingScorecard{NFr}, alpm::BranchingParams{NFr}, phpm::BranchingParams) where NFr<:Real
     Nmemb = size(ense)
     depth = Nmemb + 1
-    qoi_maxima = map(memb->maximum(scrd.qois[qoiname][memb]), 1:Nmemb)
+    qoi_maxima = map(memb->maximum(scrd.qois[phpm.qoiname_target][memb]), 1:Nmemb)
     parentmemb = argmax(qoi_maxima)
     sime_init_parent = get_sime_init(ense.memblist[parentmemb].fdic)
     sime_split_parent = get_sime_split(ense.memblist[parentmemb].fdic)
