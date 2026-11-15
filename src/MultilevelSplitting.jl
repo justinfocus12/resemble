@@ -1,6 +1,6 @@
 # A collection of Boostings, with a to-be-implemented rule of which tree and which leaf to split next (note that splitting a leaf spawns a new tree) 
 # - should be flexible enough to allow Bayesian optimization
-struct UniformUnweightedFluxes <: AbstractNextSplitRule end
+struct UniformFluxesUnweighted <: AbstractNextSplitRule end
 #
 function get_branfdic(fdic::AbstractMemberFDIC) end 
 function get_branphpm(phpm::AbstractPhysicsParams) end 
@@ -86,7 +86,7 @@ function get_sime_upcross(threshold::NFr, memb::Int64, scrd::MultilevelSplitting
     return simes[findfirst(>(threshold), score)]
 end
 
-function set_next_split(rule::UniformUnweightedFluxes, ense::Ensemble, scrd::MultilevelSplittingScorecard{NFr}, alpm::MultilevelSplittingParams{NFr}, phpm::AbstractPhysicsParams{NFr}) where NFr<:Real
+function set_next_split(rule::UniformFluxesUnweighted, ense::Ensemble, scrd::MultilevelSplittingScorecard{NFr}, alpm::MultilevelSplittingParams{NFr}, phpm::AbstractPhysicsParams{NFr}) where NFr<:Real
     fluxes_unweighted = sum(scrd.membscore_peaks .> scrd.scorelevels'; dims=1)[1,:]
     ilev_target = argmin(diff(fluxes_unweighted)) + 1
     ilev_base = ilev_target - 1
@@ -96,24 +96,12 @@ function set_next_split(rule::UniformUnweightedFluxes, ense::Ensemble, scrd::Mul
     U = rand(scrd.rng, NFr)*cumsum_weights[end]
     parentmemb = searchsortedfirst(cumsum_weights, U)
     sime_split = get_sime_upcross(threshold, parentmemb, scrd, ense)
-    return parentmemb,sime_split
+    return (; parentmemb,sime_split)
 end
 
 function extend_ensemble!(ense::Ensemble, scrd::MultilevelSplittingScorecard{NFr}, alpm::MultilevelSplittingParams{NFr}, phpm::AbstractPhysicsParams{NFr}) where NFr<:Real
-    which_rule = 1
-    bran = scrd.bran_by_memb[parentmemb]
-    branense,_ = get_subensemble(ense, scrd.membs_by_bran[bran])
-    @infiltrate
-    fdic = build_fdic(
-                      branense,
-                      scrd.branscrds[bran], 
-                      alpm.branalpm, 
-                      phpm.branphpm, 
-                      scrd.branrank_by_memb[parentmemb], 
-                      sime_split,
-                      size(ense)+1, # global address
-                     )
-    @infiltrate
+    parentmemb,sime_split = set_next_split(alpm.branalpm.nextsplitrule, ense, scrd, alpm, phpm)
+    fdic = build_fdic(ense, scrd, alpm, phpm, parentmemb, sime_split)
     evolve_algo_state!(ense, scrd, fdic, alpm, phpm; parentmemb)
 end
 
@@ -123,12 +111,12 @@ function evolve_algo_state!(ense::Ensemble, scrd::MultilevelSplittingScorecard{N
     evolve_algo_state!(ense, scrd.branscrds[home_bran], fdic.branfdic, alpm.branalpm, phpm.branphpm; parentmemb)
     push!(scrd.bran_by_memb, home_bran)
     push!(scrd.membs_by_bran[home_bran], size(ense)+1)
-    push!(scrd.branrank_by_memb, get_bransize(scrd.branscrds[home_bran]))
+    push!(scrd.branrank_by_memb, size(scrd.branscrds[home_bran]))
 end
 
 # --------------- analysis -------------
 function get_target_qoisnaps(ense::Ensemble, scrd::MultilevelSplittingScorecard{NFr}, qoiname_oft::Symbol, isnaps_of_interest::Ornt{Vector{Int64}}=nothing) where NFr<:Real
-    qois_at_target = [zeros(NFr, get_bransize(branscrd)) for branscrd=scrd.branscrds]
+    qois_at_target = [zeros(NFr, size(branscrd)) for branscrd=scrd.branscrds]
     for (bran,branscrd) in enumerate(scrd.branscrds)
         for (branmemb,memb) in enumerate(scrd.membs_by_bran[bran])
             isnap = isnothing(isnaps_of_interest) ? branscrd.sime_target - get_sime_init(ense.memblist[memb].fdic) + 1 : isnaps_of_interest[memb]

@@ -3,10 +3,9 @@ function get_sime_split(::AbstractMemberFDIC) end # time of FIRST split relative
 
 abstract type AbstractNextSplitRule end
 struct UniformWhorls <: AbstractNextSplitRule end
-struct RandomWhorls <: AbstractNextSplitRule end
+struct RandomSplit<: AbstractNextSplitRule end
 struct BinaryTree <: AbstractNextSplitRule end
 struct LargestIntegral <: AbstractNextSplitRule end
-struct LargestMaximum <: AbstractNextSplitRule end
 
 Base.@kwdef struct BranchingParams{NFr<:Real} <: AbstractAlgoParams
     # ----------- meant to be constant ----------
@@ -17,7 +16,7 @@ Base.@kwdef struct BranchingParams{NFr<:Real} <: AbstractAlgoParams
 end
 
 function slug(alpm::BranchingParams)
-    s = @sprintf("Branching_nsr%s_hrz%d", typeof(alpm.nextsplitrule), alpm.horizon)
+    s = @sprintf("Branching_nsr%s_hrz%d", nameof(typeof(alpm.nextsplitrule)), alpm.horizon)
     return s
 end
 
@@ -80,14 +79,14 @@ function extend_ensemble!(ense::Ensemble, scrd::BranchingScorecard{NFr}, alpm::B
     # Allow the application code to either replicate part of trunk, or start afresh
     @assert size(ense)>0
     parentmemb,sime_split = set_next_split(alpm.nextsplitrule, ense, scrd, alpm, phpm)
-    fdic = build_fdic(ense, scrd, alpm, phpm, parentmemb, sime_split)
+    global_address = size(ense) + 1
+    fdic = build_fdic(ense, scrd, alpm, phpm, parentmemb, sime_split, global_address)
     evolve_algo_state!(ense, scrd, fdic, alpm, phpm; parentmemb)
 end
 
 function evolve_algo_state!(ense::Ensemble, scrd::BranchingScorecard{NFr}, fdic::AbstractMemberFDIC, alpm::BranchingParams{NFr}, phpm::AbstractPhysicsParams{NFr}; parentmemb::Ornt{Int64}) where NFr<:Real
     # ---------- the main computation happens here ---------
     qois = integrate_and_observe(phpm, fdic, alpm) 
-    @infiltrate
     # ------------------------------------------------------
     for qoiname = alpm.qoinames
         push!(scrd.qois[qoiname], qois[qoiname])
@@ -102,12 +101,10 @@ end
 
 # -------- Common ways the next AST might be chosen --------
 # TODO make multiple dispatches of a single function, set_next_whorl, and dispatch on a "rule" type where UniformCapaticity will be one subtype 
-function set_next_split(rule::RandomWhorls, ense::Ensemble, scrd::BranchingScorecard{NFr}, alpm::BranchingParams{NFr}, phpm::AbstractPhysicsParams{NFr}) where NFr<:Real
+function set_next_split(rule::RandomSplit, ense::Ensemble, scrd::BranchingScorecard{NFr}, alpm::BranchingParams{NFr}, phpm::AbstractPhysicsParams{NFr}) where NFr<:Real
     # TODO consider changing to a QMC over possible ASTs 
-    parentmemb = rand(scrd.rng, 1:size(ense))
-    sime_split_min = get_sime_split(ense.memblist[parentmemb].fdic)
-    sime_split_max = scrd.sime_root + alpm.horizon - 1
-    sime_split = rand(scrd.rng, sime_split_min:sime_split_max)
+    sime_split = scrd.sime_root + rand(scrd.rng, 0:alpm.horizon-1)
+    parentmemb = rand(scrd.rng, findall(memb->(get_sime_split(ense.memblist[memb].fdic) <= sime_split), 1:size(ense)))
     return (; parentmemb,sime_split)
 end
 function set_next_split(rule::BinaryTree, ense::Ensemble, scrd::BranchingScorecard{NFr}, alpm::BranchingParams{NFr}, phpm::AbstractPhysicsParams{NFr}) where NFr<:Real
@@ -129,22 +126,6 @@ function set_next_split(rule::LargestIntegral, ense::Ensemble, scrd::BranchingSc
     sime_split = round(Int64, (scrd.simes_split[parentmemb] + (scrd.sime_root + alpm.horizon))/2)
     return (; parentmemb, sime_split)
 end
-function set_next_split(rule::LargestMaximum, ense::Ensemble, scrd::BranchingScorecard{NFr}, alpm::BranchingParams{NFr}, phpm::BranchingParams) where NFr<:Real
-    Nmemb = size(ense)
-    depth = Nmemb + 1
-    qoi_maxima = map(memb->maximum(scrd.qois[phpm.qoiname_target][memb]), 1:Nmemb)
-    parentmemb = argmax(qoi_maxima)
-    sime_init_parent = get_sime_init(ense.memblist[parentmemb].fdic)
-    sime_split_parent = get_sime_split(ense.memblist[parentmemb].fdic)
-    isnap_peak = argmax(scrd.qois[qoiname][parentmemb])
-    sime_peak = sime_init_parent + isnap_peak - 1
-    if sime_peak < sime_init_parent # if peak happens before split, then that peak is shared by the parent, so the parent should have been selected as the maximizer
-        error()
-    end
-    sime_split = max(sime_split_parent, div(sime_split_parent+sime_peak, 2)) #max(sime_init_parent, sime_peak - advance_split_sime)
-    return (; parentmemb, sime_split)
-end
-
 # -----------------------------------------------------------
 # ----------- Post-analysis ------------
 
