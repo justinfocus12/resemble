@@ -22,6 +22,8 @@ Base.@kwdef struct MultilevelSplittingScorecard{NFr<:Real} <: AbstractScorecard{
     branscrds::Vector{BranchingScorecard{NFr}} 
     levelfluxes::Vector{NFr} 
     scorelevels::Vector{NFr}
+    scorelevel_base::NFr
+    returnperiod_base::NFr
     bran_by_memb::Vector{Int64} = [] # which Branching each member belongs to 
     membs_by_bran::Vector{Vector{Int64}} = []
     branrank_by_memb::Vector{Int64} = [] # get a member's address within its branch 
@@ -39,8 +41,10 @@ function initialize_ensemble(
         alpm::MultilevelSplittingParams{NFr}, 
         phpm::AbstractPhysicsParams{NFr},
         ;
+        scorelevel_base::NFr,
+        returnperiod_base::NFr,
         rngseed::Int64,
-        scorelevels::Ornt{Vector{NFr}} = nothing,
+        scorelevels_overbase::Ornt{Vector{NFr}} = nothing,
         Nscorelevels::Int64 = 7, # only relevant is scoreleveis is nothing
     ) where NFr<:Real
     Nbran = length(branscrds_init)
@@ -49,10 +53,20 @@ function initialize_ensemble(
     membscores = map(ibran->compute_membscore(1, branscrds[ibran], branenses[ibran], alpm, phpm), 1:Nbran)
     membscore_peaks = map(maximum, membscores)
     membweights = ones(NFr, Nbran)
-    if isnothing(scorelevels)
+    if isnothing(scorelevels_overbase)
         scoremin,scoremax = extrema(membscore_peaks)
-        scorelevels = NFr.(collect(range(1.05*scoremin-0.05*scoremax, 1.05*scoremax-0.05*scoremin; length=Nscorelevels)))
+        @assert scoremin > scorelevel_base
+        scorelevels_overbase = NFr.(collect(range(
+                                                  max(scorelevel_base, 1.05*scoremin-0.05*scoremax), 
+                                                  1.05*scoremax-0.05*scoremin; 
+                                                  length=Nscorelevels+1
+                                                 )[2:end]
+                                           )
+                                   )
+    else
+        @assert scorelevels_overbase[1] > scorelevel_base
     end
+    scorelevels = vcat(scorelevel_base, scorelevels_overbase)
 
     levelfluxes = zeros(NFr,length(scorelevels))
     ense = reduce(cat, branenses)
@@ -63,6 +77,8 @@ function initialize_ensemble(
                                         branscrds=[branscrds...], 
                                         levelfluxes,
                                         scorelevels,
+                                        scorelevel_base,
+                                        returnperiod_base,
                                         bran_by_memb=collect(1:Nbran), 
                                         membs_by_bran = map(bran->[bran], 1:Nbran),
                                         branrank_by_memb = ones(Int64, Nbran),
@@ -94,24 +110,34 @@ function set_next_split(rule::UniformFluxesUnweighted, ense::Ensemble, scrd::Mul
     candidate_parents = findall(>(threshold), scrd.membscore_peaks)
     cumsum_weights = cumsum(scrd.membweights[candidate_parents])
     U = rand(scrd.rng, NFr)*cumsum_weights[end]
-    parentmemb = searchsortedfirst(cumsum_weights, U)
+    parentmemb = candidate_parents[searchsortedfirst(cumsum_weights, U)]
     sime_split = get_sime_upcross(threshold, parentmemb, scrd, ense)
-    return (; parentmemb,sime_split)
+    weightsum_old = cumsum_weights[end]
+    new_weights = vcat(scrd.membweights, scrd.membweights[parentmemb])
+    new_weights .*= (weightsum_old / sum(new_weights))
+    return (; parentmemb,sime_split,new_weights)
 end
 
 function extend_ensemble!(ense::Ensemble, scrd::MultilevelSplittingScorecard{NFr}, alpm::MultilevelSplittingParams{NFr}, phpm::AbstractPhysicsParams{NFr}) where NFr<:Real
-    parentmemb,sime_split = set_next_split(alpm.branalpm.nextsplitrule, ense, scrd, alpm, phpm)
+    parentmemb,sime_split,new_weights = set_next_split(alpm.branalpm.nextsplitrule, ense, scrd, alpm, phpm)
     fdic = build_fdic(ense, scrd, alpm, phpm, parentmemb, sime_split)
-    evolve_algo_state!(ense, scrd, fdic, alpm, phpm; parentmemb)
+    evolve_algo_state!(ense, scrd, fdic, alpm, phpm, new_weights; parentmemb)
 end
 
-function evolve_algo_state!(ense::Ensemble, scrd::MultilevelSplittingScorecard{NFr}, fdic::AbstractMemberFDIC, alpm::MultilevelSplittingParams{NFr}, phpm::AbstractPhysicsParams{NFr}; parentmemb::Int64) where NFr<:Real
+function evolve_algo_state!(ense::Ensemble, scrd::MultilevelSplittingScorecard{NFr}, fdic::AbstractMemberFDIC, alpm::MultilevelSplittingParams{NFr}, phpm::AbstractPhysicsParams{NFr}, new_weights::Vector{NFr}; parentmemb::Int64) where NFr<:Real
     # ---------- the main computation happens here ---------
     home_bran = scrd.bran_by_memb[parentmemb]
-    evolve_algo_state!(ense, scrd.branscrds[home_bran], fdic.branfdic, alpm.branalpm, phpm.branphpm; parentmemb)
+    branense, = get_subensemble(ense, scrd.membs_by_bran[home_bran])
+    evolve_algo_state!(branense, scrd.branscrds[home_bran], fdic.branfdic, alpm.branalpm, phpm.branphpm; parentmemb=scrd.branrank_by_memb[parentmemb])
+    add_member!(ense, EnsembleMember(fdic, get_sime_init(fdic), get_duration(fdic)); parentmemb)
     push!(scrd.bran_by_memb, home_bran)
-    push!(scrd.membs_by_bran[home_bran], size(ense)+1)
-    push!(scrd.branrank_by_memb, size(scrd.branscrds[home_bran]))
+    push!(scrd.membs_by_bran[home_bran], size(ense))
+    branrank = size(scrd.branscrds[home_bran])
+    push!(scrd.branrank_by_memb, branrank)
+    push!(scrd.membscores, compute_membscore(branrank, scrd.branscrds[home_bran], branense, alpm, phpm))
+    push!(scrd.membscore_peaks, maximum(scrd.membscores[end]))
+    scrd.membweights .= new_weights[1:end-1]
+    push!(scrd.membweights, new_weights[end])
 end
 
 # --------------- analysis -------------
@@ -126,47 +152,35 @@ function get_target_qoisnaps(ense::Ensemble, scrd::MultilevelSplittingScorecard{
     return qois_at_target
 end
 
-function compute_plot_ccdfs(
-        ense::Ensemble, scrd::MultilevelSplittingScorecard{NFr}, alpm::MultilevelSplittingParams{NFr}, qoivals::Vector{Vector{NFr}}; 
-        ccdf_ref::Ornt{CCDF}=nothing, dtofds::Function, qoilabel::String, figlabel::String, statsfile::String, figfile::String, recompute::Bool=true, replot::Bool=true
+function compute_plot_tailstats(
+        ense::Ensemble, scrd::MultilevelSplittingScorecard{NFr}, alpm::MultilevelSplittingParams{NFr}, 
+        ; 
+        qoilabel::String, figlabel::String, statsfile::String, figfile::String, 
+        tailstats_ref=nothing, recompute::Bool=true, replot::Bool=true, dtofds::Function=identity,
     ) where NFr<:Real
     if recompute
-        # need to group by whorl as well as bran
-        asts_agg = unique(reduce(vcat, getfield.(scrd.branscrds,:asts)))
-        Nbran = get_Nbran(scrd)
-        function aggregate_ccdfs_by_ast(ast::Int64)
-            membss_at_ast = map(bran->get_membs_by_ast(ast, scrd.branscrds[bran]), 1:Nbran)
-            qoivals_at_ast = map(bran->qoivals[bran][membss_at_ast[bran]], 1:Nbran)
-            return CCDF_with_errbars_grouped(qoivals_at_ast)
-        end
-        ccdfs_agg,ccdfs_mid,ccdfs_lo,ccdfs_hi = zip(map(aggregate_ccdfs_by_ast, asts_agg)...)
+        ccdfcond_emp_unweighted = CCDF_empirical(scrd.membscores) # unweighted
+        tailstats_ms = TailStatistics(scrd.returnperiod_base, NFr(alpm.horizon), ccdfcond_emp_unweighted)
         jldopen(statsfile,"w") do f
-            f["ccdfs_agg"] = ccdfs_agg
-            f["ccdfs_mid"] = ccdfs_mid
-            f["ccdfs_lo"] = ccdfs_lo
-            f["ccdfs_hi"] = ccdfs_hi
-            f["asts_agg"] = asts_agg
+            f["tailstats_ms_unweighted"] = tailstats_ms_unweighted
         end
     end
     if replot
-        asts_agg,ccdfs_agg,ccdfs_mid,ccdfs_lo,ccdfs_hi = jldopen(statsfile,"r") do f
-            return [f[v] for v=["asts_agg","ccdfs_agg","ccdfs_mid","ccdfs_lo","ccdfs_hi"]]
+        tailstats_ms_unweighted = jldopen(statsfile,"r") do f
+            f["tailstats_ms_unweighted"]
         end
-        Nast = length(asts_agg)
+
         fig = Figure(size=(450,100*Nast))
         lout = fig[1,1] = GridLayout()
         thmax = theme_ax()
-        axs = map(whorl->Axis(lout[whorl,1]; thmax..., xlabel=qoilabel, xlabelvisible=(whorl==Nast), xticklabelsvisible=(whorl==Nast), title=figlabel, titlevisible=(whorl==1), ylabel=@sprintf("𝐴=\n%.2f",dtofds(asts_agg[whorl])), ylabelrotation=0), 1:Nast)
-        for (whorl,ax) in enumerate(axs)
-            for (ccdf,linestyle) in zip(
-                                        getindex.((ccdfs_agg,ccdfs_mid,ccdfs_lo,ccdfs_hi), whorl),
-                                        (:solid,((:dash,:dense) for _=1:3)...))
-                lines!(ax, ccdf.levels, ccdf.excprobs; color=:firebrick, linestyle)
-            end
-            if !isnothing(ccdf_ref)
-                lines!(ax, ccdf_ref.levels, ccdf_ref.excprobs; color=:black, linestyle=(:dash,:dense), linewidth=2)
-            end
+        ax = Axis(lout[1,1]; xlabel="Return period", ylabel="Return level", xscale=log10)
+
+        scatter!(ax, dtofds(tailstats_ms_unweighted.retpers), tailstats_ms_unweighted.ccdfcond.levels; color=:red, label="MS")
+        if !isnothing(tailstats_ref)
+            scatter!(ax, dtofds(tailstats_ref.retpers), tailstats_ms.ccdfcond.levels; color=:black, label="DS", linestyle=(:dash,:dense))
         end
+        leg = Legend(lout[1,2], ax)
+        colsize!(lout, 1, Relative(5/6))
         save(figfile,fig)
     end
 end
