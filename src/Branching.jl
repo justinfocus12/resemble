@@ -39,6 +39,7 @@ function build_fdic(
         parentmemb::Int64,
         sime_split::Int64,
         global_address::Int64,
+        fdic_parent::AbstractMemberFDIC,
     ) where NFr<:Real
     error("No implementtion exists for parameter phpm of type $(typeof(phpm))")
 end
@@ -80,7 +81,7 @@ function extend_ensemble!(ense::Ensemble, scrd::BranchingScorecard{NFr}, alpm::B
     @assert size(ense)>0
     parentmemb,sime_split = set_next_split(alpm.nextsplitrule, ense, scrd, alpm, phpm)
     global_address = size(ense) + 1
-    fdic = build_fdic(ense, scrd, alpm, phpm, parentmemb, sime_split, global_address)
+    fdic = build_fdic(ense, scrd, alpm, phpm, parentmemb, sime_split, global_address, ense.memblist[parentmemb].fdic)
     evolve_algo_state!(ense, scrd, fdic, alpm, phpm; parentmemb)
 end
 

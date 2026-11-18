@@ -1,8 +1,8 @@
 # A collection of Boostings, with a to-be-implemented rule of which tree and which leaf to split next (note that splitting a leaf spawns a new tree) 
 # - should be flexible enough to allow Bayesian optimization
 struct UniformFluxesUnweighted <: AbstractNextSplitRule end
+struct CycleThroughLevels <: AbstractNextSplitRule end 
 #
-function get_branfdic(fdic::AbstractMemberFDIC) end 
 function get_branphpm(phpm::AbstractPhysicsParams) end 
 
 Base.@kwdef struct MultilevelSplittingParams{NFr<:Real} <: AbstractAlgoParams
@@ -48,16 +48,16 @@ function initialize_ensemble(
         Nscorelevels::Int64 = 7, # only relevant is scoreleveis is nothing
     ) where NFr<:Real
     Nbran = length(branscrds_init)
-    z = zip(map(ibran->initialize_ensemble(branscrds_init[ibran], fdics_root[ibran], alpm.branalpm, phpm.branphpm), 1:Nbran)...)
+    z = zip(map(bran->initialize_ensemble(branscrds_init[bran], fdics_root[bran], alpm.branalpm, phpm.branphpm), 1:Nbran)...)
     branenses,branscrds  = z
-    membscores = map(ibran->compute_membscore(1, branscrds[ibran], branenses[ibran], alpm, phpm), 1:Nbran)
+    membscores = map(bran->compute_membscore(1, branscrds[bran], branenses[bran], alpm, phpm), 1:Nbran)
     membscore_peaks = map(maximum, membscores)
     membweights = ones(NFr, Nbran)
     if isnothing(scorelevels_overbase)
         scoremin,scoremax = extrema(membscore_peaks)
         @assert scoremin > scorelevel_base
         scorelevels_overbase = NFr.(collect(range(
-                                                  max(scorelevel_base, 1.05*scoremin-0.05*scoremax), 
+                                                  0.5*(scorelevel_base + scoremin),
                                                   1.05*scoremax-0.05*scoremin; 
                                                   length=Nscorelevels+1
                                                  )[2:end]
@@ -114,9 +114,27 @@ function set_next_split(rule::UniformFluxesUnweighted, ense::Ensemble, scrd::Mul
     sime_split = get_sime_upcross(threshold, parentmemb, scrd, ense)
     weightsum_old = cumsum_weights[end]
     new_weights = vcat(scrd.membweights, scrd.membweights[parentmemb])
-    new_weights .*= (weightsum_old / sum(new_weights))
+    membs_to_downweight = vcat(candidate_parents,size(ense)+1)
+    weightsum_new = sum(new_weights[membs_to_downweight])
+    new_weights[membs_to_downweight] .*= (weightsum_old / weightsum_new)
     return (; parentmemb,sime_split,new_weights)
 end
+function set_next_split(rule::CycleThroughLevels, ense::Ensemble, scrd::MultilevelSplittingScorecard{NFr}, alpm::MultilevelSplittingParams{NFr}, phpm::AbstractPhysicsParams{NFr}) where NFr<:Real
+    ilev_base = 1 + mod(size(ense)-length(scrd.branscrds), findlast(<(maximum(scrd.membscore_peaks)), scrd.scorelevels))
+    threshold = scrd.scorelevels[ilev_base]
+    candidate_parents = findall(>(threshold), scrd.membscore_peaks)
+    cumsum_weights = cumsum(scrd.membweights[candidate_parents])
+    U = rand(scrd.rng, NFr)*cumsum_weights[end]
+    parentmemb = candidate_parents[searchsortedfirst(cumsum_weights, U)]
+    sime_split = max(get_sime_init(ense.memblist[parentmemb].fdic), get_sime_upcross(threshold, parentmemb, scrd, ense) - phpm.ast)
+    weightsum_old = cumsum_weights[end]
+    new_weights = vcat(scrd.membweights, scrd.membweights[parentmemb])
+    membs_to_downweight = vcat(candidate_parents,size(ense)+1)
+    weightsum_new = sum(new_weights[membs_to_downweight])
+    new_weights[membs_to_downweight] .*= (weightsum_old / weightsum_new)
+    return (; parentmemb,sime_split,new_weights)
+end
+
 
 function extend_ensemble!(ense::Ensemble, scrd::MultilevelSplittingScorecard{NFr}, alpm::MultilevelSplittingParams{NFr}, phpm::AbstractPhysicsParams{NFr}) where NFr<:Real
     parentmemb,sime_split,new_weights = set_next_split(alpm.branalpm.nextsplitrule, ense, scrd, alpm, phpm)
@@ -128,7 +146,7 @@ function evolve_algo_state!(ense::Ensemble, scrd::MultilevelSplittingScorecard{N
     # ---------- the main computation happens here ---------
     home_bran = scrd.bran_by_memb[parentmemb]
     branense, = get_subensemble(ense, scrd.membs_by_bran[home_bran])
-    evolve_algo_state!(branense, scrd.branscrds[home_bran], fdic.branfdic, alpm.branalpm, phpm.branphpm; parentmemb=scrd.branrank_by_memb[parentmemb])
+    evolve_algo_state!(branense, scrd.branscrds[home_bran], fdic, alpm.branalpm, phpm.branphpm; parentmemb=scrd.branrank_by_memb[parentmemb])
     add_member!(ense, EnsembleMember(fdic, get_sime_init(fdic), get_duration(fdic)); parentmemb)
     push!(scrd.bran_by_memb, home_bran)
     push!(scrd.membs_by_bran[home_bran], size(ense))
@@ -159,28 +177,61 @@ function compute_plot_tailstats(
         tailstats_ref=nothing, recompute::Bool=true, replot::Bool=true, dtofds::Function=identity,
     ) where NFr<:Real
     if recompute
-        ccdfcond_emp_unweighted = CCDF_empirical(scrd.membscores) # unweighted
-        tailstats_ms = TailStatistics(scrd.returnperiod_base, NFr(alpm.horizon), ccdfcond_emp_unweighted)
+        Nbran = length(scrd.branscrds)
+
+        ancs = map(bran->scrd.membs_by_bran[bran][1], 1:Nbran)
+        ccdfcond_emp_anconly = CCDF_empirical(scrd.membscore_peaks[ancs]; xlo=scrd.scorelevel_base)
+        tailstats_ms_anconly = TailStatistics(scrd.returnperiod_base, NFr(alpm.branalpm.horizon), ccdfcond_emp_anconly)
+        
+        membs_valid = findall(>(scrd.scorelevel_base), scrd.membscore_peaks)
+        ccdfcond_emp_unweighted = CCDF_empirical(scrd.membscore_peaks[membs_valid]) 
+        tailstats_ms_unweighted = TailStatistics(scrd.returnperiod_base, NFr(alpm.branalpm.horizon), ccdfcond_emp_unweighted)
+
+        ccdfcond_emp = CCDF_empirical_fixedweights(scrd.membscore_peaks[membs_valid], scrd.membweights[membs_valid]; xlo=scrd.scorelevel_base) # unweighted
+        tailstats_ms = TailStatistics(scrd.returnperiod_base, NFr(alpm.branalpm.horizon), ccdfcond_emp)
+
+        cost_anconly = (scrd.returnperiod_base + alpm.branalpm.horizon) * length(ancs) 
+        cost_ms = cost_anconly + (size(ense)-length(ancs)) * alpm.branalpm.horizon
+
         jldopen(statsfile,"w") do f
+            f["tailstats_ms_anconly"] = tailstats_ms_anconly
             f["tailstats_ms_unweighted"] = tailstats_ms_unweighted
+            f["tailstats_ms"] = tailstats_ms
+            f["cost_anconly"] = cost_anconly
+            f["cost_ms"] = cost_ms
         end
     end
     if replot
-        tailstats_ms_unweighted = jldopen(statsfile,"r") do f
-            f["tailstats_ms_unweighted"]
+        (
+         tailstats_ms_anconly,
+         tailstats_ms_unweighted,
+         tailstats_ms,
+         cost_anconly,
+         cost_ms,
+        ) = jldopen(statsfile,"r") do f
+            (
+             f["tailstats_ms_anconly"],
+             f["tailstats_ms_unweighted"],
+             f["tailstats_ms"],
+             f["cost_anconly"],
+             f["cost_ms"],
+            )
         end
 
-        fig = Figure(size=(450,100*Nast))
+        fig = Figure(size=(550,300))
         lout = fig[1,1] = GridLayout()
         thmax = theme_ax()
-        ax = Axis(lout[1,1]; xlabel="Return period", ylabel="Return level", xscale=log10)
+        ax = Axis(lout[1,1]; thmax..., xlabel="Return period", ylabel="Return level", xscale=log10, title=figlabel)
 
-        scatter!(ax, dtofds(tailstats_ms_unweighted.retpers), tailstats_ms_unweighted.ccdfcond.levels; color=:red, label="MS")
+        scatterlines!(ax, dtofds.(tailstats_ms_anconly.retpers), tailstats_ms_anconly.ccdfcond.levels; color=:dodgerblue, label=@sprintf("Ancestors\n%.1E",dtofds(cost_anconly)),markersize=1)
+        scatterlines!(ax, dtofds.(tailstats_ms.retpers), tailstats_ms.ccdfcond.levels; color=:red, label=@sprintf("MS\n%.1E",dtofds(cost_ms)),markersize=1)
+        scatterlines!(ax, dtofds.(tailstats_ms_unweighted.retpers), tailstats_ms_unweighted.ccdfcond.levels; color=:purple, label="MS\nunweighted",markersize=1)
         if !isnothing(tailstats_ref)
-            scatter!(ax, dtofds(tailstats_ref.retpers), tailstats_ms.ccdfcond.levels; color=:black, label="DS", linestyle=(:dash,:dense))
+            scatterlines!(ax, dtofds.(tailstats_ref.retpers), tailstats_ref.ccdfcond.levels; color=:black, label="DS", linestyle=(:dash,:dense), markersize=1)
         end
-        leg = Legend(lout[1,2], ax)
-        colsize!(lout, 1, Relative(5/6))
+        hlines!(ax, scrd.scorelevels; color=:grey79)
+        leg = Legend(lout[1,2], ax; theme_legend()...)
+        colsize!(lout, 1, Relative(3/4))
         save(figfile,fig)
     end
 end

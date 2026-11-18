@@ -176,7 +176,9 @@ function compute_plot_tailstats(
         qoitailstats = Vector{NamedTuple}()
         rng = Random.MersenneTwister(2958)
         for blocksize = blocksizes
-            tasts = estimate_tailstats_evt(qoisnaps, blocksize)
+            threshold_cquantile = -NFr(expm1(-9/blocksize))
+            @show threshold_cquantile
+            tasts = estimate_tailstats_evt(qoisnaps, blocksize, threshold_cquantile)
             push!(qoitailstats, (; blocksize, tasts...))
         end
         jldopen(tailstatsfile,"w") do f; f["qoitailstats"] = qoitailstats; end
@@ -208,6 +210,7 @@ function compute_plot_tailstats(
                 label_pref = @sprintf("%.1E", dtofds.(round.(Int64,tast_evt[ibl].retpers[1])))
                 lines!(ax, dtofds.(round.(Int64,tast_evt[ibl].retpers[idx_evt])), tast_evt[ibl].ccdfcond.levels[idx_evt]; color=ibl, colargs..., label=@sprintf("%s, %s",label_pref, slug(evtpar[ibl])))
                 hlines!(ax, tast_evt[ibl].ccdfcond.levels[1]; colargs...)
+                @infiltrate any(<(tast_evt[ibl].ccdfcond.levels[1]), tast_evt[ibl].ccdfcond.levels[idx_evt])
             end
         end
         thmleg = theme_legend()

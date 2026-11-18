@@ -10,10 +10,10 @@ Base.@kwdef struct GPDParams{NFr<:Real}
 end 
 
 function slug(gpdpar::GPDParams{NFr}) where NFr<:Real
-    return @sprintf("(%.0E,%.0E,%.0E)", gpdpar.threshold, gpdpar.scale, gpdpar.shape)
+    return @sprintf("(%.1E,%.1E,%.1E)", gpdpar.threshold, gpdpar.scale, gpdpar.shape)
 end
 function slug(gevpar::GEVParams{NFr}) where NFr<:Real
-    return @sprintf("(%.0E,%.0E,%.0E)", gevpar.location, gevpar.scale, gevpar.shape)
+    return @sprintf("(%.1E,%.1E,%.1E)", gevpar.location, gevpar.scale, gevpar.shape)
 end
 
 struct CCDF{NFr<:Real}
@@ -35,17 +35,18 @@ function CCDF_empirical(
     order = sortperm(xs)
     xso = xs[order]
     xsou = unique(xs[order])
-    Nsou = length(xsou)
-    if isnothing(xlo); xlo = xsou[1]-5*eps(NFr); end
-    if isnothing(xhi); xhi = xsou[Nsou]+5*eps(NFr); end
     if isnothing(levels)
+        if isnothing(xlo); xlo = xsou[1]-5*eps(NFr); end
+        if isnothing(xhi); xhi = xsou[end]+5*eps(NFr); end
+        xsou = filter(x->xlo<x<xhi, xsou)
+        Nsou = length(xsou)
         if isnothing(Nbin)
             levels = vcat(xlo, (xsou[1:max(1,Nsou-1)].+xsou[min(Nsou,2):Nsou])./2, xhi)
         else
             # divide the xs as evenly as possible among bins 
             @infiltrate Nbin==2
             mid_levels = xsou[unique(round.(Int64, range(1, Nsou; length=Nbin-1)))]
-            levels = unique(vcat(xlo, clamp.(mid_levels, xso[1], xso[end]), xhi))
+            levels = unique(vcat(xlo, mid_levels, xhi))
         end
     end
     Nlev = length(levels)
@@ -122,16 +123,42 @@ function CCDF_empirical_fixedlevels(xs::AbstractVector{NFr}, levels::Vector{NFr}
 end
 
 
-function CCDF_empirical_fixedweights(xs::AbstractVector{NFr}, weights::AbstractVector{NFr}) where NFr<:Real
-    @assert maximum(ws) > minimum(ws) >= 0
+function CCDF_empirical_fixedweights(xs::AbstractVector{NFr}, ws::AbstractVector{NFr}; xlo::Ornt{NFr}=nothing, xhi::Ornt{NFr}=nothing, levels::Ornt{Vector{NFr}}=nothing, Nbin::Ornt{Int64}=nothing) where NFr<:Real
+    @assert minimum(ws) > 0
     N = length(xs)
     order = sortperm(xs)
     rank = sortperm(order)
-    return_levels = xs[order]
+
+    xso = xs[order]
+    xsou = unique(xs[order])
+    if isnothing(levels)
+        if isnothing(xlo); xlo = xsou[1]-5*eps(NFr); end
+        if isnothing(xhi); xhi = xsou[end]+5*eps(NFr); end
+        xsou = filter(x->xlo<x<xhi, xsou)
+        Nsou = length(xsou)
+        if isnothing(Nbin)
+            levels = vcat(xlo, (xsou[1:max(1,Nsou-1)].+xsou[min(Nsou,2):Nsou])./2, xhi)
+        else
+            # divide the xs as evenly as possible among bins 
+            @infiltrate Nbin==2
+            mid_levels = xsou[unique(round.(Int64, range(1, Nsou; length=Nbin-1)))]
+            levels = unique(vcat(xlo, mid_levels, xhi))
+        end
+    end
+    Nlev = length(levels)
+    excprobs = zeros(NFr, Nlev)
     weight_leq = cumsum(ws[order])
-    weight_geq = 1 .- weight_leq./weight_leq[end]
-    excprobs = vcat((weight_geq[1:end-1].+weight_geq[2:end])./2, weight_geq[end]/2)
-    return CCDF(return_levels,excprobs)
+    weight_gt = 1 .- weight_leq./weight_leq[end]
+    Nxgt = N
+    for ilev = 1:Nlev
+        Nxgt = sum(>(levels[ilev]), xso)
+        excprobs[ilev] = Nxgt>0 ? weight_gt[N-Nxgt+1] : 0 #Nxgt/N
+    end
+    @infiltrate !all(<=(0), diff(excprobs))
+    @infiltrate eltype(levels)!==NFr
+
+
+    return CCDF(levels,excprobs)
 end
 
 function CCDF_empirical(xs::AbstractVector{NFr}, Nbin::Int64) where NFr<:Real
@@ -156,19 +183,22 @@ function find_peaks_over_threshold(xs::Vector{NFr}, u::NFr, mingap::Int64) where
     ivends = Int64[] # ends of valleys
 
     N = length(xs)
+    Npeak = 0
     
     ivbeg = 0
     ivend = 0
-    while ivend < N
-        ivbeg = ivend + something(findfirst(<=(u), @view(xs[ivend+1:N])), N-ivend)
-        ivend = ivbeg + something(findfirst(>(u), @view(xs[ivbeg+1:N])), N-ivbeg)
-        if ivbeg + mingap <= ivend <= N
+    while Npeak < 1000 && ivend < N-mingap-1
+        ivbeg = (ivend+mingap) + something(findfirst(>(u), @view(xs[ivend+mingap:N])), N-(ivend+mingap))
+        ivend = ivbeg + something(findfirst(<=(u), @view(xs[ivend+1:N])), N-ivbeg)
+        if ivend > ivbeg && xs[ivbeg]>u
             push!(ivbegs, ivbeg)
             push!(ivends, ivend)
+            Npeak += 1
         end
     end
 
     Npeak = length(ivbegs)-1
+    println("Npeak = $(Npeak)")
 
     xspeak = zeros(NFr, Npeak)
     itspeak = zeros(Int64, Npeak)
@@ -189,7 +219,7 @@ function TailStatistics(baseline_return_period::NFr, time_horizon::NFr, ccdfcond
     retpers = fill(NFr(NaN), length(ccdfcond_per_time_horizon.levels))
     retpers[1] = baseline_return_period
     idx = 1 .+ findall(ccdfcond_per_time_horizon.excprobs[2:end] .> 0)
-    retpers[idx] .= -baseline_return_period ./ log1p.(-(-expm1(-time_horizon/baseline_return_period)*ccdfcond_per_time_horizon.excprobs[idx]))
+    retpers[idx] .= baseline_return_period ./ ccdfcond_per_time_horizon.excprobs[idx]
     return TailStatistics(ccdfcond_per_time_horizon, retpers)
 end
 function TailStatistics(gevpar::GEVParams, blocksize::Int64, levels::Vector{NFr}) where NFr<:Real
@@ -222,7 +252,7 @@ function TailStatistics(gpdpar::GPDParams, threshold_return_period::NFr, levels:
 end
     
 
-function estimate_tailstats_evt(qoisnaps::Vector{NFr}, blocksize::Int64; Nboot=100) where NFr<:Real
+function estimate_tailstats_evt(qoisnaps::Vector{NFr}, blocksize::Int64, threshold_cquantile::NFr; Nboot=100) where NFr<:Real
 
     ccdf_all_emp = CCDF_empirical(filter(>(-Inf), qoisnaps); Nbin=min(257,length(qoisnaps))) # Nbin=60)
     tast_all_emp = TailStatistics(NFr(1), NFr(1), ccdf_all_emp)
@@ -238,13 +268,21 @@ function estimate_tailstats_evt(qoisnaps::Vector{NFr}, blocksize::Int64; Nboot=1
     tast_bmx_gev = TailStatistics(gevpar, blocksize, ccdf_bmx_emp.levels)
 
     # GPD analysis
-    threshold = NFr(median(block_maxima)) 
+    threshold = quantile(qoisnaps, 1-threshold_cquantile)
     qoispeak,itspeak = Resemble.find_peaks_over_threshold(qoisnaps,threshold,div(blocksize,2))
+    @show threshold,length(itspeak)
     @infiltrate length(itspeak)<=5
     threshold_return_period = mean(diff(itspeak))
     ccdf_pot_emp = CCDF_empirical(qoispeak; xlo=threshold, Nbin=min(257, length(qoispeak)))
+    @infiltrate any(<=(0), diff(ccdf_pot_emp.levels))
     tast_pot_emp = TailStatistics(NFr(threshold_return_period), NFr(threshold_return_period), ccdf_pot_emp)
-    gpmodel = Ext.gpfitpwm(qoispeak .- threshold)
+    @infiltrate any(<=(threshold), qoispeak)
+    gpmodel = try
+        Ext.gpfit(qoispeak .- threshold)
+    catch err
+        Ext.gpfitpwm(qoispeak .- threshold)
+    end
+
     @infiltrate !all(isfinite.(gpmodel.θ̂))
     try
         @show Ext.shape(gpmodel)[]
