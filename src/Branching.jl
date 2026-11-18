@@ -66,6 +66,10 @@ function get_membs_by_whorl(parentmemb::Int64, split_sime::Int64, ense::Ensemble
     return membs
 end
 
+function get_membqois(memb::Int64, scrd::BranchingScorecard{NFr}) where NFr<:Real
+    return (; (qoiname=>scrd.qois[qoiname][memb] for qoiname=keys(scrd.qois))...)
+end
+
 function initialize_ensemble(scrd_init::BranchingScorecard{NFr}, fdic_root::AbstractMemberFDIC, alpm::BranchingParams{NFr}, phpm::AbstractPhysicsParams{NFr}) where NFr<:Real
     # fdic_root must have an initial time at least Nsnap_asts[end] before the event. 
     @assert get_sime_init(fdic_root) == scrd_init.sime_root

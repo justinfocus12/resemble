@@ -124,7 +124,7 @@ end
 
 
 function CCDF_empirical_fixedweights(xs::AbstractVector{NFr}, ws::AbstractVector{NFr}; xlo::Ornt{NFr}=nothing, xhi::Ornt{NFr}=nothing, levels::Ornt{Vector{NFr}}=nothing, Nbin::Ornt{Int64}=nothing) where NFr<:Real
-    @assert minimum(ws) > 0
+    @assert (minimum(ws) >= 0) && (maximum(ws) > 0)
     N = length(xs)
     order = sortperm(xs)
     rank = sortperm(order)
