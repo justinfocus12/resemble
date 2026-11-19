@@ -178,7 +178,7 @@ function return_period_from_exceedance_probability(exc_prob::Real, time_horizon:
     return -time_horizon / log(1 - exc_prob)
 end
 
-function find_peaks_over_threshold(xs::Vector{NFr}, u::NFr, mingap::Int64) where NFr<:Real
+function find_peaks_over_threshold(xs::AbstractVector{NFr}, u::NFr, mingap::Int64) where NFr<:Real
     ivbegs = Int64[] # start of valleys
     ivends = Int64[] # ends of valleys
 

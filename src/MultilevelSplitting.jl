@@ -1,11 +1,14 @@
 # A collection of Boostings, with a to-be-implemented rule of which tree and which leaf to split next (note that splitting a leaf spawns a new tree) 
 # - should be flexible enough to allow Bayesian optimization
+struct FixedThreshold{NFr<:Real} <: AbstractNextSplitRule 
+    threshold::NFr
+end
 struct UniformFluxesUnweighted <: AbstractNextSplitRule end
-struct CycleThroughLevels <: AbstractNextSplitRule end 
+struct CycleThroughLevels{NFr<:Real} <: AbstractNextSplitRule 
+    splitfrac::NFr
+end
 abstract type AbstractSubsetTest end 
 #
-function get_branphpm(phpm::AbstractPhysicsParams) end 
-
 Base.@kwdef struct MultilevelSplittingParams{NFr<:Real} <: AbstractAlgoParams
     branalpm::BranchingParams{NFr}
 end
@@ -62,7 +65,7 @@ function initialize_ensemble(
                                             ), 
                      1:Nbran
                     )
-    membscore_peaks = map(maximum, membscores)
+    membscore_peaks = map(s->maximum(filter(!isnan,s)), membscores)
     membweights = ones(NFr, Nbran)
     if isnothing(scorelevels_overbase)
         scoremin,scoremax = extrema(membscore_peaks)
@@ -110,59 +113,41 @@ end
 function get_sime_upcross(threshold::NFr, memb::Int64, scrd::MultilevelSplittingScorecard{NFr}, ense::Ensemble) where NFr<:Real
     score = scrd.membscores[memb]
     simes = membsimes(memb, ense)
-    return simes[findfirst(>(threshold), score)]
+    return simes[findfirst(s->(!isnan(s)&&(s>threshold)), score)]
 end
 
-function set_next_split(subsettestAbstractSubsetTest, ense::Ensemble, scrd::MultilevelSplittingScorecard{NFr}, alpm::MultilevelSplittingParams{NFr}, phpm::AbstractPhysicsParams{NFr}) where NFr<:Real
-    # test for belonging in the subset
-    # mark all potential parents as valid candidates 
-    # TODO turn into a generalized tilting function 
-    # TODO pair this function with a reweighting function 
-    candidate_parents = findall(substtest, scrd, phpm)
-    cumsum_weights = cumsum(scrd.membweights[candidate_parents])
-    weightsum_old = cumsum_weights[end]
-    U = rand(scrd.rng, NFr)*weightsum_old
-    parentmemb = candidate_parents[searchsortedfirst(cumsum_weights, U)]
-    sime_split = get_sime_upcross(threshold, parentmemb, scrd, ense)
-    new_weights = vcat(scrd.membweights, scrd.membweights[parentmemb])
-    membs_to_downweight = vcat(candidate_parents,size(ense)+1)
-    weightsum_new = sum(new_weights[membs_to_downweight])
-    new_weights[membs_to_downweight] .*= (weightsum_old / weightsum_new)
-end
-
-
-function set_next_split(rule::UniformFluxesUnweighted, ense::Ensemble, scrd::MultilevelSplittingScorecard{NFr}, alpm::MultilevelSplittingParams{NFr}, phpm::AbstractPhysicsParams{NFr}) where NFr<:Real
-    fluxes_unweighted = sum(scrd.membscore_peaks .> scrd.scorelevels'; dims=1)[1,:]
-    ilev_target = argmin(diff(fluxes_unweighted)) + 1
-    ilev_base = ilev_target - 1
-    threshold = scrd.scorelevels[ilev_base]
-    candidate_parents = findall(>(threshold), scrd.membscore_peaks)
+function set_next_split(rule::FixedThreshold{NFr}, ense::Ensemble, scrd::MultilevelSplittingScorecard{NFr}, alpm::MultilevelSplittingParams{NFr}, phpm::AbstractPhysicsParams{NFr}) where NFr<:Real
+    acceptance_test(membqois, alpm, phpm) = (maximum(filter(!isnan,compute_membscore(membqois, alpm, phpm))) > rule.threshold)
+    candidate_parents = findall(>(rule.threshold), scrd.membscore_peaks)
     cumsum_weights = cumsum(scrd.membweights[candidate_parents])
     U = rand(scrd.rng, NFr)*cumsum_weights[end]
     parentmemb = candidate_parents[searchsortedfirst(cumsum_weights, U)]
-    sime_split = get_sime_upcross(threshold, parentmemb, scrd, ense)
-    weightsum_old = cumsum_weights[end]
-    new_weights = vcat(scrd.membweights, scrd.membweights[parentmemb])
-    membs_to_downweight = vcat(candidate_parents,size(ense)+1)
-    weightsum_new = sum(new_weights[membs_to_downweight])
-    new_weights[membs_to_downweight] .*= (weightsum_old / weightsum_new)
-    return (; parentmemb,sime_split,new_weights)
-end
-function set_next_split(rule::CycleThroughLevels, ense::Ensemble, scrd::MultilevelSplittingScorecard{NFr}, alpm::MultilevelSplittingParams{NFr}, phpm::AbstractPhysicsParams{NFr}) where NFr<:Real
-    ilev_base = 1 + mod(size(ense)-length(scrd.branscrds), findlast(<(maximum(scrd.membscore_peaks)), scrd.scorelevels))
-    threshold = scrd.scorelevels[ilev_base]
-    acceptance_test(membqois, alpm, phpm) = (maximum(compute_membscore(membqois, alpm, phpm)) > threshold)
-    candidate_parents = findall(>(threshold), scrd.membscore_peaks)
-    cumsum_weights = cumsum(scrd.membweights[candidate_parents])
-    U = rand(scrd.rng, NFr)*cumsum_weights[end]
-    parentmemb = candidate_parents[searchsortedfirst(cumsum_weights, U)]
-    sime_split = max(get_sime_init(ense.memblist[parentmemb].fdic), get_sime_upcross(threshold, parentmemb, scrd, ense) - phpm.ast)
+    println("Threshold = $(rule.threshold), parent's branch = $(scrd.bran_by_memb[parentmemb])")
+    sime_split = max(get_sime_init(ense.memblist[parentmemb].fdic), get_sime_upcross(rule.threshold, parentmemb, scrd, ense) - phpm.ast)
     weightsum_old = cumsum_weights[end]
     new_weights = vcat(scrd.membweights, scrd.membweights[parentmemb])
     membs_to_downweight = vcat(candidate_parents,size(ense)+1)
     weightsum_new = sum(new_weights[membs_to_downweight])
     new_weights[membs_to_downweight] .*= (weightsum_old / weightsum_new)
     return (; parentmemb,sime_split,new_weights,acceptance_test)
+end
+
+function set_next_split(rule::UniformFluxesUnweighted, ense::Ensemble, scrd::MultilevelSplittingScorecard{NFr}, alpm::MultilevelSplittingParams{NFr}, phpm::AbstractPhysicsParams{NFr}) where NFr<:Real
+    fluxes_unweighted = sum(scrd.membscore_peaks .> scrd.scorelevels'; dims=1)[1,:]
+    ilev_target = something(findfirst(==(0), fluxes_unweighted), argmin(diff(fluxes_unweighted)) + 1)
+    ilev_base = ilev_target - 1
+    threshold = scrd.scorelevels[ilev_base]
+    return set_next_split(FixedThreshold(threshold), ense, scrd, alpm, phpm)
+end
+function set_next_split(rule::CycleThroughLevels{NFr}, ense::Ensemble, scrd::MultilevelSplittingScorecard{NFr}, alpm::MultilevelSplittingParams{NFr}, phpm::AbstractPhysicsParams{NFr}) where NFr<:Real
+    Nanc = length(scrd.branscrds)
+    Nsplit = clamp(round(Int64, rule.splitfrac*Nanc), 1, Nanc-1)
+    Ndesc = size(ense)-Nanc
+    levmax = findlast(<(maximum(scrd.membscore_peaks)), scrd.scorelevels)
+    Ngen = div(Ndesc,Nsplit)
+    ilev_base = 1 + mod(Ngen, levmax)
+    threshold = scrd.scorelevels[ilev_base]
+    return set_next_split(FixedThreshold(threshold), ense, scrd, alpm, phpm)
 end
 
 
@@ -190,15 +175,17 @@ function evolve_algo_state!(ense::Ensemble, scrd::MultilevelSplittingScorecard{N
                                              alpm, phpm
                                             )
          ) #branrank, scrd.branscrds[home_bran], branense, alpm, phpm))
-    push!(scrd.membscore_peaks, maximum(scrd.membscores[end]))
+    push!(scrd.membscore_peaks, maximum(filter(!isnan, scrd.membscores[end])))
 
     childmemb = size(ense)
-    if acceptance_test(get_membqois(childmemb, scrd), alpm, phpm)
+    accept = acceptance_test(get_membqois(childmemb, scrd), alpm, phpm)
+    if accept
         scrd.membweights .= new_weights[1:end-1]
         push!(scrd.membweights, new_weights[end])
     else
         push!(scrd.membweights, 0)
     end
+    println("Accepted? $(accept). ")
 end
 
 # --------------- analysis -------------
