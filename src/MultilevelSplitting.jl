@@ -11,9 +11,10 @@ abstract type AbstractSubsetTest end
 #
 Base.@kwdef struct MultilevelSplittingParams{NFr<:Real} <: AbstractAlgoParams
     branalpm::BranchingParams{NFr}
+    Nbran::Int64 # 
 end
 function slug(alpm::MultilevelSplittingParams{NFr}) where NFr<:Real
-    return "Multilevel"*slug(alpm.branalpm)
+    return "MultilevelSplitting_nbr$(alpm.Nbran)"
 end
 
 function compute_membscore(qois::NamedTuple{qoinames,NTuple{Nqoi,Array{NFr}}}, alpm::MultilevelSplittingParams{NFr}, phpm::AbstractPhysicsParams{NFr}) where {NFr<:Real,qoinames,Nqoi} end # Important that this ONLY be a function of qois 
@@ -199,6 +200,42 @@ function get_target_qoisnaps(ense::Ensemble, scrd::MultilevelSplittingScorecard{
     end
     return qois_at_target
 end
+
+function plot_aggregate_tailstats(
+        ;
+        statsfiles::Vector{String}, 
+        qoilabel::String, 
+        figlabel::String, 
+        figfile::String, 
+        tailstats_ref=nothing, 
+        replot::Bool=true, 
+        dtofds::Function=identity,
+    ) 
+    get_tast(irun) = jldopen(statsfiles[irun],"r") do f
+        (; (kw=>f[string(kw)] for kw=[:tailstats_ms_anconly,:tailstats_ms_unweighted,:tailstats_ms,:cost_anconly,:cost_ms])...)
+    end
+    Nrun = length(statsfiles)
+    zz = Resemble.unzipnt(map(get_tast, 1:Nrun))
+    (;tailstats_ms_anconly,tailstats_ms_unweighted,tailstats_ms,cost_anconly,cost_ms,) = Resemble.unzipnt(map(get_tast, 1:Nrun))
+
+    fig = Figure(size=(550,300))
+    lout = fig[1,1] = GridLayout()
+    thmax = theme_ax()
+    ax = Axis(lout[1,1]; thmax..., xlabel="Return period", ylabel="Return level", xscale=log10, title=figlabel)
+    for irun = 1:Nrun
+        scatterlines!(ax, dtofds.(tailstats_ms_anconly[irun].retpers), tailstats_ms_anconly[irun].ccdfcond.levels; color=:dodgerblue, label=@sprintf("Ancestors\n%.1E",dtofds(cost_anconly[irun])),markersize=1)
+        scatterlines!(ax, dtofds.(tailstats_ms[irun].retpers), tailstats_ms[irun].ccdfcond.levels; color=:red, label=@sprintf("MS\n%.1E",dtofds(cost_ms[irun])),markersize=1)
+        scatterlines!(ax, dtofds.(tailstats_ms_unweighted[irun].retpers), tailstats_ms_unweighted[irun].ccdfcond.levels; color=:purple, label="MS\nunweighted",markersize=1)
+    end
+    # TODO aggregate into a super-ensemble 
+    if !isnothing(tailstats_ref)
+        scatterlines!(ax, dtofds.(tailstats_ref.retpers), tailstats_ref.ccdfcond.levels; color=:black, label="DS", linestyle=(:dash,:dense), markersize=1)
+    end
+    #leg = Legend(lout[1,2], ax; theme_legend()...)
+    colsize!(lout, 1, Relative(3/4))
+    save(figfile,fig)
+end
+
 
 function compute_plot_tailstats(
         ense::Ensemble, scrd::MultilevelSplittingScorecard{NFr}, alpm::MultilevelSplittingParams{NFr}, 
