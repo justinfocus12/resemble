@@ -270,8 +270,11 @@ end
 
 function plot_qoi_spaghetti!(
         ax::Axis,
-        ense::Ensemble, scrd::MultilevelSplittingScorecard{NFr}, alpm::MultilevelSplittingParams{NFr}, qoiname::Symbol
+        ense::Ensemble, 
+        scrd::MultilevelSplittingScorecard{NFr}, 
+        alpm::MultilevelSplittingParams{NFr}, 
         ;
+        qoispec::Union{Symbol,Function},
         bran::Int64,
         tofs::Function, # time as a function of sime 
         dtofds::Function, # time as a function of sime 
@@ -279,6 +282,6 @@ function plot_qoi_spaghetti!(
     membs = findall(==(bran),scrd.bran_by_memb)
     branense,vmap = get_subensemble(ense,membs)
     branscrd = scrd.branscrds[bran]
-    plot_qoi_spaghetti!(ax, branense, branscrd, alpm.branalpm, qoiname,; tofs, dtofds)
+    plot_qoi_spaghetti!(ax, branense, branscrd, alpm.branalpm; qoispec, tofs, dtofds)
 end
 
