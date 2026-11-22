@@ -172,7 +172,7 @@ function plot_qoi_spaghetti!(
     ) where NFr<:Real
     Nmemb = size(ense)
     tsnapss = collect(map(memb->tofs.(load_sime(memb, ense)), 1:Nmemb))
-    for memb = 1:size(ense)
+    for memb = vcat(2:size(ense), 1)
         it1 = scrd.simes_split[memb] - get_sime_init(ense.memblist[memb].fdic) + 1
         linargs = memb==1 ? (; color=:black, linestyle=(:dash,:dense)) : (; color=ceil(Int,log2(memb)), colormap=:rainbow, colorrange=(0,ceil(log2(Nmemb))))
                   

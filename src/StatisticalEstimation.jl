@@ -61,6 +61,57 @@ function CCDF_empirical(
     return CCDF(levels,excprobs)
 end
 
+function interp_ccdf(ccdf::CCDF{NFr}, target_levels::Vector{NFr}) where NFr<:Real
+    us = ccdf.levels
+    Nu = length(us)
+    vs = target_levels
+    Nv = length(vs)
+    ps = ccdf.excprobs
+    qs = zeros(NFr, Nv)
+    ivstart = something(findfirst(>=(us[1]), vs), Nv)
+    if ivstart > 1
+        qs[1:ivstart-1] .= (1 + ps[1])/2
+    end
+    ivend = something(findlast(<(us[end]), vs), 1)
+    for iv = ivstart:ivend
+        iulo = findlast(<=(vs[iv]), us)
+        iuhi = iulo + 1
+        distlo = vs[iv] - us[iulo]
+        disthi = us[iuhi] - vs[iv]
+        qs[iv] = (disthi * ps[iulo] + distlo * ps[iuhi])/(distlo + disthi)
+    end
+    if ivend <= Nv
+        qs[ivend:Nv] .= ps[end]/2
+    end
+    return CCDF(vs,qs)
+end
+
+
+
+
+function combine_ccdfs(ccdf1::CCDF{NFr}, ccdf2::CCDF{NFr}; weight1=1.0, weight2=1.0, normalize=true) where NFr<:Real
+    levels1,levels2 = getfield.((ccdf1,ccdf2), :levels)
+    probs1,probs2 = getfield.((ccdf1,ccdf2), :excprobs)
+    N1lo = sum(<(levels2[1]), levels1)
+    N1hi = sum(>(levels2[end]), levels1)
+    N1mid = length(levels1) - N1lo - N1hi
+    N2lo = sum(<(levels1[1]), levels2)
+    N2hi = sum(>(levels1[end]), levels2) 
+    N2mid = length(levels2) - N2lo - N2hi
+    Nlev = N1lo + N1hi + N2lo + N2hi + min(N1mid,N2mid)
+
+    levelmin = min(levels1[1],levels2[1])
+    levelmax = max(ccdf1.levels[end], ccdf2.levels[end])
+    levels = NFr.(collect(range(levelmin, levelmax; length=Nlev)))
+    ccdf1_interp = interp_ccdf(ccdf1,levels)
+    ccdf2_interp = interp_ccdf(ccdf2,levels)
+    ccdf_combined = CCDF(
+                         levels, 
+                         NFr.(weight1.*ccdf1_interp.excprobs .+ weight2.*ccdf2_interp.excprobs) ./ NFr(normalize ? weight1+weight2 : 1)
+                        )
+    return ccdf_combined
+end
+
 function CCDF_with_errbars_grouped(xss::Vector{Vector{NFr}}) where NFr<:Real
     Ngroups = length(xss)
     ccdf_agg = CCDF_empirical(reduce(vcat, xss))
