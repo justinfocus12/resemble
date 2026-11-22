@@ -35,7 +35,6 @@ Base.@kwdef struct MultilevelSplittingScorecard{NFr<:Real} <: AbstractScorecard{
     membscores::Vector{Vector{NFr}} = [] #
     membscore_peaks::Vector{NFr} = []
     membweights::Vector{NFr} = []
-    # info for deciding where to split next 
 end
 function get_membqois(memb::Int64, scrd::MultilevelSplittingScorecard{NFr}) where NFr<:Real
     branrank = scrd.branrank_by_memb[memb]
@@ -227,10 +226,10 @@ function plot_aggregate_tailstats(
     for irun = 1:Nrun
         labelargs_anconly = irun==1 ? (; label=@sprintf("Ancestors\n%.1E",dtofds(mean(cost_anconly)))) : (;)
         labelargs_ms = irun==1 ? (; label=@sprintf("MS\n%.1E",dtofds(mean(cost_ms)))) : (;)
-        labelargs_ms_unweightd = irun==1 ? (; label="MS\nunweighted") : (;)
+        labelargs_ms_unweighted = irun==1 ? (; label="MS\nunweighted") : (;)
         scatterlines!(ax, dtofds.(tailstats_ms_anconly[irun].retpers), tailstats_ms_anconly[irun].ccdfcond.levels; color=:dodgerblue, labelargs_anconly...,markersize=1)
         scatterlines!(ax, dtofds.(tailstats_ms[irun].retpers), tailstats_ms[irun].ccdfcond.levels; color=:red, labelargs_ms..., markersize=1)
-        scatterlines!(ax, dtofds.(tailstats_ms_unweighted[irun].retpers), tailstats_ms_unweighted[irun].ccdfcond.levels; color=:purple, labelargs_unweighted..., markersize=1)
+        scatterlines!(ax, dtofds.(tailstats_ms_unweighted[irun].retpers), tailstats_ms_unweighted[irun].ccdfcond.levels; color=:purple, labelargs_ms_unweighted..., markersize=1)
     end
     # TODO aggregate into a super-ensemble 
     ccdf_combined = reduce((ccdf1,ccdf2)->combine_ccdfs(ccdf1,ccdf2; normalize=false), getfield.(tailstats_ms, :ccdfcond))
@@ -238,8 +237,8 @@ function plot_aggregate_tailstats(
     returnperiod_base = minimum(tast->tast.retpers[1], tailstats_ms)
     tailstats_combined = TailStatistics(returnperiod_base, returnperiod_base, ccdf_combined)
     if !isnothing(tailstats_ref)
-        scatterlines!(ax, dtofds.(tailstats_ref.retpers), tailstats_ref.ccdfcond.levels; color=:black, label="DS\nDSCOST", linestyle=(:dash,:dense), markersize=1)
-        scatterlines!(ax, dtofds.(tailstats_combined.retpers), tailstats_combined.ccdfcond.levels; color=:orange, label=@sprintf("Mean\n%.1E", dtofds(sum(cost_ms))), linestyle=(:dash,:dense), markersize=1)
+        scatterlines!(ax, dtofds.(tailstats_ref.retpers), tailstats_ref.ccdfcond.levels; color=:black, label=@sprintf("DS\n%.1E",dtofds(maximum(filter(isfinite, tailstats_ref.retpers)))), linestyle=(:dash,:dense), markersize=1)
+        scatterlines!(ax, dtofds.(tailstats_combined.retpers), tailstats_combined.ccdfcond.levels; color=:orange, label=@sprintf("%d×MS mean\n%.1E", Nrun, dtofds(sum(cost_ms))), linestyle=(:dash,:dense), markersize=1)
     end
     leg = Legend(lout[1,2], ax; theme_legend()...)
     colsize!(lout, 1, Relative(3/4))
