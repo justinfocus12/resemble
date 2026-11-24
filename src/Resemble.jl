@@ -5,7 +5,7 @@ using Infiltrator: @infiltrate
 using UnPack: @unpack
 using Statistics: quantile, median, mean
 using JLD2: jldopen
-using DataStructures: as DaSt
+import DataStructures as DaSt
 import Graphs
 import Random
 import QuasiMonteCarlo

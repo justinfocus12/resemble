@@ -168,7 +168,6 @@ function extend_ensemble!(ense::Ensemble, scrd::MultilevelSplittingScorecard{NFr
 end
 
 function evolve_algo_state!(ense::Ensemble, scrd::MultilevelSplittingScorecard{NFr}, fdic::AbstractMemberFDIC, alpm::MultilevelSplittingParams{NFr}, phpm::AbstractPhysicsParams{NFr}, new_weights::Vector{NFr}, acceptance_test::Function; parentmemb::Int64) where NFr<:Real
-    # ---------- the main computation happens here ---------
     home_bran = scrd.bran_by_memb[parentmemb]
     branense, = get_subensemble(ense, scrd.membs_by_bran[home_bran])
     evolve_algo_state!(branense, scrd.branscrds[home_bran], fdic, alpm.branalpm, phpm.branphpm; parentmemb=scrd.branrank_by_memb[parentmemb])

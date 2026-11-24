@@ -3,20 +3,19 @@ function get_sime_split(::AbstractMemberFDIC) end # time of FIRST split relative
 
 abstract type AbstractNextSplitRule end
 struct UniformWhorls <: AbstractNextSplitRule end
-struct RandomSplit<: AbstractNextSplitRule end
+struct RandomSplitSameDuration <: AbstractNextSplitRule end
 struct BinaryTree <: AbstractNextSplitRule end
 struct LargestIntegral <: AbstractNextSplitRule end
 
 Base.@kwdef struct BranchingParams{NFr<:Real} <: AbstractAlgoParams
     # ----------- meant to be constant ----------
     nextsplitrule::AbstractNextSplitRule
-    horizon::Int64 # Longest possible advance split time  (measured in snaps), which might determine when to seed restarts 
     qoinames::NTuple{Nqoi,Symbol} where Nqoi
     # TODO expose more of the AST-choosing logic by including ASTRule as a field 
 end
 
 function slug(alpm::BranchingParams)
-    s = @sprintf("Branching_nsr%s_hrz%d", nameof(typeof(alpm.nextsplitrule)), alpm.horizon)
+    s = @sprintf("Branching_nsr%s", nameof(typeof(alpm.nextsplitrule)))
     return s
 end
 
@@ -38,6 +37,7 @@ function build_fdic(
         phpm::AbstractPhysicsParams{NFr},
         parentmemb::Int64,
         sime_split::Int64,
+        sime_term::Int64,
         global_address::Int64,
         fdic_parent::AbstractMemberFDIC,
     ) where NFr<:Real
@@ -73,7 +73,6 @@ end
 function initialize_ensemble(scrd_init::BranchingScorecard{NFr}, fdic_root::AbstractMemberFDIC, alpm::BranchingParams{NFr}, phpm::AbstractPhysicsParams{NFr}) where NFr<:Real
     # fdic_root must have an initial time at least Nsnap_asts[end] before the event. 
     @assert get_sime_init(fdic_root) == scrd_init.sime_root
-    @assert get_duration(fdic_root) == alpm.horizon
     ense = Ensemble()
     scrd = deepcopy(scrd_init) 
     evolve_algo_state!(ense, scrd, fdic_root, alpm, phpm; parentmemb=nothing) 
@@ -83,9 +82,9 @@ end
 function extend_ensemble!(ense::Ensemble, scrd::BranchingScorecard{NFr}, alpm::BranchingParams{NFr}, phpm::AbstractPhysicsParams{NFr}) where NFr<:Real
     # Allow the application code to either replicate part of trunk, or start afresh
     @assert size(ense)>0
-    parentmemb,sime_split = set_next_split(alpm.nextsplitrule, ense, scrd, alpm, phpm)
+    parentmemb,sime_split,sime_term= set_next_split(alpm.nextsplitrule, ense, scrd, alpm, phpm)
     global_address = size(ense) + 1
-    fdic = build_fdic(ense, scrd, alpm, phpm, parentmemb, sime_split, global_address, ense.memblist[parentmemb].fdic)
+    fdic = build_fdic(ense, scrd, alpm, phpm, parentmemb, sime_split, sime_term, global_address, ense.memblist[parentmemb].fdic)
     evolve_algo_state!(ense, scrd, fdic, alpm, phpm; parentmemb)
 end
 
@@ -106,29 +105,30 @@ end
 
 # -------- Common ways the next AST might be chosen --------
 # TODO make multiple dispatches of a single function, set_next_whorl, and dispatch on a "rule" type where UniformCapaticity will be one subtype 
-function set_next_split(rule::RandomSplit, ense::Ensemble, scrd::BranchingScorecard{NFr}, alpm::BranchingParams{NFr}, phpm::AbstractPhysicsParams{NFr}) where NFr<:Real
+function set_next_split(rule::RandomSplitSameDuration, ense::Ensemble, scrd::BranchingScorecard{NFr}, alpm::BranchingParams{NFr}, phpm::AbstractPhysicsParams{NFr}) where NFr<:Real
     # TODO consider changing to a QMC over possible ASTs 
-    sime_split = scrd.sime_root + rand(scrd.rng, 0:alpm.horizon-1)
-    parentmemb = rand(scrd.rng, findall(memb->(get_sime_split(ense.memblist[memb].fdic) <= sime_split), 1:size(ense)))
-    return (; parentmemb,sime_split)
+    parentmemb = rand(scrd.rng, 1:size(ense))
+    fdic_parent = ense.memblist[parentmemb].fdic
+    sime_split = rand(scrd.rng, get_sime_init(fdic_parent):get_sime_term(fdic_parent)) #scrd.sime_root + rand(scrd.rng, 0:alpm.horizon-1)
+    sime_term = sime_split + get_duration(fdic_parent) 
+    return (; parentmemb,sime_split,sime_term)
 end
 function set_next_split(rule::BinaryTree, ense::Ensemble, scrd::BranchingScorecard{NFr}, alpm::BranchingParams{NFr}, phpm::AbstractPhysicsParams{NFr}) where NFr<:Real
     Nmemb = size(ense)
     depth = floor(Int64,log2(Nmemb))
     width = 2^depth
     parentmemb = Nmemb - width + 1
-    sime_split = clamp(
-                       round(Int64, alpm.horizon * (1 - 1/width)),
-                       1, alpm.horizon-1
-                      ) + scrd.sime_root
-    return (; parentmemb, sime_split)
+    sime_split = get_sime_term(parentmemb, ense)
+    duration = get_duration(parentmemb, ense) 
+    sime_term = sime_split + duration
+    return (; parentmemb, sime_split, sime_term)
 end
 function set_next_split(rule::LargestIntegral, ense::Ensemble, scrd::BranchingScorecard{NFr}, alpm::BranchingParams{NFr}, phpm::AbstractPhysicsParams{NFr}) where NFr<:Real
     Nmemb = size(ense)
     depth = Nmemb + 1
     qoi_integrals = map(memb->mean(scrd.qois[qoiname][memb]), 1:Nmemb)
     parentmemb = argmax(qoi_integrals)
-    sime_split = round(Int64, (scrd.simes_split[parentmemb] + (scrd.sime_root + alpm.horizon))/2)
+    sime_split = round(Int64, (scrd.simes_split[parentmemb] + get_sime_term(parentmemb,ense))/2)
     return (; parentmemb, sime_split)
 end
 # -----------------------------------------------------------
