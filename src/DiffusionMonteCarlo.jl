@@ -11,6 +11,16 @@ end
 function slug(DiffusionMonteCarloParams{NFr}) where NFr<:Real
     return @sprintf("DMC_fam%d_gen%d", slug(branalpm), Nfam, Ngen)
 end
+function compute_membscore(
+        qois_lineage::NamedTuple{qoinames,NTuple{Nqoi,Array{NFr}}} # full history of qois
+        alpm::MultilevelSplittingParams{NFr}, 
+        phpm::AbstractPhysicsParams{NFr},
+    ) where {
+             NFr<:Real,
+             qoinames,
+             Nqoi
+            }
+end
 
 Base.@kwdef struct DiffusionMonteCarloScorecard{NFr<:Real} <: AbstractScorecard{NFr}
     rng::Random.AbstractRNG = Random.MersenneTwister(914)
@@ -25,6 +35,8 @@ Base.@kwdef struct DiffusionMonteCarloScorecard{NFr<:Real} <: AbstractScorecard{
 
     membscores::Vector{NFr} = [] # this includes the lineage 
     membweights::Vector{NFr} = [] # this also includes the lineage, and will be used for estimators at the end time 
+
+    parentqueue::Queue{Int64} = Queue{Int64}()
 end
 
 function get_membqois(memb::Int64, scrd::DiffusionMonteCarloScorecard{NFr}) where NFr<:Real
@@ -36,7 +48,7 @@ function fullsize(alpm::DiffusionMonteCarloParams{NFr}, scrd::DiffusionMonteCarl
     return alpm.Ngen * alpm.Nfam 
 end
 
-function initialize_ensemble!(
+function initialize_ensemble(
         branscrds_init::Vector{BranchingScorecard{NFr}}, # these are not populated yet 
         fdics_root::Vector{<:AbstractMemberFDIC}, 
         alpm::DiffusionMonteCarloParams{NFr}, 
@@ -47,12 +59,12 @@ function initialize_ensemble!(
     z = zip(map(bran->initialize_ensemble(branscrds_init[bran], fdics_root[bran], alpm.branalpm, phpm.branphpm), 1:Nbran)...)
     branenses,branscrds  = z
     membscores = map(bran->compute_membscore(
-                                             [get_membqois(1, branscrds[bran])], 
+                                             get_membqois(1, branscrds[bran]), 
                                              alpm, phpm
                                             ), 
                      1:Nbran
                     )
-    membweights = ones(NFr, Nbran)
+    membweights = ones(NFr, Nbran) # all parents get same weight. Their descendants will have different weights
     ense = reduce(cat, branenses)
     rng = Random.MersenneTwister(rngseed)
     scrd = DiffusionMonteCarloScorecard(; 
@@ -69,17 +81,26 @@ function initialize_ensemble!(
     return ense,scrd
 end
 
+function set_next_split(rule::ExponentialTilt{NFr}, ense::Ensemble, scrd::DiffusionMonteCarloScorecard{NFr}, alpm::DiffusionMonteCarloParams{NFr}, phpm::AbstractPhysicsParams{NFr}) where NFr<:Real
+    if isempty(scrd.parentqueue)
+        # sample however many parents are needed per generation, with weights given by softmax
+        Ngen = length(scrd.brans_by_gen)
+        brans_leaf = scrd.brans_by_gen[Ngen]
+        membs_leaf = reduce(vcat, map(bran->scrd.membs_by_bran[bran], brans_leaf))
+        split_probs = softmax(rule.inversetemp.*scrd.membscores[membs_leaf])
+        spcs = cumsum(split_probs)
+        Us = Random.rand(rng, NFr, alpm.Nbran)
+        for i = 1:alpm.Nbran
+            DaSt.enqueue!(scrd.parentqueue, searchsortedfirst(spcs, Us[i]))
+        end
+        parentmemb = DaSt.dequeue!(scrd.parentqueue)
+
+            
+
+
+end
+
 function evolve_algo_state!()
 end
 
-function compute_membscore(
-        qois_lineage::Vector{NamedTuple{qoinames,NTuple{Nqoi,Array{NFr}}}}
-        alpm::MultilevelSplittingParams{NFr}, 
-        phpm::AbstractPhysicsParams{NFr},
-    ) where {
-             NFr<:Real,
-             qoinames,
-             Nqoi
-            }
-end
 

@@ -12,9 +12,10 @@ abstract type AbstractSubsetTest end
 Base.@kwdef struct MultilevelSplittingParams{NFr<:Real} <: AbstractAlgoParams
     branalpm::BranchingParams{NFr}
     Nbran::Int64 # 
+    astprepeak::Bool
 end
 function slug(alpm::MultilevelSplittingParams{NFr}) where NFr<:Real
-    return "MultilevelSplitting_nbr$(alpm.Nbran)"
+    return "MultilevelSplitting_nbr$(alpm.Nbran)_spl$(alpm.astprepeak ? "PCT" : "TXT")" # peak-cresting time or threshold-crossing time 
 end
 
 function compute_membscore(qois::NamedTuple{qoinames,NTuple{Nqoi,Array{NFr}}}, alpm::MultilevelSplittingParams{NFr}, phpm::AbstractPhysicsParams{NFr}) where {NFr<:Real,qoinames,Nqoi} end # Important that this ONLY be a function of qois 
@@ -123,7 +124,14 @@ function set_next_split(rule::FixedThreshold{NFr}, ense::Ensemble, scrd::Multile
     U = rand(scrd.rng, NFr)*cumsum_weights[end]
     parentmemb = candidate_parents[searchsortedfirst(cumsum_weights, U)]
     println("Threshold = $(rule.threshold), parent's branch = $(scrd.bran_by_memb[parentmemb])")
-    sime_split = max(get_sime_init(ense.memblist[parentmemb].fdic), get_sime_upcross(rule.threshold, parentmemb, scrd, ense) - phpm.ast)
+    # Determine when to split 
+    sime_init = get_sime_init(ense.memblist[parentmemb].fdic)
+    sime_ref = (
+                alpm.astprepeak ? 
+                sime_init - 1 + argmax(replace(scrd.membscores[parentmemb], NaN=>-Inf)) : 
+                get_sime_upcross(rule.threshold, parentmemb, scrd, ense)
+               )
+    sime_split = max(sime_init, sime_ref - phpm.ast)
     weightsum_old = cumsum_weights[end]
     new_weights = vcat(scrd.membweights, scrd.membweights[parentmemb])
     membs_to_downweight = vcat(candidate_parents,size(ense)+1)
