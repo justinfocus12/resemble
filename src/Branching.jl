@@ -165,7 +165,7 @@ function plot_qoi_spaghetti!(
         scrd::BranchingScorecard{NFr}, 
         alpm::BranchingParams{NFr}
         ;
-        qoispec::Union{Symbol,Function},
+        qoispec::Union{Symbol,Function,Vector{Vector{NFr}}},
         tofs::Function=identity, # time as a function of sime 
         dtofds::Function=identity, # time as a function of sime 
         qoi_transform::Function=identity,
@@ -177,7 +177,12 @@ function plot_qoi_spaghetti!(
         linargs = memb==1 ? (; color=:black, linestyle=(:dash,:dense)) : (; color=ceil(Int,log2(memb)), colormap=:rainbow, colorrange=(0,ceil(log2(Nmemb))))
                   
         labelargs = memb==1 ? (; label="ctrl") : (;)
-        membqoi = isa(qoispec, Symbol) ?  scrd.qois[qoispec][memb] : qoispec(get_membqois(memb, scrd))
+        membqoi = (
+                   isa(qoispec, Symbol) ?  scrd.qois[qoispec][memb] : 
+                   isa(qoispec, Function) ? qoispec(get_membqois(memb, scrd)) : 
+                   isa(qoispec, Vector{Vector{NFr}} where NFr<:Real) ? qoispec[memb] :
+                   error()
+                  )
         try
             lines!(ax,tsnapss[memb][it1:end], qoi_transform(membqoi)[it1:end]; linargs..., labelargs...)
         catch err

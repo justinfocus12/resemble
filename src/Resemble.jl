@@ -4,6 +4,7 @@ using Printf: @sprintf
 using Infiltrator: @infiltrate
 using UnPack: @unpack
 using Statistics: quantile, median, mean
+using LogExpFunctions: softmax 
 using JLD2: jldopen
 import DataStructures as DaSt
 import Graphs
