@@ -1,25 +1,22 @@
-struct ExponentialTilt{NFr<:Real} <: AbstractNextSplitRule
-    inversetemp::NFr  # exp(inversetemp * score) 
+struct ExponentialTilt <: AbstractNextSplitRule
+    inversetemp  # exp(inversetemp * score) 
 end
+function slug(nextsplitrule::ExponentialTilt); return @sprintf("%.1f",nextsplitrule.inversetemp); end
 
-
-Base.@kwdef struct DiffusionMonteCarloParams{NFr<:Real} <: AbstractAlgoParams{NFr}
+Base.@kwdef struct DiffusionMonteCarloParams{NFr<:Real} <: AbstractAlgoParams
     branalpm::BranchingParams{NFr}
-    Nfam::Int64 # number of distinct families which will lead to a new lineage 
+    Nbran::Int64 # number of distinct families which will lead to a new lineage 
+    horizon_pergen::Int64 # How long a single generation lasts 
     Ngen::Int64 # How many generations (assume for simplicity all generations have same age, as set by the global branalpm algorithm) 
 end
-function slug(DiffusionMonteCarloParams{NFr}) where NFr<:Real
-    return @sprintf("DMC_fam%d_gen%d", slug(branalpm), Nfam, Ngen)
+function slug(alpm::DiffusionMonteCarloParams{NFr}) where NFr<:Real
+    return @sprintf("DMC_nbr%d_gen%d_hrz%d", alpm.Nbran, alpm.Ngen, alpm.horizon_pergen)
 end
 function compute_membscore(
-        qois_lineage::NamedTuple{qoinames,NTuple{Nqoi,Array{NFr}}} # full history of qois
-        alpm::MultilevelSplittingParams{NFr}, 
-        phpm::AbstractPhysicsParams{NFr},
-    ) where {
-             NFr<:Real,
-             qoinames,
-             Nqoi
-            }
+        qois_lineage, #::NamedTuple{qoinames,NTuple{Nqoi,Array{NFr}}}, # full history of qois
+        alpm, #::DiffusionMonteCarloParams{NFr}, 
+        phpm, #::AbstractPhysicsParams{NFr},
+    )# where {NFr<:Real,qoinames,Nqoi}
 end
 
 Base.@kwdef struct DiffusionMonteCarloScorecard{NFr<:Real} <: AbstractScorecard{NFr}
@@ -31,13 +28,13 @@ Base.@kwdef struct DiffusionMonteCarloScorecard{NFr<:Real} <: AbstractScorecard{
     membs_by_bran::Vector{Vector{Int64}} = []
     branrank_by_memb::Vector{Int64} = [] # get a member's address within its branch 
     # Track which generation each branch comes from 
-    gen_by_bran::Vector{Int64}
-    brans_by_gen::Vector{Vector{Int64}} = []
+    gen_by_memb::Vector{Int64}
+    membs_by_gen::Vector{Vector{Int64}} = []
 
     membscores::Vector{NFr} = [] # this includes the lineage 
     membweights::Vector{NFr} = [] # this also includes the lineage, and will be used for estimators at the end time 
 
-    parentqueue::DaSt.Queue{(Int64,NFr)} = DaSt.Queue{(Int64,NFr)}() # stores both parents and their weights 
+    parentqueue::DaSt.Queue{Tuple{Int64,NFr}} = DaSt.Queue{Tuple{Int64,NFr}}() # stores both parents and their weights 
 end
 
 function get_membqois(memb::Int64, scrd::DiffusionMonteCarloScorecard{NFr}) where NFr<:Real
@@ -46,7 +43,7 @@ function get_membqois(memb::Int64, scrd::DiffusionMonteCarloScorecard{NFr}) wher
     return get_membqois(branrank, scrd.branscrds[home_bran])
 end
 function fullsize(alpm::DiffusionMonteCarloParams{NFr}, scrd::DiffusionMonteCarloScorecard{NFr}) where NFr<:Real
-    return alpm.Ngen * alpm.Nfam 
+    return alpm.Ngen * alpm.Nbran 
 end
 
 function initialize_ensemble(
@@ -57,7 +54,7 @@ function initialize_ensemble(
         ;
         rngseed::Int64,
     ) where NFr<:Real
-    z = zip(map(bran->initialize_ensemble(branscrds_init[bran], fdics_root[bran], alpm.branalpm, phpm.branphpm), 1:Nbran)...)
+    z = zip(map(bran->initialize_ensemble(branscrds_init[bran], fdics_root[bran], alpm.branalpm, phpm.branphpm), 1:alpm.Nbran)...)
     branenses,branscrds  = z
     membscores = map(bran->compute_membscore(
                                              get_membqois(1, branscrds[bran]), 
@@ -74,25 +71,24 @@ function initialize_ensemble(
                                         bran_by_memb=collect(1:Nbran), 
                                         membs_by_bran = map(bran->[bran], 1:Nbran),
                                         branrank_by_memb = ones(Int64, Nbran),
-                                        gen_by_bran = ones(Int64, Nbran),
-                                        brans_by_gen = [collect(1:Nbran)],
+                                        gen_by_memb = ones(Int64, Nbran),
+                                        membs_by_gen = [[1:Nbran]],
                                         membscores, 
                                         membweights,
                                        )
     return ense,scrd
 end
 
-function set_next_split(rule::ExponentialTilt{NFr}, ense::Ensemble, scrd::DiffusionMonteCarloScorecard{NFr}, alpm::DiffusionMonteCarloParams{NFr}, phpm::AbstractPhysicsParams{NFr}) where NFr<:Real
+function set_next_split(rule::ExponentialTilt, ense::Ensemble, scrd::DiffusionMonteCarloScorecard{NFr}, alpm::DiffusionMonteCarloParams{NFr}, phpm::AbstractPhysicsParams{NFr}) where NFr<:Real
     if isempty(scrd.parentqueue)
         # sample however many parents are needed per generation, with weights given by softmax
-        Ngen = length(scrd.brans_by_gen)
-        brans_leaf = scrd.brans_by_gen[Ngen]
-        membs_leaf = reduce(vcat, map(bran->scrd.membs_by_bran[bran], brans_leaf))
+        Ngen = length(scrd.membs_by_gen)
+        membs_leaf = scrd.membs_by_gen[Ngen]
         membweights_leaf = scrd.membweights[membs_leaf] 
         membweights_leaf ./= sum(membweights_leaf)
         split_probs = softmax(rule.inversetemp.*scrd.membscores[membs_leaf])
         spcs = cumsum(split_probs)
-        Us = Random.rand(rng, NFr, alpm.Nbran)
+        Us = Random.rand(scrd.rng, NFr, alpm.Nbran)
         for i = 1:alpm.Nbran
             leaf = searchsortedfirst(spcs, Us[i])
             DaSt.enqueue!(
@@ -108,7 +104,7 @@ function set_next_split(rule::ExponentialTilt{NFr}, ense::Ensemble, scrd::Diffus
     return (; fdic_parent,sime_split,childweight)
 end
 
-function extend_ensemble!(ense::Ensemble, scrd::MultilevelSplittingScorecard{NFr}, alpm::MultilevelSplittingParams{NFr}, phpm::AbstractPhysicsParams{NFr}) where NFr<:Real
+function extend_ensemble!(ense::Ensemble, scrd::DiffusionMonteCarloScorecard{NFr}, alpm::DiffusionMonteCarloParams{NFr}, phpm::AbstractPhysicsParams{NFr}) where NFr<:Real
     parentmemb,sime_split,childweight = set_next_split(alpm.branalpm.nextsplitrule, ense, scrd, alpm, phpm)
     fdic = build_fdic(ense, scrd, alpm, phpm, parentmemb, sime_split)
     evolve_algo_state!(ense, scrd, fdic, alpm, phpm, childweight, acceptance_test; parentmemb)
@@ -117,29 +113,39 @@ end
 function evolve_algo_state!(ense::Ensemble, scrd::DiffusionMonteCarloScorecard{NFr}, fdic::AbstractMemberFDIC, alpm::DiffusionMonteCarloParams{NFr}, phpm::AbstractPhysicsParams{NFr}, child_weight::NFr, ; parentmemb::Int64) where NFr<:Real
     home_bran = scrd.bran_by_memb[parentmemb]
     branense, = get_subensemble(ense, scrd.membs_by_bran[home_bran])
+    branscrd = scrd.branscrds[home_bran]
     evolve_algo_state!(branense, scrd.branscrds[home_bran], fdic, alpm.branalpm, phpm.branphpm; parentmemb=scrd.branrank_by_memb[parentmemb])
 
     add_member!(ense, EnsembleMember(fdic, get_sime_init(fdic), get_duration(fdic)); parentmemb)
+    childmemb = size(ense)
     push!(scrd.bran_by_memb, home_bran)
     push!(scrd.membs_by_bran[home_bran], size(ense))
-    branrank = size(scrd.branscrds[home_bran])
+    branrank = size(branscrd)
     push!(scrd.branrank_by_memb, branrank)
-    push!(scrd.membscores, compute_membscore(
-                                             get_membqois(branrank, scrd.branscrds[home_bran]), 
-                                             alpm, phpm
-                                            )
-         ) #branrank, scrd.branscrds[home_bran], branense, alpm, phpm))
-    push!(scrd.membscore_peaks, maximum(filter(!isnan, scrd.membscores[end])))
+    # to evaluate score, need to assemble all the ancestors' qois 
 
-    childmemb = size(ense)
-    accept = acceptance_test(get_membqois(childmemb, scrd), alpm, phpm)
-    if accept
-        scrd.membweights .= new_weights[1:end-1]
-        push!(scrd.membweights, new_weights[end])
-    else
-        push!(scrd.membweights, 0)
+    qoinames = keys(scrd.qois)
+    qoi_lineages = (; (qoiname=>DaSt.Stack{Array{NFr}}() for qoiname=qoinames)...)
+    ancs = [childmemb]
+    while length(ancs) == 1
+        ancqois = get_membqois(scrd.branrank_by_memb[ancs[]], branscrd)
+        for qoiname = qoinames
+            push!(qoi_lineages[qoiname], ancqois)
+        end
+        ancs = Graphs.inneighbors(ense.famtree, ancs[])
     end
-    println("Accepted? $(accept). ")
+    qois_lineage = (; (qoiname=>reduce(catclip, qoi_lineages[qoiname]) for qoiname=qoinames)...)
+    push!(scrd.membscores, compute_membscore(qois_lineage, alpm, phpm))
+    childgen = scrd.gen_by_memb[parentmemb] + 1
+    push!(scrd.gen_by_memb,childgen)
+    if length(scrd.membs_by_gen) < childgen
+        push!(scrd.membs_by_gen, [childmemb])
+    else
+        push!(scrd.membs_by_gen[childgen], childmemb)
+    end
+    
+    push!(scrd.membweights, childweight)
 end
 
-
+#=
+=#

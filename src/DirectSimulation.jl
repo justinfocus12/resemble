@@ -60,17 +60,6 @@ end
 # ----------- Post-analysis methods --------------
 
 
-function vcatclip(R1::Vector{NF}, R2::Vector{NF}) where NF<:Number
-    if R1[end] != R2[1]
-        error("Endpoints don't match: $(R1[end])!=$(R2[1])")
-    end
-    return vcat(R1, R2[2:end])
-end
-
-function catclip(U1::Array{NF,ndim}, U2::Array{NF,ndim}; dim::Ornt{Int64}=nothing) where {NF<:Number, ndim}
-    dim = something(dim,ndims(U1))
-    return cat(U1, selectdim(U2, dim, 2:size(U2,dim)); dims=dim)
-end
 
 function load_simerange(ense::Ensemble, scrd::DirectSimulationScorecard{NFr}) where NFr<:Real
     return collect(range(scrd.starts[1], scrd.stops[end]; step=1))

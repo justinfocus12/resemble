@@ -32,6 +32,19 @@ function unzipnt(v) # v is a homogeneous NamedTuple
            )
 end
 
+# ------ Concatenating quantities of interest -----
+function vcatclip(R1::Vector{NF}, R2::Vector{NF}) where NF<:Number
+    if R1[end] != R2[1]
+        error("Endpoints don't match: $(R1[end])!=$(R2[1])")
+    end
+    return vcat(R1, R2[2:end])
+end
+
+function catclip(U1::Array{NF,ndim}, U2::Array{NF,ndim}; dim::Ornt{Int64}=nothing) where {NF<:Number, ndim}
+    dim = something(dim,ndims(U1))
+    return cat(U1, selectdim(U2, dim, 2:size(U2,dim)); dims=dim)
+end
+
 # ------ Statistics and probability --------
 function nanmax(xs::AbstractArray)
     return maximum(filter(!isnan, xs))

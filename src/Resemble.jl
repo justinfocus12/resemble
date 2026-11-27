@@ -23,6 +23,7 @@ include("StatisticalEstimation.jl")
 include("DirectSimulation.jl")
 include("Branching.jl")
 include("MultilevelSplitting.jl")
+include("DiffusionMonteCarlo.jl")
 
 export 
     # types

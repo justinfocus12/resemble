@@ -13,6 +13,7 @@ Base.@kwdef struct MultilevelSplittingParams{NFr<:Real} <: AbstractAlgoParams
     branalpm::BranchingParams{NFr}
     Nbran::Int64 # 
     astprepeak::Bool
+    horizon::Int64
 end
 function slug(alpm::MultilevelSplittingParams{NFr}) where NFr<:Real
     return "MultilevelSplitting_nbr$(alpm.Nbran)_spl$(alpm.astprepeak ? "PCT" : "TXT")" # peak-cresting time or threshold-crossing time 
@@ -264,17 +265,17 @@ function compute_plot_tailstats(
 
         ancs = map(bran->scrd.membs_by_bran[bran][1], 1:Nbran)
         ccdfcond_emp_anconly = CCDF_empirical(scrd.membscore_peaks[ancs]; xlo=scrd.scorelevel_base)
-        tailstats_ms_anconly = TailStatistics(scrd.returnperiod_base, NFr(alpm.branalpm.horizon), ccdfcond_emp_anconly)
+        tailstats_ms_anconly = TailStatistics(scrd.returnperiod_base, NFr(alpm.horizon), ccdfcond_emp_anconly)
         
         membs_valid = findall(>(scrd.scorelevel_base), scrd.membscore_peaks)
         ccdfcond_emp_unweighted = CCDF_empirical(scrd.membscore_peaks[membs_valid]) 
-        tailstats_ms_unweighted = TailStatistics(scrd.returnperiod_base, NFr(alpm.branalpm.horizon), ccdfcond_emp_unweighted)
+        tailstats_ms_unweighted = TailStatistics(scrd.returnperiod_base, NFr(alpm.horizon), ccdfcond_emp_unweighted)
 
         ccdfcond_emp = CCDF_empirical_fixedweights(scrd.membscore_peaks[membs_valid], scrd.membweights[membs_valid]; xlo=scrd.scorelevel_base) # unweighted
-        tailstats_ms = TailStatistics(scrd.returnperiod_base, NFr(alpm.branalpm.horizon), ccdfcond_emp)
+        tailstats_ms = TailStatistics(scrd.returnperiod_base, NFr(alpm.horizon), ccdfcond_emp)
 
-        cost_anconly = (scrd.returnperiod_base + alpm.branalpm.horizon) * length(ancs) 
-        cost_ms = cost_anconly + (size(ense)-length(ancs)) * alpm.branalpm.horizon
+        cost_anconly = (scrd.returnperiod_base + alpm.horizon) * length(ancs) 
+        cost_ms = cost_anconly + (size(ense)-length(ancs)) * alpm.horizon
 
         jldopen(statsfile,"w") do f
             f["tailstats_ms_anconly"] = tailstats_ms_anconly
