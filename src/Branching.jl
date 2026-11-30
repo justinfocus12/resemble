@@ -169,12 +169,14 @@ function plot_qoi_spaghetti!(
         tofs::Function=identity, # time as a function of sime 
         dtofds::Function=identity, # time as a function of sime 
         qoi_transform::Function=identity,
+        uniformcolargs=nothing,
     ) where NFr<:Real
     Nmemb = size(ense)
     tsnapss = collect(map(memb->tofs.(load_sime(memb, ense)), 1:Nmemb))
     for memb = vcat(2:size(ense), 1)
         it1 = scrd.simes_split[memb] - get_sime_init(ense.memblist[memb].fdic) + 1
-        linargs = memb==1 ? (; color=:black, linestyle=(:dash,:dense)) : (; color=ceil(Int,log2(memb)), colormap=:rainbow, colorrange=(0,ceil(log2(Nmemb))))
+        colargs = something(uniformcolargs, (; color=memb, colormap=:rainbow, colorrange=(1,Nmemb)))
+        linargs = (;  linestyle=(memb==1 ? (:dash,:dense) : :solid))
                   
         labelargs = memb==1 ? (; label="ctrl") : (;)
         membqoi = (
@@ -184,9 +186,10 @@ function plot_qoi_spaghetti!(
                    error()
                   )
         try
-            lines!(ax,tsnapss[memb][it1:end], qoi_transform(membqoi)[it1:end]; linargs..., labelargs...)
+            lines!(ax,tsnapss[memb][it1:end], qoi_transform(membqoi)[it1:end]; colargs..., linargs..., labelargs...)
         catch err
             @infiltrate
+            print(err)
             error()
         end
         vlines!(ax, tsnapss[memb][it1]; linargs...)

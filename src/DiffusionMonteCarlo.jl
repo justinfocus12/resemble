@@ -10,7 +10,10 @@ Base.@kwdef struct DiffusionMonteCarloParams{NFr<:Real} <: AbstractAlgoParams
     Ngen::Int64 # How many generations (assume for simplicity all generations have same age, as set by the global branalpm algorithm) 
 end
 function slug(alpm::DiffusionMonteCarloParams{NFr}) where NFr<:Real
-    return @sprintf("DMC_nbr%d_gen%d_hrz%d", alpm.Nbran, alpm.Ngen, alpm.horizon_pergen)
+    return replace(@sprintf("DMC_nbr%d_gen%d_hrz%d_ivt%.1f", alpm.Nbran, alpm.Ngen, alpm.horizon_pergen, alpm.branalpm.nextsplitrule.inversetemp), "."=>"p")
+end
+function label(alpm::DiffusionMonteCarloParams{NFr}) where NFr<:Real
+    return @sprintf("DMC, tilt = %.1f", alpm.branalpm.nextsplitrule.inversetemp)
 end
 function compute_membscore(
         qois_lineage, #::NamedTuple{qoinames,NTuple{Nqoi,Array{NFr}}}, # full history of qois
@@ -82,7 +85,7 @@ function initialize_ensemble(
 end
 
 function compute_membscore_softmax(sibling_membscores::Vector{Vector{NFr}}, inversetemp::NFr) where NFr<:Real
-    tilted_membscore_terms = softmax(map(membscore->inversetemp*membscore[end], sibling_membscores))
+    tilted_membscore_terms = map(membscore->inversetemp*membscore[end], sibling_membscores)
     return softmax(tilted_membscore_terms)
 end
 
@@ -94,26 +97,29 @@ function set_next_split(rule::ExponentialTilt, ense::Ensemble, scrd::DiffusionMo
         membweights_leaf = scrd.membweights[membs_leaf] 
         membweights_leaf ./= sum(membweights_leaf)
         split_probs = compute_membscore_softmax(scrd.membscores[membs_leaf], alpm.branalpm.nextsplitrule.inversetemp) #softmax(rule.inversetemp.*scrd.membscores[membs_leaf])
-        spcs = cumsum(split_probs)
+        probs_cum = cumsum(split_probs)
         Us = Random.rand(scrd.rng, NFr, alpm.Nbran)
         for i = 1:alpm.Nbran
-            leaf = searchsortedfirst(spcs, Us[i])
+            leaf = searchsortedfirst(probs_cum, Us[i])
             DaSt.enqueue!(
                           scrd.parentqueue, 
                           (membs_leaf[leaf], membweights_leaf[leaf]),
                          )
         end
+        @infiltrate
     end
     parentmemb,childweight = DaSt.dequeue!(scrd.parentqueue)
     fdic_parent = ense.memblist[parentmemb].fdic
-    sime_split = get_sime_init(fdic_parent) + get_duration(fdic_parent)
+    sime_split = get_sime_term(fdic_parent) 
     # Reweight only the trajectoreies of this generation so far 
     return (; parentmemb,sime_split,childweight)
 end
 
 function extend_ensemble!(ense::Ensemble, scrd::DiffusionMonteCarloScorecard{NFr}, alpm::DiffusionMonteCarloParams{NFr}, phpm::AbstractPhysicsParams{NFr}) where NFr<:Real
     (; parentmemb,sime_split,childweight) = set_next_split(alpm.branalpm.nextsplitrule, ense, scrd, alpm, phpm)
+    @infiltrate
     fdic = build_fdic(ense, scrd, alpm, phpm, parentmemb, sime_split)
+    @infiltrate
     evolve_algo_state!(ense, scrd, fdic, alpm, phpm, childweight; parentmemb)
 end
 
