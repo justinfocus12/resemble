@@ -95,15 +95,15 @@ function set_next_split(rule::ExponentialTilt, ense::Ensemble, scrd::DiffusionMo
         Ngen = length(scrd.membs_by_gen)
         membs_leaf = scrd.membs_by_gen[Ngen]
         membweights_leaf = scrd.membweights[membs_leaf] 
-        membweights_leaf ./= sum(membweights_leaf)
         split_probs = compute_membscore_softmax(scrd.membscores[membs_leaf], alpm.branalpm.nextsplitrule.inversetemp) #softmax(rule.inversetemp.*scrd.membscores[membs_leaf])
+        membweights_leaf ./= sum(membweights_leaf)
         probs_cum = cumsum(split_probs)
         Us = Random.rand(scrd.rng, NFr, alpm.Nbran)
         for i = 1:alpm.Nbran
             leaf = searchsortedfirst(probs_cum, Us[i])
             DaSt.enqueue!(
                           scrd.parentqueue, 
-                          (membs_leaf[leaf], membweights_leaf[leaf]),
+                          (membs_leaf[leaf], scrd.membweights[membs_leaf[leaf]]/split_probs[leaf]),
                          )
         end
         @infiltrate

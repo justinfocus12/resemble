@@ -4,6 +4,7 @@ function get_sime_split(::AbstractMemberFDIC) end # time of FIRST split relative
 abstract type AbstractNextSplitRule end
 struct UniformWhorls <: AbstractNextSplitRule end
 struct RandomSplitSameDuration <: AbstractNextSplitRule end
+struct RandomSplitSameTerm <: AbstractNextSplitRule end
 struct BinaryTree <: AbstractNextSplitRule end
 struct LargestIntegral <: AbstractNextSplitRule end
 
@@ -105,6 +106,14 @@ end
 
 # -------- Common ways the next AST might be chosen --------
 # TODO make multiple dispatches of a single function, set_next_whorl, and dispatch on a "rule" type where UniformCapaticity will be one subtype 
+function set_next_split(rule::RandomSplitSameTerm, ense::Ensemble, scrd::BranchingScorecard{NFr}, alpm::BranchingParams{NFr}, phpm::AbstractPhysicsParams{NFr}) where NFr<:Real
+    # TODO consider changing to a QMC over possible ASTs 
+    parentmemb = rand(scrd.rng, 1:size(ense))
+    fdic_parent = ense.memblist[parentmemb].fdic
+    sime_split = rand(scrd.rng, get_sime_init(fdic_parent):get_sime_term(fdic_parent)-1) 
+    sime_term = get_sime_term(fdic_parent)
+    return (; parentmemb,sime_split,sime_term)
+end
 function set_next_split(rule::RandomSplitSameDuration, ense::Ensemble, scrd::BranchingScorecard{NFr}, alpm::BranchingParams{NFr}, phpm::AbstractPhysicsParams{NFr}) where NFr<:Real
     # TODO consider changing to a QMC over possible ASTs 
     parentmemb = rand(scrd.rng, 1:size(ense))
