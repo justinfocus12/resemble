@@ -16,7 +16,7 @@ Base.@kwdef struct MultilevelSplittingParams{NFr<:Real} <: AbstractAlgoParams
     horizon::Int64
 end
 function slug(alpm::MultilevelSplittingParams{NFr}) where NFr<:Real
-    return "MultilevelSplitting_nbr$(alpm.Nbran)_spl$(alpm.astprepeak ? "PCT" : "TXT")" # peak-cresting time or threshold-crossing time 
+    return "MS_nbr$(alpm.Nbran)_spl$(alpm.astprepeak ? "PCT" : "TXT")" # peak-cresting time or threshold-crossing time 
 end
 
 function compute_membscore(qois::NamedTuple{qoinames,NTuple{Nqoi,Array{NFr}}}, alpm::MultilevelSplittingParams{NFr}, phpm::AbstractPhysicsParams{NFr}) where {NFr<:Real,qoinames,Nqoi} end # Important that this ONLY be a function of qois 
@@ -25,6 +25,7 @@ function compute_membscore(qois::NamedTuple{qoinames,NTuple{Nqoi,Array{NFr}}}, a
 Base.@kwdef struct MultilevelSplittingScorecard{NFr<:Real} <: AbstractScorecard{NFr}
     # Same structure as BranchingScorecard, but each field gets concatenated 
     # convenience arrays to track tree structure 
+    terminate::Ref{Bool} = Ref(false)
     rng::Random.AbstractRNG = Random.MersenneTwister(914)
     branscrds::Vector{BranchingScorecard{NFr}} 
     levelfluxes::Vector{NFr} 
@@ -194,6 +195,7 @@ function evolve_algo_state!(ense::Ensemble, scrd::MultilevelSplittingScorecard{N
         push!(scrd.membweights, 0)
     end
     println("Accepted? $(accept). ")
+    scrd.terminate[] = (size(ense) >= fullsize(scrd))
 end
 
 # --------------- analysis -------------
@@ -257,6 +259,7 @@ end
 function compute_plot_tailstats(
         ense::Ensemble, scrd::MultilevelSplittingScorecard{NFr}, alpm::MultilevelSplittingParams{NFr}, 
         ; 
+        qoitarget_spec::Union{Nothing,Vector{NFr},Function},
         qoilabel::String, figlabel::String, statsfile::String, figfile::String, 
         tailstats_ref=nothing, recompute::Bool=true, replot::Bool=true, dtofds::Function=identity,
     ) where NFr<:Real
@@ -264,6 +267,12 @@ function compute_plot_tailstats(
         Nbran = length(scrd.branscrds)
 
         ancs = map(bran->scrd.membs_by_bran[bran][1], 1:Nbran)
+        qoitarget = (
+                     isnothing(qoitarget_spec) ? scrd.membscore_peaks : 
+                     isa(qoitarget_spec, Vector{NFr}) ? qoitarget_spec : 
+                     isa(qoitarget_spec, Function) ? map(memb->qoitarget_pec(get_membqois(memb,scrd)), 1:size(ense)) : 
+                     error()
+                    )
         ccdfcond_emp_anconly = CCDF_empirical(scrd.membscore_peaks[ancs]; xlo=scrd.scorelevel_base)
         tailstats_ms_anconly = TailStatistics(scrd.returnperiod_base, NFr(alpm.horizon), ccdfcond_emp_anconly)
         

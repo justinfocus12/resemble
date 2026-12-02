@@ -147,6 +147,7 @@ function evolve_algo_state!(ense::Ensemble, scrd::DiffusionMonteCarloScorecard{N
         end
         ancs = Graphs.inneighbors(ense.famtree, ancs[])
     end
+    @infiltrate
     qois_lineage = (; (qoiname=>reduce(catclip, qoi_lineages[qoiname]) for qoiname=qoinames)...)
     push!(scrd.membscores, compute_membscore(qois_lineage, alpm, phpm))
     childgen = scrd.gen_by_memb[parentmemb] + 1
