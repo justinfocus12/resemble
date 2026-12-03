@@ -270,7 +270,7 @@ function compute_plot_tailstats(
         qoitarget = (
                      isnothing(qoitarget_spec) ? scrd.membscore_peaks : 
                      isa(qoitarget_spec, Vector{NFr}) ? qoitarget_spec : 
-                     isa(qoitarget_spec, Function) ? map(memb->qoitarget_pec(get_membqois(memb,scrd)), 1:size(ense)) : 
+                     isa(qoitarget_spec, Function) ? map(memb->qoitarget_spec(get_membqois(memb,scrd)), 1:size(ense)) : 
                      error()
                     )
         ccdfcond_emp_anconly = CCDF_empirical(scrd.membscore_peaks[ancs]; xlo=scrd.scorelevel_base)
