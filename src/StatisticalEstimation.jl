@@ -240,7 +240,7 @@ function find_peaks_over_threshold(xs::AbstractVector{NFr}, u::NFr, mingap::Int6
     ivend = 0
     while Npeak < 1000 && ivend < N-mingap-1
         ivbeg = (ivend+mingap) + something(findfirst(>(u), @view(xs[ivend+mingap:N])), N-(ivend+mingap))
-        ivend = ivbeg + something(findfirst(<=(u), @view(xs[ivend+1:N])), N-ivbeg)
+        ivend = ivbeg + something(findfirst(<=(u), @view(xs[ivbeg+1:N])), N-ivbeg)
         if ivend > ivbeg && xs[ivbeg]>u
             push!(ivbegs, ivbeg)
             push!(ivends, ivend)
@@ -254,7 +254,7 @@ function find_peaks_over_threshold(xs::AbstractVector{NFr}, u::NFr, mingap::Int6
     xspeak = zeros(NFr, Npeak)
     itspeak = zeros(Int64, Npeak)
     for ipeak = 1:Npeak
-        itspeak[ipeak] = ivends[ipeak]-1 + argmax(xs[ivends[ipeak]:ivbegs[ipeak+1]-1])
+        itspeak[ipeak] = ivbegs[ipeak]-1 + argmax(xs[ivbegs[ipeak]:ivends[ipeak]-1])
         xspeak[ipeak] = xs[itspeak[ipeak]]
     end
 

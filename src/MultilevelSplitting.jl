@@ -12,11 +12,12 @@ abstract type AbstractSubsetTest end
 Base.@kwdef struct MultilevelSplittingParams{NFr<:Real} <: AbstractAlgoParams
     branalpm::BranchingParams{NFr}
     Nbran::Int64 # 
+    ast::Int64
     astprepeak::Bool
     horizon::Int64
 end
 function slug(alpm::MultilevelSplittingParams{NFr}) where NFr<:Real
-    return "MS_nbr$(alpm.Nbran)_spl$(alpm.astprepeak ? "PCT" : "TXT")" # peak-cresting time or threshold-crossing time 
+    return "MS_nbr$(alpm.Nbran)_ast$(alpm.ast)-$(alpm.astprepeak ? "PCT" : "TXT")" # peak-cresting time or threshold-crossing time 
 end
 
 function compute_membscore(qois::NamedTuple{qoinames,NTuple{Nqoi,Array{NFr}}}, alpm::MultilevelSplittingParams{NFr}, phpm::AbstractPhysicsParams{NFr}) where {NFr<:Real,qoinames,Nqoi} end # Important that this ONLY be a function of qois 
@@ -133,7 +134,7 @@ function set_next_split(rule::FixedThreshold{NFr}, ense::Ensemble, scrd::Multile
                 sime_init - 1 + argmax(replace(scrd.membscores[parentmemb], NaN=>-Inf)) : 
                 get_sime_upcross(rule.threshold, parentmemb, scrd, ense)
                )
-    sime_split = max(sime_init, sime_ref - phpm.ast)
+    sime_split = max(sime_init, sime_ref - alpm.ast)
     weightsum_old = cumsum_weights[end]
     new_weights = vcat(scrd.membweights, scrd.membweights[parentmemb])
     membs_to_downweight = vcat(candidate_parents,size(ense)+1)
