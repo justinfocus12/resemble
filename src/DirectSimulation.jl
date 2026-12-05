@@ -192,6 +192,7 @@ function compute_plot_tailstats(
                                              (ax_gev,tast_bmx_emp,tast_bmx_gev,gevpar),
                                              (ax_gpd,tast_pot_emp,tast_pot_gpd,gpdpar)
                                             )
+            retper_max = 0
             for (ibl,blocksize) in enumerate(blocksizes)
                 colargs = (; color=ibl, colormap=:managua, colorrange=length(blocksizes).*(0,1))  
                 idx_all_emp,idx_emp,idx_evt = [findall(isfinite.(tast.retpers)) for tast=[tast_all_emp[ibl],tast_emp[ibl],tast_evt[ibl]]]
@@ -200,7 +201,9 @@ function compute_plot_tailstats(
                 lines!(ax, dtofds.(round.(Int64,tast_evt[ibl].retpers[idx_evt])), tast_evt[ibl].ccdfcond.levels[idx_evt]; color=ibl, colargs..., label=@sprintf("%s, %s",label_pref, slug(evtpar[ibl])))
                 hlines!(ax, tast_evt[ibl].ccdfcond.levels[1]; colargs...)
                 @infiltrate any(<(tast_evt[ibl].ccdfcond.levels[1]), tast_evt[ibl].ccdfcond.levels[idx_evt])
+                retper_max = max(retper_max, maximum(filter(isfinite,tast_emp[ibl].retpers)))
             end
+            xlims!(ax, dtofds.([blocksizes[1],ceil(Int64,retper_max)]))
         end
         thmleg = theme_legend()
         leg_gev = Legend(lout[1,2], ax_gev, "block size, GEV(μ,σ,ξ)"; thmleg..., framevisible=true)

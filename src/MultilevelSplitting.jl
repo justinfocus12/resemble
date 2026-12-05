@@ -48,6 +48,16 @@ end
 function fullsize(scrd::MultilevelSplittingScorecard{NFr}) where NFr<:Real
     return sum(fullsize.(scrd.branscrds))
 end
+function grow_capacity!(scrd::MultilevelSplittingScorecard{NFr}, Nleaf_limit::Int64) where NFr<:Real #whorlcaps::Vector{Int64}, asts::Vector{Int64}) where NFr<:Real
+    @assert Nleaf_limit >= scrd.Nleaf_limit[]
+    for branscrd = scrd.branscrds
+        branscrd.Nleaf_limit[] = Nleaf_limit
+    end
+    scrd.terminate[] = (fullsize(scrd) > Nleaf_limit)
+end
+function terminate(ense::Ensemble, scrd::MultilevelSplittingScorecard{NFr}, alpm::MultilevelSplittingParams{NFr}, phpm::AbstractPhysicsParams{NFr}) where NFr<:Real
+    return size(ense) >= fullsize(scrd)
+end
 function initialize_ensemble(
         branscrds_init::Vector{BranchingScorecard{NFr}},
         fdics_root::Vector{<:AbstractMemberFDIC}, 
@@ -212,6 +222,7 @@ function get_target_qoisnaps(ense::Ensemble, scrd::MultilevelSplittingScorecard{
 end
 
 function plot_aggregate_tailstats(
+        alpm::MultilevelSplittingParams,
         ;
         statsfiles::Vector{String}, 
         qoilabel::String, 

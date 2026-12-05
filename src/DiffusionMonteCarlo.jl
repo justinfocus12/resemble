@@ -144,7 +144,6 @@ function evolve_algo_state!(ense::Ensemble, scrd::DiffusionMonteCarloScorecard{N
         end
         ancs = Graphs.inneighbors(ense.famtree, ancs[])
     end
-    @infiltrate
     qois_lineage = (; (qoiname=>reduce(catclip, qoi_lineages[qoiname]) for qoiname=qoinames)...)
     push!(scrd.membscores, compute_membscore(qois_lineage, alpm, phpm))
     childgen = scrd.gen_by_memb[parentmemb] + 1
@@ -159,7 +158,7 @@ function evolve_algo_state!(ense::Ensemble, scrd::DiffusionMonteCarloScorecard{N
 end
 
 function compute_plot_tailstats(
-        ense::Ensemble, scrd::DiffusionMonteCarloScorecard{NFr}, alpm::DiffusionMonteCarloParaDMC{NFr}, 
+        ense::Ensemble, scrd::DiffusionMonteCarloScorecard{NFr}, alpm::DiffusionMonteCarloParams{NFr}, 
         ; 
         qoitarget_spec::Union{Nothing,Vector{NFr},Function},
         qoilabel::String, figlabel::String, statsfile::String, figfile::String, 
@@ -170,45 +169,36 @@ function compute_plot_tailstats(
 
         ancs = map(bran->scrd.membs_by_bran[bran][1], 1:Nbran)
         qoitarget = (
-                     isnothing(qoitarget_spec) ? scrd.membscore_peaks : 
+                     isnothing(qoitarget_spec) ? scrd.membscores : 
                      isa(qoitarget_spec, Vector{NFr}) ? qoitarget_spec : 
                      isa(qoitarget_spec, Function) ? map(memb->qoitarget_spec(get_membqois(memb,scrd)), 1:size(ense)) : 
                      error()
                     )
-        ccdfcond_emp_anconly = CCDF_empirical(scrd.membscore_peaks[ancs]; xlo=scrd.scorelevel_base)
-        tailstats_dmc_anconly = TailStatistics(scrd.returnperiod_base, NFr(alpm.horizon), ccdfcond_emp_anconly)
-        
-        membs_valid = findall(>(scrd.scorelevel_base), scrd.membscore_peaks)
-        ccdfcond_emp_unweighted = CCDF_empirical(scrd.membscore_peaks[membs_valid]) 
-        tailstats_DMC_unweighted = TailStatistics(scrd.returnperiod_base, NFr(alpm.horizon), ccdfcond_emp_unweighted)
+        membs_valid = scrd.membs_by_gen[alpm.Ngen]
+        peaks_survived = map(memb->maximum(filter(!isnan, scrd.membscores[memb])), membs_valid)
+        weights_survived = scrd.membweights[membs_valid]
+        ccdfcond_emp_unweighted = CCDF_empirical(peaks_survived) 
+        tailstats_DMC_unweighted = TailStatistics(scrd.returnperiod_base, NFr(alpm.horizon_pergen*alpm.Ngen), ccdfcond_emp_unweighted)
 
-        ccdfcond_emp = CCDF_empirical_fixedweights(scrd.membscore_peaks[membs_valid], scrd.membweights[membs_valid]; xlo=scrd.scorelevel_base) # unweighted
-        tailstats_DMC = TailStatistics(scrd.returnperiod_base, NFr(alpm.horizon), ccdfcond_emp)
+        ccdfcond_emp = CCDF_empirical_fixedweights(peaks_survived, weights_survived) # unweighted
+        tailstats_DMC = TailStatistics(scrd.returnperiod_base, NFr(alpm.horizon_pergen*alpm.Ngen), ccdfcond_emp)
 
-        cost_anconly = (scrd.returnperiod_base + alpm.horizon) * length(ancs) 
-        cost_DMC = cost_anconly + (size(ense)-length(ancs)) * alpm.horizon
-
+        cost_DMC = sum(memb->get_duration(memb, ense), 1:size(ense)) 
         jldopen(statsfile,"w") do f
-            f["tailstats_DMC_anconly"] = tailstats_DMC_anconly
             f["tailstats_DMC_unweighted"] = tailstats_DMC_unweighted
             f["tailstats_DMC"] = tailstats_DMC
-            f["cost_anconly"] = cost_anconly
             f["cost_DMC"] = cost_DMC
         end
     end
     if replot
         (
-         tailstats_DMC_anconly,
          tailstats_DMC_unweighted,
          tailstats_DMC,
-         cost_anconly,
          cost_DMC,
         ) = jldopen(statsfile,"r") do f
             (
-             f["tailstats_DMC_anconly"],
              f["tailstats_DMC_unweighted"],
              f["tailstats_DMC"],
-             f["cost_anconly"],
              f["cost_DMC"],
             )
         end
@@ -218,19 +208,60 @@ function compute_plot_tailstats(
         thmax = theme_ax()
         ax = Axis(lout[1,1]; thmax..., xlabel="Return period", ylabel="Return level", xscale=log10, title=figlabel)
 
-        scatterlines!(ax, dtofds.(tailstats_DMC_anconly.retpers), tailstats_DMC_anconly.ccdfcond.levels; color=:dodgerblue, label=@sprintf("Ancestors\n%.1E",dtofds(cost_anconly)),markersize=1)
-        scatterlines!(ax, dtofds.(tailstats_DMC.retpers), tailstats_DMC.ccdfcond.levels; color=:red, label=@sprintf("MS\n%.1E",dtofds(cost_DMC)),markersize=1)
-        scatterlines!(ax, dtofds.(tailstats_ms_unweighted.retpers), tailstats_ms_unweighted.ccdfcond.levels; color=:purple, label="MS\nunweighted",markersize=1)
+        scatterlines!(ax, dtofds.(tailstats_DMC.retpers), tailstats_DMC.ccdfcond.levels; color=:red, label=@sprintf("DMC\n%.1E",dtofds(cost_DMC)),markersize=1)
+        scatterlines!(ax, dtofds.(tailstats_DMC_unweighted.retpers), tailstats_DMC_unweighted.ccdfcond.levels; color=:purple, label="DMC\nunweighted",markersize=1)
         if !isnothing(tailstats_ref)
             scatterlines!(ax, dtofds.(tailstats_ref.retpers), tailstats_ref.ccdfcond.levels; color=:black, label="DS", linestyle=(:dash,:dense), markersize=1)
         end
-        hlines!(ax, scrd.scorelevels; color=:grey79)
         leg = Legend(lout[1,2], ax; theme_legend()...)
         colsize!(lout, 1, Relative(3/4))
         save(figfile,fig)
     end
 end
 
+function plot_aggregate_tailstats(
+        alpm::DiffusionMonteCarloParams,
+        ;
+        statsfiles::Vector{String}, 
+        qoilabel::String, 
+        figlabel::String, 
+        figfile::String, 
+        tailstats_ref=nothing, 
+        replot::Bool=true, 
+        dtofds::Function=identity,
+    ) 
+    get_tast(irun) = jldopen(statsfiles[irun],"r") do f
+        (; (kw=>f[string(kw)] for kw=[:tailstats_DMC_unweighted,:tailstats_DMC,:cost_DMC])...)
+    end
+    Nrun = length(statsfiles)
+    zz = Resemble.unzipnt(map(get_tast, 1:Nrun))
+    (;tailstats_DMC_unweighted,tailstats_DMC,cost_DMC,) = Resemble.unzipnt(map(get_tast, 1:Nrun))
+
+    # Aggregate 
+
+    fig = Figure(size=(550,300))
+    lout = fig[1,1] = GridLayout()
+    thmax = theme_ax()
+    ax = Axis(lout[1,1]; thmax..., xlabel="Return period", ylabel="Return level", xscale=log10, title=figlabel)
+    for irun = 1:Nrun
+        labelargs_DMC = irun==1 ? (; label=@sprintf("DMC\n%.1E",dtofds(mean(cost_DMC)))) : (;)
+        labelargs_DMC_unweighted = irun==1 ? (; label="DMC\nunweighted") : (;)
+        scatterlines!(ax, dtofds.(tailstats_DMC[irun].retpers), tailstats_DMC[irun].ccdfcond.levels; color=:red, labelargs_DMC..., markersize=1)
+        scatterlines!(ax, dtofds.(tailstats_DMC_unweighted[irun].retpers), tailstats_DMC_unweighted[irun].ccdfcond.levels; color=:purple, labelargs_DMC_unweighted..., markersize=1)
+    end
+    # TODO aggregate into a super-ensemble 
+    ccdf_combined = reduce((ccdf1,ccdf2)->combine_ccdfs(ccdf1,ccdf2; normalize=false), getfield.(tailstats_DMC, :ccdfcond))
+    ccdf_combined.excprobs ./= Nrun
+    returnperiod_base = minimum(tast->tast.retpers[1], tailstats_DMC)
+    tailstats_combined = TailStatistics(returnperiod_base, returnperiod_base, ccdf_combined)
+    if !isnothing(tailstats_ref)
+        scatterlines!(ax, dtofds.(tailstats_ref.retpers), tailstats_ref.ccdfcond.levels; color=:black, label=@sprintf("DS\n%.1E",dtofds(maximum(filter(isfinite, tailstats_ref.retpers)))), linestyle=(:dash,:dense), markersize=1)
+        scatterlines!(ax, dtofds.(tailstats_combined.retpers), tailstats_combined.ccdfcond.levels; color=:orange, label=@sprintf("%d×DMC mean\n%.1E", Nrun, dtofds(sum(cost_DMC))), linestyle=(:dash,:dense), markersize=1)
+    end
+    leg = Legend(lout[1,2], ax; theme_legend()...)
+    colsize!(lout, 1, Relative(3/4))
+    save(figfile,fig)
+end
 
 #=
 =#
