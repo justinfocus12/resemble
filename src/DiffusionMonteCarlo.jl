@@ -84,8 +84,9 @@ function initialize_ensemble(
     return ense,scrd
 end
 
-function compute_membscore_softmax(sibling_membscores::Vector{Vector{NFr}}, inversetemp::NFr) where NFr<:Real
-    tilted_membscore_terms = map(membscore->inversetemp*membscore[end], sibling_membscores)
+function compute_membscore_softmax(sibling_membscores::Vector{Vector{NFr}}, sibling_membweights::Vector{NFr}, inversetemp::NFr) where NFr<:Real
+    Nsib = length(sibling_membscores)
+    tilted_membscore_terms = map(isib->inversetemp*sibling_membscores[isib][end]+log(sibling_membweights[isib]), 1:Nsib)
     return softmax(tilted_membscore_terms)
 end
 
@@ -95,7 +96,7 @@ function set_next_split(rule::ExponentialTilt, ense::Ensemble, scrd::DiffusionMo
         Ngen = length(scrd.membs_by_gen)
         membs_leaf = scrd.membs_by_gen[Ngen]
         membweights_leaf = scrd.membweights[membs_leaf] 
-        split_probs = compute_membscore_softmax(scrd.membscores[membs_leaf], alpm.branalpm.nextsplitrule.inversetemp) #softmax(rule.inversetemp.*scrd.membscores[membs_leaf])
+        split_probs = compute_membscore_softmax(scrd.membscores[membs_leaf], membweights_leaf, alpm.branalpm.nextsplitrule.inversetemp) #softmax(rule.inversetemp.*scrd.membscores[membs_leaf])
         membweights_leaf ./= sum(membweights_leaf)
         probs_cum = cumsum(split_probs)
         Us = Random.rand(scrd.rng, NFr, alpm.Nbran)
@@ -103,7 +104,7 @@ function set_next_split(rule::ExponentialTilt, ense::Ensemble, scrd::DiffusionMo
             leaf = searchsortedfirst(probs_cum, Us[i])
             DaSt.enqueue!(
                           scrd.parentqueue, 
-                          (membs_leaf[leaf], scrd.membweights[membs_leaf[leaf]]/split_probs[leaf]),
+                          (membs_leaf[leaf], scrd.membweights[membs_leaf[leaf]]/split_probs[leaf]/alpm.Nbran),
                          )
         end
     end
