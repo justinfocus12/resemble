@@ -38,12 +38,40 @@ Base.@kwdef struct DiffusionMonteCarloScorecard{NFr<:Real} <: AbstractScorecard{
     returnperiod_base::NFr
 
     parentqueue::DaSt.Queue{Tuple{Int64,NFr}} = DaSt.Queue{Tuple{Int64,NFr}}() # stores both parents and their weights 
+    qoi_lineages::Vector{NamedTuple} = []
+                        # NamedTuple{
+                        #            qoinames,
+                        #            NTuple{
+                        #                   Nqoi,
+                        #                   Vector{NFr}
+                        #                  }
+                        #           }
+                        #} where {qoinames,Nqoi} = []
+end
+function terminate(ense::Ensemble, scrd::DiffusionMonteCarloScorecard{NFr}, alpm::DiffusionMonteCarloParams{NFr}, phpm::AbstractPhysicsParams{NFr}) where NFr<:Real
+    return size(ense) == alpm.Ngen * alpm.Nbran
 end
 
 function get_membqois(memb::Int64, scrd::DiffusionMonteCarloScorecard{NFr}) where NFr<:Real
     branrank = scrd.branrank_by_memb[memb]
     home_bran = scrd.bran_by_memb[memb]
     return get_membqois(branrank, scrd.branscrds[home_bran])
+end
+function get_qois_lineage(leafmemb::Int64, ense::Ensemble, scrd::DiffusionMonteCarloScorecard{NFr}, alpm::DiffusionMonteCarloParams{NFr}, phpm::AbstractPhysicsParams{NFr}) where NFr<:Real
+    bran = scrd.bran_by_memb[leafmemb]
+    branscrd = scrd.branscrds[bran]
+    qoinames = alpm.branalpm.qoinames
+    qoi_lineages = (; (qoiname=>DaSt.Stack{Array{NFr}}() for qoiname=qoinames)...)
+    ancs = [leafmemb]
+    while length(ancs) == 1
+        ancqois = get_membqois(scrd.branrank_by_memb[ancs[]], branscrd)
+        for qoiname = qoinames
+            push!(qoi_lineages[qoiname], ancqois[qoiname])
+        end
+        ancs = Graphs.inneighbors(ense.famtree, ancs[])
+    end
+    qois_lineage = (; (qoiname=>reduce(catclip, qoi_lineages[qoiname]) for qoiname=qoinames)...)
+    return qois_lineage
 end
 function fullsize(scrd::DiffusionMonteCarloScorecard{NFr}, alpm::DiffusionMonteCarloParams{NFr}, ) where NFr<:Real
     return alpm.Ngen * alpm.Nbran 
@@ -145,7 +173,7 @@ function evolve_algo_state!(ense::Ensemble, scrd::DiffusionMonteCarloScorecard{N
         end
         ancs = Graphs.inneighbors(ense.famtree, ancs[])
     end
-    qois_lineage = (; (qoiname=>reduce(catclip, qoi_lineages[qoiname]) for qoiname=qoinames)...)
+    qois_lineage = get_qois_lineage(childmemb, ense, scrd, alpm,phpm)
     push!(scrd.membscores, compute_membscore(qois_lineage, alpm, phpm))
     childgen = scrd.gen_by_memb[parentmemb] + 1
     push!(scrd.gen_by_memb,childgen)
@@ -156,6 +184,12 @@ function evolve_algo_state!(ense::Ensemble, scrd::DiffusionMonteCarloScorecard{N
     end
     
     push!(scrd.membweights, childweight)
+    if terminate(ense, scrd, alpm, phpm)
+        for leafmemb = scrd.membs_by_gen[alpm.Ngen]
+            qoi_lineage = get_qois_lineage(leafmemb, ense, scrd, alpm, phpm)
+            push!(scrd.qoi_lineages, qoi_lineage)
+        end
+    end
 end
 
 function compute_plot_tailstats(
@@ -168,20 +202,19 @@ function compute_plot_tailstats(
     if recompute
         Nbran = length(scrd.branscrds)
 
-        ancs = map(bran->scrd.membs_by_bran[bran][1], 1:Nbran)
         qoitarget = (
                      isnothing(qoitarget_spec) ? scrd.membscores : 
-                     isa(qoitarget_spec, Vector{NFr}) ? qoitarget_spec : 
-                     isa(qoitarget_spec, Function) ? map(memb->qoitarget_spec(get_membqois(memb,scrd)), 1:size(ense)) : 
+                     isa(qoitarget_spec, Vector{Vector{NFr}}) ? qoitarget_spec : 
+                     isa(qoitarget_spec, Function) ? map(bran->qoitarget_spec(scrd.qoi_lineages[bran]), 1:Nbran) :
                      error()
                     )
-        membs_valid = scrd.membs_by_gen[alpm.Ngen]
-        peaks_survived = map(memb->maximum(filter(!isnan, scrd.membscores[memb])), membs_valid)
-        weights_survived = scrd.membweights[membs_valid]
-        ccdfcond_emp_unweighted = CCDF_empirical(peaks_survived) 
+        leafmembs = scrd.membs_by_gen[alpm.Ngen]
+        leafpeaks = map(bran->maximum(filter(!isnan, qoitarget[bran])), 1:Nbran)
+        leafweights = scrd.membweights[leafmembs]
+        ccdfcond_emp_unweighted = CCDF_empirical(leafpeaks) 
         tailstats_DMC_unweighted = TailStatistics(scrd.returnperiod_base, NFr(alpm.horizon_pergen*alpm.Ngen), ccdfcond_emp_unweighted)
 
-        ccdfcond_emp = CCDF_empirical_fixedweights(peaks_survived, weights_survived) # unweighted
+        ccdfcond_emp = CCDF_empirical_fixedweights(leafpeaks, leafweights) # unweighted
         tailstats_DMC = TailStatistics(scrd.returnperiod_base, NFr(alpm.horizon_pergen*alpm.Ngen), ccdfcond_emp)
 
         cost_DMC = sum(memb->get_duration(memb, ense), 1:size(ense)) 

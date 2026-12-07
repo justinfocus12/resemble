@@ -26,7 +26,6 @@ function compute_membscore(qois::NamedTuple{qoinames,NTuple{Nqoi,Array{NFr}}}, a
 Base.@kwdef struct MultilevelSplittingScorecard{NFr<:Real} <: AbstractScorecard{NFr}
     # Same structure as BranchingScorecard, but each field gets concatenated 
     # convenience arrays to track tree structure 
-    terminate::Ref{Bool} = Ref(false)
     rng::Random.AbstractRNG = Random.MersenneTwister(914)
     branscrds::Vector{BranchingScorecard{NFr}} 
     levelfluxes::Vector{NFr} 
@@ -53,7 +52,6 @@ function grow_capacity!(scrd::MultilevelSplittingScorecard{NFr}, Nleaf_limit::In
     for branscrd = scrd.branscrds
         branscrd.Nleaf_limit[] = Nleaf_limit
     end
-    scrd.terminate[] = (fullsize(scrd) > Nleaf_limit)
 end
 function terminate(ense::Ensemble, scrd::MultilevelSplittingScorecard{NFr}, alpm::MultilevelSplittingParams{NFr}, phpm::AbstractPhysicsParams{NFr}) where NFr<:Real
     return size(ense) >= fullsize(scrd)
@@ -206,7 +204,6 @@ function evolve_algo_state!(ense::Ensemble, scrd::MultilevelSplittingScorecard{N
         push!(scrd.membweights, 0)
     end
     println("Accepted? $(accept). ")
-    scrd.terminate[] = (size(ense) >= fullsize(scrd))
 end
 
 # --------------- analysis -------------
