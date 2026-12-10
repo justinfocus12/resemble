@@ -198,12 +198,13 @@ function CCDF_empirical_fixedweights(xs::AbstractVector{NFr}, ws::AbstractVector
     end
     Nlev = length(levels)
     excprobs = zeros(NFr, Nlev)
-    weight_leq = cumsum(ws[order])
-    weight_gt = 1 .- weight_leq./weight_leq[end]
+    wscumsum = cumsum(ws[order])
+    weight_lt = vcat(0,wscumsum[1:end-1])
+    weight_geq = 1 .- weight_lt./wscumsum[end]
     Nxgt = N
     for ilev = 1:Nlev
         Nxgt = sum(>(levels[ilev]), xso)
-        excprobs[ilev] = Nxgt>0 ? weight_gt[N-Nxgt+1] : 0 #Nxgt/N
+        excprobs[ilev] = Nxgt>0 ? weight_geq[N-Nxgt+1] : 0 #Nxgt/N
     end
     @infiltrate !all(<=(0), diff(excprobs))
     @infiltrate eltype(levels)!==NFr

@@ -3,10 +3,12 @@
 struct FixedThreshold{NFr<:Real} <: AbstractNextSplitRule 
     threshold::NFr
 end
-struct UniformFluxesUnweighted <: AbstractNextSplitRule end
+struct TowardUniformCrossCounts{NFr<:Real} <: AbstractNextSplitRule end
+function slug(nsr::TowardUniformCrossCounts); return "TUX"; end
 struct CycleThroughLevels{NFr<:Real} <: AbstractNextSplitRule 
     splitfrac::NFr
 end
+function slug(nsr::CycleThroughLevels); return "CTL"; end
 abstract type AbstractSubsetTest end 
 #
 Base.@kwdef struct MultilevelSplittingParams{NFr<:Real} <: AbstractAlgoParams
@@ -17,7 +19,7 @@ Base.@kwdef struct MultilevelSplittingParams{NFr<:Real} <: AbstractAlgoParams
     horizon::Int64
 end
 function slug(alpm::MultilevelSplittingParams{NFr}) where NFr<:Real
-    return "MS_nbr$(alpm.Nbran)_ast$(alpm.ast)-$(alpm.astprepeak ? "PCT" : "TXT")" # peak-cresting time or threshold-crossing time 
+    return "MS_nbr$(alpm.Nbran)_ast$(alpm.ast)-$(alpm.astprepeak ? "PCT" : "TXT")_nsr$(slug(alpm.branalpm.nextsplitrule))" # peak-cresting time or threshold-crossing time 
 end
 
 function compute_membscore(qois::NamedTuple{qoinames,NTuple{Nqoi,Array{NFr}}}, alpm::MultilevelSplittingParams{NFr}, phpm::AbstractPhysicsParams{NFr}) where {NFr<:Real,qoinames,Nqoi} end # Important that this ONLY be a function of qois 
@@ -134,15 +136,16 @@ function set_next_split(rule::FixedThreshold{NFr}, ense::Ensemble, scrd::Multile
     cumsum_weights = cumsum(scrd.membweights[candidate_parents])
     U = rand(scrd.rng, NFr)*cumsum_weights[end]
     parentmemb = candidate_parents[searchsortedfirst(cumsum_weights, U)]
-    println("Threshold = $(rule.threshold), parent's branch = $(scrd.bran_by_memb[parentmemb])")
     # Determine when to split 
     sime_init = get_sime_init(ense.memblist[parentmemb].fdic)
+    sime_term = get_sime_term(ense.memblist[parentmemb].fdic)
     sime_ref = (
                 alpm.astprepeak ? 
                 sime_init - 1 + argmax(replace(scrd.membscores[parentmemb], NaN=>-Inf)) : 
                 get_sime_upcross(rule.threshold, parentmemb, scrd, ense)
                )
-    sime_split = max(sime_init, sime_ref - alpm.ast)
+    sime_split = clamp(round(Int64, (sime_ref - alpm.ast)*(1+0.0*(1*rand(scrd.rng, NFr)-1))), sime_init, sime_ref-1)
+    println("Threshold = $(rule.threshold), AST=$(sime_ref-sime_split),parent's branch = $(scrd.bran_by_memb[parentmemb])")
     weightsum_old = cumsum_weights[end]
     new_weights = vcat(scrd.membweights, scrd.membweights[parentmemb])
     membs_to_downweight = vcat(candidate_parents,size(ense)+1)
@@ -151,13 +154,6 @@ function set_next_split(rule::FixedThreshold{NFr}, ense::Ensemble, scrd::Multile
     return (; parentmemb,sime_split,new_weights,acceptance_test)
 end
 
-function set_next_split(rule::UniformFluxesUnweighted, ense::Ensemble, scrd::MultilevelSplittingScorecard{NFr}, alpm::MultilevelSplittingParams{NFr}, phpm::AbstractPhysicsParams{NFr}) where NFr<:Real
-    fluxes_unweighted = sum(scrd.membscore_peaks .> scrd.scorelevels'; dims=1)[1,:]
-    ilev_target = something(findfirst(==(0), fluxes_unweighted), argmin(diff(fluxes_unweighted)) + 1)
-    ilev_base = ilev_target - 1
-    threshold = scrd.scorelevels[ilev_base]
-    return set_next_split(FixedThreshold(threshold), ense, scrd, alpm, phpm)
-end
 function set_next_split(rule::CycleThroughLevels{NFr}, ense::Ensemble, scrd::MultilevelSplittingScorecard{NFr}, alpm::MultilevelSplittingParams{NFr}, phpm::AbstractPhysicsParams{NFr}) where NFr<:Real
     Nanc = length(scrd.branscrds)
     Nsplit = clamp(round(Int64, rule.splitfrac*Nanc), 1, Nanc-1)
@@ -166,9 +162,19 @@ function set_next_split(rule::CycleThroughLevels{NFr}, ense::Ensemble, scrd::Mul
     Ngen = div(Ndesc,Nsplit)
     ilev_base = 1 + mod(Ngen, levmax)
     threshold = scrd.scorelevels[ilev_base]
+    fluxes_unweighted = sum(scrd.membscore_peaks .> scrd.scorelevels'; dims=1)[1,:]
+    println("fluxes_unweighted' = $(fluxes_unweighted')")
     return set_next_split(FixedThreshold(threshold), ense, scrd, alpm, phpm)
 end
 
+function set_next_split(rule::TowardUniformCrossCounts{NFr}, ense::Ensemble, scrd::MultilevelSplittingScorecard{NFr}, alpm::MultilevelSplittingParams{NFr}, phpm::AbstractPhysicsParams{NFr}) where NFr<:Real
+    fluxes_unweighted = sum(scrd.membscore_peaks .> scrd.scorelevels'; dims=1)[1,:]
+    println("fluxes_unweighted' = $(fluxes_unweighted')")
+    ilev_target = something(findfirst(==(0), fluxes_unweighted), argmin(diff(fluxes_unweighted)./fluxes_unweighted[1:end-1]) + 1)
+    ilev_base = ilev_target - 1
+    threshold = scrd.scorelevels[ilev_base]
+    return set_next_split(FixedThreshold(threshold), ense, scrd, alpm, phpm)
+end
 
 
 
@@ -282,7 +288,7 @@ function compute_plot_tailstats(
                      isa(qoitarget_spec, Function) ? map(memb->qoitarget_spec(get_membqois(memb,scrd)), 1:size(ense)) : 
                      error()
                     )
-        ccdfcond_emp_anconly = CCDF_empirical(scrd.membscore_peaks[ancs]; xlo=scrd.scorelevel_base)
+        ccdfcond_emp_anconly = CCDF_empirical(scrd.membscore_peaks[ancs]; xlo=scrd.scorelevel_base, Nbin=20)
         tailstats_ms_anconly = TailStatistics(scrd.returnperiod_base, NFr(alpm.horizon), ccdfcond_emp_anconly)
         
         membs_valid = findall(>(scrd.scorelevel_base), scrd.membscore_peaks)
