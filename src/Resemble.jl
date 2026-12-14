@@ -1,6 +1,6 @@
 module Resemble
 
-using Printf: @sprintf
+using Printf: @sprintf,@printf
 using Infiltrator: @infiltrate
 using UnPack: @unpack
 using Statistics: quantile, median, mean

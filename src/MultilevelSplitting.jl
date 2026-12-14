@@ -2,7 +2,7 @@
 # - should be flexible enough to allow Bayesian optimization
 struct FixedParent{NFr<:Real} <: AbstractNextSplitRule
     parentmemb::Int64
-    parentpool::NTuple{Nparent,Int64} where Nparent
+    sime_split::Int64
 end
 struct FixedThreshold{NFr<:Real} <: AbstractNextSplitRule 
     threshold::NFr
@@ -16,18 +16,22 @@ function slug(nsr::CycleThroughLevels); return "CTL"; end
 struct AdaptivelyRaiseLevel{NFr<:Real} <: AbstractNextSplitRule 
     splitfrac::NFr
 end
-function slug(nsr::AdaptivelyRaiseLevel{NFr}) where NFr<:Real; return replace(@sprintf("ARL%.1f", nsr.splitfrac), "."=>"p"); end
+function slug(nsr::AdaptivelyRaiseLevel{NFr}) where NFr<:Real; return replace(@sprintf("ARL%g", nsr.splitfrac), "."=>"p"); end
 abstract type AbstractSubsetTest end 
 #
 Base.@kwdef struct MultilevelSplittingParams{NFr<:Real} <: AbstractAlgoParams
     branalpm::BranchingParams{NFr}
     Nbran::Int64 # 
     ast::Int64
+    astran::Int64 # randomly sample within asts, +/-
     astprepeak::Bool
     horizon::Int64
 end
 function slug(alpm::MultilevelSplittingParams{NFr}) where NFr<:Real
-    return "MS_nbr$(alpm.Nbran)_ast$(alpm.ast)-$(alpm.astprepeak ? "PCT" : "TXT")_nsr$(slug(alpm.branalpm.nextsplitrule))" # peak-cresting time or threshold-crossing time 
+    return "MS_nbr$(alpm.Nbran)_ast$(alpm.ast)pm$(alpm.astran)-$(alpm.astprepeak ? "PCT" : "TXT")_nsr$(slug(alpm.branalpm.nextsplitrule))" # peak-cresting time or threshold-crossing time 
+end
+function label(alpm::MultilevelSplittingParams{NFr}, dtofds::Function=identity) where NFr<:Real
+    s = @sprintf("𝐴=%.1f±%.1f, 𝑁=%d", dtofds(alpm.ast), dtofds(alpm.astran), alpm.Nbran)
 end
 
 function compute_membscore(qois::NamedTuple{qoinames,NTuple{Nqoi,Array{NFr}}}, alpm::MultilevelSplittingParams{NFr}, phpm::AbstractPhysicsParams{NFr}) where {NFr<:Real,qoinames,Nqoi} end # Important that this ONLY be a function of qois 
@@ -48,7 +52,8 @@ Base.@kwdef struct MultilevelSplittingScorecard{NFr<:Real} <: AbstractScorecard{
     membscores::Vector{Vector{NFr}} = [] #
     membscore_peaks::Vector{NFr} = []
     membweights::Vector{NFr} = []
-    parentqueue::DaSt.Queue{Tuple{Int64,NFr}} = DaSt.Queue{Tuple{Int64,NFr}}() # stores both parents and their weights 
+    parentpool::Vector{Int64} = []
+    parentqueue::DaSt.Queue{Int64} = DaSt.Queue{Int64}() # stores both parents and their weights 
 end
 function get_membqois(memb::Int64, scrd::MultilevelSplittingScorecard{NFr}) where NFr<:Real
     branrank = scrd.branrank_by_memb[memb]
@@ -71,6 +76,9 @@ function terminate(ense::Ensemble, scrd::MultilevelSplittingScorecard{NFr}, alpm
     end
     # stalled  due to low diversity
     if length(unique(scrd.bran_by_memb[findall(scrd.membscore_peaks .> scrd.scorelevels[end])])) < 2
+        return true
+    end
+    if length(unique(filter(>(scrd.scorelevels[end]), scrd.membscore_peaks))) < 2
         return true
     end
     return false
@@ -130,6 +138,8 @@ function initialize_ensemble(
                                         membscores, 
                                         membscore_peaks, 
                                         membweights,
+                                        parentpool = Int64[],
+                                        parentqueue = DaSt.Queue{Int64}(),
                                        )
     compute_fluxes!(scrd)
     return ense,scrd
@@ -149,23 +159,11 @@ end
 
 function set_next_split(rule::FixedThreshold{NFr}, ense::Ensemble, scrd::MultilevelSplittingScorecard{NFr}, alpm::MultilevelSplittingParams{NFr}, phpm::AbstractPhysicsParams{NFr}) where NFr<:Real
     acceptance_test(membqois, alpm, phpm) = (maximum(filter(!isnan,compute_membscore(membqois, alpm, phpm))) > rule.threshold)
-    parentpool = findall(>(rule.threshold), scrd.membscore_peaks)
-    cumsum_weights = cumsum(scrd.membweights[parentpool])
+    empty!(scrd.parentpool)
+    append!(scrd.parentpool, findall(>(rule.threshold), scrd.membscore_peaks))
+    cumsum_weights = cumsum(scrd.membweights[scrd.parentpool])
     U = rand(scrd.rng, NFr)*cumsum_weights[end]
-    parentmemb = parentpool[searchsortedfirst(cumsum_weights, U)]
-    return set_next_split(FixedParent(parentmemb,parentpool), ense, scrd, alpm, phpm)
-end
-
-function set_next_split(rule::FixedParent{NFr}, ense::Ensemble, scrd::MultilevelSplittingScorecard{NFr}, alpm::MultilevelSplittingParams{NFr}, phpm::AbstractPhyicsParams{NFr}) where NFr<:Real
-    # Determine when to split 
-    parentmemb = rule.parentmemb
-    parentpool = rule.parentpool
-    cumsum_weights = cumsum(scrd.membweights[parentpool])
-    weightsum_old = cumsum_weights[end]
-    new_weights = vcat(scrd.membweights, scrd.membweights[parentmemb])
-    membs_to_downweight = vcat(parentpool,size(ense)+1)
-    weightsum_new = sum(new_weights[membs_to_downweight])
-    new_weights[membs_to_downweight] .*= (weightsum_old / weightsum_new)
+    parentmemb = livemembs[searchsortedfirst(cumsum_weights, U)]
     sime_init = get_sime_init(ense.memblist[parentmemb].fdic)
     sime_term = get_sime_term(ense.memblist[parentmemb].fdic)
     sime_ref = (
@@ -173,9 +171,22 @@ function set_next_split(rule::FixedParent{NFr}, ense::Ensemble, scrd::Multilevel
                 sime_init - 1 + argmax(replace(scrd.membscores[parentmemb], NaN=>-Inf)) : 
                 get_sime_upcross(rule.threshold, parentmemb, scrd, ense)
                )
-    sime_split = clamp(round(Int64, (sime_ref - alpm.ast)*(1+0.0*(1*rand(scrd.rng, NFr)-1))), sime_init, sime_ref-1)
-    println("Threshold = $(rule.threshold), AST=$(sime_ref-sime_split), parent = $(parentmemb) (from branch = $(scrd.bran_by_memb[parentmemb]))")
-    return (; parentmemb,sime_split,new_weights,acceptance_test)
+    ast = alpm.ast + rand(scrd.rng, [-1,0,1])*alpm.astran
+    sime_split = clamp(sime_ref-ast, sime_init, sime_ref-1)
+    childmemb = size(ense)+1
+    new_weights_parentpool,new_weight_childmemb = adjust_weights(parentmemb, childmemb, parentpool, ense, scrd, alpm, phpm)
+    new_weights = vcat(new_weights_parentpool,new_weight_childmemb)
+    return (; parentmemb, sime_split, new_weights, acceptance_test)
+end
+
+function adjust_weights(parentmemb::Int64, childmemb::Int64, parentpool::Vector{Int64}, ense::Ensemble, scrd::MultilevelSplittingScorecard{NFr}, alpm::MultilevelSplittingParams{NFr}, phpm::AbstractPhysicsParams{NFr}) where NFr<:Real
+    # Determine when to split 
+    childweight = scrd.membweights[parentmemb]
+    weightsum_old = sum(scrd.membweights[parentpool]) 
+    reweighting_factor = 1 / (1 + childweight/weightsum_old)
+    new_weights_parentpool = scrd.membweights[parentpool] .* reweighting_factor
+    new_weight_childmemb = childweight * reweighting_factor
+    return new_weights_parentpool,new_weight_childmemb
 end
 
 function set_next_split(rule::CycleThroughLevels{NFr}, ense::Ensemble, scrd::MultilevelSplittingScorecard{NFr}, alpm::MultilevelSplittingParams{NFr}, phpm::AbstractPhysicsParams{NFr}) where NFr<:Real
@@ -194,20 +205,40 @@ end
 function set_next_split(rule::AdaptivelyRaiseLevel{NFr}, ense::Ensemble, scrd::MultilevelSplittingScorecard{NFr}, alpm::MultilevelSplittingParams{NFr}, phpm::AbstractPhysicsParams{NFr}) where NFr<:Real
     if isempty(scrd.parentqueue)
         livemembs = findall(scrd.membscore_peaks .> scrd.scorelevels[end])
-        livescores = scrd.membscore_peaks[candidate_parents]
-        liveorder = argsort(livescores)
-        proposed_new_level = quantile(livescores, rule.splitfrac)
-        num_parents_tokeep = sum(livescores .> proposed_new_level)
-        push!(scrd.scorelevels, proposed_new_level)
-        candidate_parents = livemembs[end-num_parents_tokeep+1:end]
-        order = scrd.randperm(num_parents_tokeep)
-        for k = 1:num_parents_tokeep
-            parentmemb = candidate_parents[order[mod(k-1,num_parents_tokeep)+1]]
-            push!(scrd.parentqueue,(parentmemb,scrd.membweights[parentmemb]))
+        Nlive = length(livemembs)
+        livescores = scrd.membscore_peaks[livemembs]
+        liveorder = sortperm(livescores)
+        Ncull = max(1, floor(Int64,rule.splitfrac*Nlive))
+        Nclone = Nlive - Ncull
+        newlevel = (livescores[liveorder[Ncull]]+livescores[liveorder[Ncull+1]])/2
+        Nclone = sum(>(newlevel), livescores)
+        Ncull = Nlive - Nclone
+        @assert Nclone >= 1
+        push!(scrd.scorelevels, newlevel)
+        empty!(scrd.parentpool)
+        append!(scrd.parentpool, livemembs[liveorder[Ncull+1:end]])
+        randorder = Random.randperm(scrd.rng, Nclone)
+        for k = 1:Nclone
+            parentmemb = scrd.parentpool[randorder[mod(k-1,Nclone)+1]]
+            DaSt.enqueue!(scrd.parentqueue,parentmemb)
         end
     end
-    parentmemb,membweight = DaSt.dequeue!(scrd.parentqueue)
-    return set_next_split(FixedParent(parentmemb,membweight), ense, scrd, alpm, phpm)
+    parentmemb = DaSt.dequeue!(scrd.parentqueue)
+    sime_init = get_sime_init(ense.memblist[parentmemb].fdic)
+    sime_term = get_sime_term(ense.memblist[parentmemb].fdic)
+    sime_ref = (
+                alpm.astprepeak ? 
+                sime_init - 1 + argmax(replace(scrd.membscores[parentmemb], NaN=>-Inf)) : 
+                get_sime_upcross(scrd.scorelevels[end], parentmemb, scrd, ense)
+               )
+    sime_split = clamp(round(Int64, (sime_ref - alpm.ast)*(1+0.0*(1*rand(scrd.rng, NFr)-1))), sime_init, sime_ref-1)
+    childmemb = size(ense)+1
+    new_weights_parentpool,new_weight_childmemb = adjust_weights(parentmemb, childmemb, scrd.parentpool, ense, scrd, alpm, phpm)
+    new_weights = deepcopy(scrd.membweights)
+    new_weights[scrd.parentpool] .= new_weights_parentpool
+    push!(new_weights, new_weight_childmemb)
+    acceptance_test(membqois, alpm, phpm) = (maximum(filter(!isnan,compute_membscore(membqois, alpm, phpm))) > scrd.scorelevels[end])
+    return (; parentmemb, sime_split, new_weights, acceptance_test)
 end
 
 function set_next_split(rule::TowardUniformCrossCounts{NFr}, ense::Ensemble, scrd::MultilevelSplittingScorecard{NFr}, alpm::MultilevelSplittingParams{NFr}, phpm::AbstractPhysicsParams{NFr}) where NFr<:Real
@@ -252,7 +283,12 @@ function evolve_algo_state!(ense::Ensemble, scrd::MultilevelSplittingScorecard{N
     else
         push!(scrd.membweights, 0)
     end
-    println("Accepted? $(accept). ")
+    @printf(
+            "(level,parent,child-parent)score = (%.1E,%.1E,%+.1E)\n", 
+            scrd.scorelevels[end], 
+            scrd.membscore_peaks[parentmemb], 
+            scrd.membscore_peaks[childmemb]-scrd.membscore_peaks[parentmemb]
+           )
 end
 
 # --------------- analysis -------------
@@ -306,8 +342,8 @@ function plot_aggregate_tailstats(
     tailstats_combined = TailStatistics(returnperiod_base, returnperiod_base, ccdf_combined)
     if !isnothing(tailstats_ref)
         scatterlines!(ax, dtofds.(tailstats_ref.retpers), tailstats_ref.ccdfcond.levels; color=:black, label=@sprintf("DS\n%.1E",dtofds(maximum(filter(isfinite, tailstats_ref.retpers)))), linestyle=(:dash,:dense), markersize=1)
-        scatterlines!(ax, dtofds.(tailstats_combined.retpers), tailstats_combined.ccdfcond.levels; color=:orange, label=@sprintf("%d×MS mean\n%.1E", Nrun, dtofds(sum(cost_ms))), linestyle=(:dash,:dense), markersize=1)
     end
+    scatterlines!(ax, dtofds.(tailstats_combined.retpers), tailstats_combined.ccdfcond.levels; color=:orange, label=@sprintf("%d×MS mean\n%.1E", Nrun, dtofds(sum(cost_ms))), linestyle=(:dash,:dense), markersize=1)
     leg = Legend(lout[1,2], ax; theme_legend()...)
     colsize!(lout, 1, Relative(3/4))
     save(figfile,fig)

@@ -90,25 +90,35 @@ end
 
 
 function combine_ccdfs(ccdf1::CCDF{NFr}, ccdf2::CCDF{NFr}; weight1=1.0, weight2=1.0, normalize=true) where NFr<:Real
+    normalizer = NFr(normalize ? weight1+weight2 : 1)
     levels1,levels2 = getfield.((ccdf1,ccdf2), :levels)
     probs1,probs2 = getfield.((ccdf1,ccdf2), :excprobs)
-    N1lo = sum(<(levels2[1]), levels1)
-    N1hi = sum(>(levels2[end]), levels1)
-    N1mid = length(levels1) - N1lo - N1hi
-    N2lo = sum(<(levels1[1]), levels2)
-    N2hi = sum(>(levels1[end]), levels2) 
-    N2mid = length(levels2) - N2lo - N2hi
-    Nlev = N1lo + N1hi + N2lo + N2hi + min(N1mid,N2mid)
-
-    levelmin = min(levels1[1],levels2[1])
-    levelmax = max(ccdf1.levels[end], ccdf2.levels[end])
-    levels = NFr.(collect(range(levelmin, levelmax; length=Nlev)))
-    ccdf1_interp = interp_ccdf(ccdf1,levels)
-    ccdf2_interp = interp_ccdf(ccdf2,levels)
+    levelsmid = NFr.(collect(range(max(levels1[1],levels2[1]), min(levels1[end],levels2[end]); length=60)))
+    levelslo = filter(<(levelsmid[1]), levels1[1]<levels2[1] ? levels1 : levels2)
+    levelshi = filter(>(levelsmid[end]), levels1[end]>levels2[end] ? levels1 : levels2)
+    levels = vcat(levelslo,levelsmid,levelshi)
+    ccdf1_interp,ccdf2_interp = interp_ccdf.((ccdf1,ccdf2),Ref(levels))
+    if levels1[1] < levelsmid[1]
+        Nlo = sum(<(levelsmid[1]),levels1)
+        ccdf1_interp.excprobs[1:Nlo] .= ccdf1.excprobs[1:Nlo]
+    else
+        Nlo = sum(<(levelsmid[1]),levels2)
+        ccdf2_interp.excprobs[1:Nlo] .= ccdf2.excprobs[1:Nlo]
+    end
+    if levels1[end] > levelsmid[end]
+        Nhi = sum(>(levelsmid[end]),levels1)
+        ccdf1_interp.excprobs[end-Nhi+1:end] .= ccdf1.excprobs[end-Nhi+1:end]
+    else
+        Nhi = sum(>(levelsmid[end]),levels2)
+        ccdf2_interp.excprobs[end-Nhi+1:end] .= ccdf2.excprobs[end-Nhi+1:end]
+    end
     ccdf_combined = CCDF(
-                         levels, 
-                         NFr.(weight1.*ccdf1_interp.excprobs .+ weight2.*ccdf2_interp.excprobs) ./ NFr(normalize ? weight1+weight2 : 1)
+                         levels,
+                         NFr.(weight1.*ccdf1_interp.excprobs .+ weight2.*ccdf2_interp.excprobs) ./ normalizer
                         )
+    @assert all(isfinite, ccdf_combined.excprobs)
+    @assert all(<=(0), diff(ccdf_combined.excprobs))
+
     return ccdf_combined
 end
 
