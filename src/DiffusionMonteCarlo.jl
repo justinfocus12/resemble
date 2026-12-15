@@ -242,10 +242,10 @@ function compute_plot_tailstats(
         thmax = theme_ax()
         ax = Axis(lout[1,1]; thmax..., xlabel="Return period", ylabel="Return level", xscale=log10, title=figlabel)
 
-        scatterlines!(ax, dtofds.(tailstats_DMC.retpers), tailstats_DMC.ccdfcond.levels; color=:red, label=@sprintf("DMC\n%.1E",dtofds(cost_DMC)),markersize=1)
-        scatterlines!(ax, dtofds.(tailstats_DMC_unweighted.retpers), tailstats_DMC_unweighted.ccdfcond.levels; color=:purple, label="DMC\nunweighted",markersize=1)
+        scatterlines!(ax, dtofds.(tailstats_DMC.retpers), tailstats_DMC.ccdfcond.levels; color=:red, label=@sprintf("DMC\n%.1E",dtofds(cost_DMC)),markersize=10)
+        scatterlines!(ax, dtofds.(tailstats_DMC_unweighted.retpers), tailstats_DMC_unweighted.ccdfcond.levels; color=:purple, label="DMC\nunweighted",markersize=10)
         if !isnothing(tailstats_ref)
-            scatterlines!(ax, dtofds.(tailstats_ref.retpers), tailstats_ref.ccdfcond.levels; color=:black, label="DS", linestyle=(:dash,:dense), markersize=1)
+            scatterlines!(ax, dtofds.(tailstats_ref.retpers), tailstats_ref.ccdfcond.levels; color=:black, label="DS", linestyle=(:dash,:dense), markersize=10)
         end
         leg = Legend(lout[1,2], ax; theme_legend()...)
         colsize!(lout, 1, Relative(3/4))

@@ -68,13 +68,17 @@ function interp_ccdf(ccdf::CCDF{NFr}, target_levels::Vector{NFr}) where NFr<:Rea
     Nv = length(vs)
     ps = ccdf.excprobs
     qs = zeros(NFr, Nv)
-    ivstart = something(findfirst(>=(us[1]), vs), Nv)
+    ivstart = something(findfirst(>(us[1]), vs), Nv+1)
     if ivstart > 1
         qs[1:ivstart-1] .= (1 + ps[1])/2
     end
-    ivend = something(findlast(<(us[end]), vs), 1)
-    for iv = ivstart:ivend
-        iulo = findlast(<=(vs[iv]), us)
+    ivend = something(findlast(<(us[end]), vs), 0)
+    if ivend < Nv
+        qs[ivend+1:Nv] .= ps[end]/2
+    end
+    for iv = ivstart:1:ivend-1
+        iulo = findlast(<(vs[iv]), us)
+        @infiltrate isnothing(iulo) 
         iuhi = iulo + 1
         distlo = vs[iv] - us[iulo]
         disthi = us[iuhi] - vs[iv]
@@ -100,24 +104,27 @@ function combine_ccdfs(ccdf1::CCDF{NFr}, ccdf2::CCDF{NFr}; weight1=1.0, weight2=
     ccdf1_interp,ccdf2_interp = interp_ccdf.((ccdf1,ccdf2),Ref(levels))
     if levels1[1] < levelsmid[1]
         Nlo = sum(<(levelsmid[1]),levels1)
-        ccdf1_interp.excprobs[1:Nlo] .= ccdf1.excprobs[1:Nlo]
+        ccdf1_interp.excprobs[1:Nlo] .= clamp.(ccdf1.excprobs[1:Nlo], ccdf1_interp.excprobs[Nlo+1],1)
     else
         Nlo = sum(<(levelsmid[1]),levels2)
-        ccdf2_interp.excprobs[1:Nlo] .= ccdf2.excprobs[1:Nlo]
+        ccdf2_interp.excprobs[1:Nlo] .= clamp.(ccdf2.excprobs[1:Nlo], ccdf2_interp.excprobs[Nlo+1],1)
     end
     if levels1[end] > levelsmid[end]
         Nhi = sum(>(levelsmid[end]),levels1)
-        ccdf1_interp.excprobs[end-Nhi+1:end] .= ccdf1.excprobs[end-Nhi+1:end]
+        ccdf1_interp.excprobs[end-Nhi+1:end] .= clamp.(ccdf1.excprobs[end-Nhi+1:end], 0, ccdf1_interp.excprobs[end-Nhi])
     else
         Nhi = sum(>(levelsmid[end]),levels2)
-        ccdf2_interp.excprobs[end-Nhi+1:end] .= ccdf2.excprobs[end-Nhi+1:end]
+        ccdf2_interp.excprobs[end-Nhi+1:end] .= clamp.(ccdf2.excprobs[end-Nhi+1:end], 0, ccdf2_interp.excprobs[end-Nhi])
     end
     ccdf_combined = CCDF(
                          levels,
                          NFr.(weight1.*ccdf1_interp.excprobs .+ weight2.*ccdf2_interp.excprobs) ./ normalizer
                         )
+    for i=2:length(levels)
+        ccdf_combined.excprobs[i] = min(ccdf_combined.excprobs[i-1], ccdf_combined.excprobs[i])
+    end
     @assert all(isfinite, ccdf_combined.excprobs)
-    @assert all(<=(0), diff(ccdf_combined.excprobs))
+    @infiltrate !all(<=(0), diff(ccdf_combined.excprobs))
 
     return ccdf_combined
 end

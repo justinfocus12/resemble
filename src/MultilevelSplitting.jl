@@ -23,7 +23,7 @@ Base.@kwdef struct MultilevelSplittingParams{NFr<:Real} <: AbstractAlgoParams
     branalpm::BranchingParams{NFr}
     Nbran::Int64 # 
     ast::Int64
-    astran::Int64 # randomly sample within asts, +/-
+    astran::Int64 # range of random adjustments to AST 
     astprepeak::Bool
     horizon::Int64
 end
