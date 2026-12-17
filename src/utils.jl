@@ -19,7 +19,7 @@ function ntfromdict(d::Dict{String,T}) where T
     return (; (Symbol(k)=>d[k] for k=keys(d))...)
 end
 
-function unzipnt(v) # v is a homogeneous NamedTuple 
+function unzipnt(v) # v is a collection (vector or tuple) of NamedTuples, allwith the same fields 
     return (; (
                K=>collect(
                           map(
@@ -33,14 +33,14 @@ function unzipnt(v) # v is a homogeneous NamedTuple
 end
 
 # ------ Concatenating quantities of interest -----
-function vcatclip(R1::Vector{NF}, R2::Vector{NF}) where NF<:Number
+function vcatclip(R1::Vector{NF}, R2::Vector{NF}) where NF
     if R1[end] != R2[1]
         error("Endpoints don't match: $(R1[end])!=$(R2[1])")
     end
     return vcat(R1, R2[2:end])
 end
 
-function catclip(U1::Array{NF,ndim}, U2::Array{NF,ndim}; dim::Ornt{Int64}=nothing) where {NF<:Number, ndim}
+function catclip(U1::Array{NF,ndim}, U2::Array{NF,ndim}; dim::Ornt{Int64}=nothing) where {NF, ndim}
     dim = something(dim,ndims(U1))
     return cat(U1, selectdim(U2, dim, 2:size(U2,dim)); dims=dim)
 end

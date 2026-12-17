@@ -280,17 +280,17 @@ function plot_aggregate_tailstats(
     for irun = 1:Nrun
         labelargs_DMC = irun==1 ? (; label=@sprintf("DMC\n%.1E",dtofds(mean(cost_DMC)))) : (;)
         labelargs_DMC_unweighted = irun==1 ? (; label="DMC\nunweighted") : (;)
-        scatterlines!(ax, dtofds.(tailstats_DMC[irun].retpers), tailstats_DMC[irun].ccdfcond.levels; color=:red, labelargs_DMC..., markersize=1)
-        scatterlines!(ax, dtofds.(tailstats_DMC_unweighted[irun].retpers), tailstats_DMC_unweighted[irun].ccdfcond.levels; color=:purple, labelargs_DMC_unweighted..., markersize=1)
+        scatterlines!(ax, dtofds.(tailstats_DMC[irun].retpers), tailstats_DMC[irun].ccdfcond.levels; color=:red, linewidth=0.25, labelargs_DMC..., markersize=1)
+        #scatterlines!(ax, dtofds.(tailstats_DMC_unweighted[irun].retpers), tailstats_DMC_unweighted[irun].ccdfcond.levels; color=:purple, labelargs_DMC_unweighted..., markersize=1)
     end
     # TODO aggregate into a super-ensemble 
     ccdf_combined = reduce((ccdf1,ccdf2)->combine_ccdfs(ccdf1,ccdf2; normalize=false), getfield.(tailstats_DMC, :ccdfcond))
     ccdf_combined.excprobs ./= Nrun
     returnperiod_base = minimum(tast->tast.retpers[1], tailstats_DMC)
     tailstats_combined = TailStatistics(returnperiod_base, returnperiod_base, ccdf_combined)
+    lines!(ax, dtofds.(tailstats_combined.retpers), tailstats_combined.ccdfcond.levels; color=:red, label=@sprintf("%d×DMC mean\n%.1E", Nrun, dtofds(sum(cost_DMC))), linestyle=:solid, linewidth=2)
     if !isnothing(tailstats_ref)
-        scatterlines!(ax, dtofds.(tailstats_ref.retpers), tailstats_ref.ccdfcond.levels; color=:black, label=@sprintf("DS\n%.1E",dtofds(maximum(filter(isfinite, tailstats_ref.retpers)))), linestyle=(:dash,:dense), markersize=1)
-        scatterlines!(ax, dtofds.(tailstats_combined.retpers), tailstats_combined.ccdfcond.levels; color=:orange, label=@sprintf("%d×DMC mean\n%.1E", Nrun, dtofds(sum(cost_DMC))), linestyle=(:dash,:dense), markersize=1)
+        lines!(ax, dtofds.(tailstats_ref.retpers), tailstats_ref.ccdfcond.levels; color=:black, label=@sprintf("DS\n%.1E",dtofds(maximum(filter(isfinite, tailstats_ref.retpers)))), linestyle=(:dash,:dense), )
     end
     leg = Legend(lout[1,2], ax; theme_legend()...)
     colsize!(lout, 1, Relative(3/4))
