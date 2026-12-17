@@ -285,7 +285,10 @@ function plot_aggregate_tailstats(
     end
     # TODO aggregate into a super-ensemble 
     ccdf_combined = reduce((ccdf1,ccdf2)->combine_ccdfs(ccdf1,ccdf2; normalize=false), getfield.(tailstats_DMC, :ccdfcond))
+    levels_combined = ccdf_combined.levels
     ccdf_combined.excprobs ./= Nrun
+    ccdfs_interp = map(ts->interp_ccdf(ts.ccdfcond, levels_combined), tailstats_DMC)
+    ccdf_combined = CCDF(levels_combined, reduce(.+, map(c->c.excprobs./Nrun, ccdfs_interp)))
     returnperiod_base = minimum(tast->tast.retpers[1], tailstats_DMC)
     tailstats_combined = TailStatistics(returnperiod_base, returnperiod_base, ccdf_combined)
     lines!(ax, dtofds.(tailstats_combined.retpers), tailstats_combined.ccdfcond.levels; color=:red, label=@sprintf("%d×DMC mean\n%.1E", Nrun, dtofds(sum(cost_DMC))), linestyle=:solid, linewidth=2)
