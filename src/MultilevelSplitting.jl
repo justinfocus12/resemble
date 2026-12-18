@@ -332,18 +332,21 @@ function plot_aggregate_tailstats(
         labelargs_ms = irun==1 ? (; label=@sprintf("MS\n%.1E",dtofds(mean(cost_ms)))) : (;)
         labelargs_ms_unweighted = irun==1 ? (; label="MS\nunweighted") : (;)
         scatterlines!(ax, dtofds.(tailstats_ms_anconly[irun].retpers), tailstats_ms_anconly[irun].ccdfcond.levels; color=:dodgerblue, labelargs_anconly...,markersize=1)
-        scatterlines!(ax, dtofds.(tailstats_ms[irun].retpers), tailstats_ms[irun].ccdfcond.levels; color=:red, labelargs_ms..., markersize=1)
-        scatterlines!(ax, dtofds.(tailstats_ms_unweighted[irun].retpers), tailstats_ms_unweighted[irun].ccdfcond.levels; color=:purple, labelargs_ms_unweighted..., markersize=1)
+        scatterlines!(ax, dtofds.(tailstats_ms[irun].retpers), tailstats_ms[irun].ccdfcond.levels; color=:red, labelargs_ms..., markersize=1, linewidth=0.25)
+        #scatterlines!(ax, dtofds.(tailstats_ms_unweighted[irun].retpers), tailstats_ms_unweighted[irun].ccdfcond.levels; color=:purple, labelargs_ms_unweighted..., markersize=1)
     end
     # TODO aggregate into a super-ensemble 
     ccdf_combined = reduce((ccdf1,ccdf2)->combine_ccdfs(ccdf1,ccdf2; normalize=false), getfield.(tailstats_ms, :ccdfcond))
     ccdf_combined.excprobs ./= Nrun
+    levels_combined = ccdf_combined.levels
+    ccdfs_interp = map(ts->interp_ccdf(ts.ccdfcond, levels_combined), tailstats_ms)
+    ccdf_combined = CCDF(levels_combined, reduce(.+, map(c->c.excprobs./Nrun, ccdfs_interp)))
     returnperiod_base = minimum(tast->tast.retpers[1], tailstats_ms)
     tailstats_combined = TailStatistics(returnperiod_base, returnperiod_base, ccdf_combined)
     if !isnothing(tailstats_ref)
         scatterlines!(ax, dtofds.(tailstats_ref.retpers), tailstats_ref.ccdfcond.levels; color=:black, label=@sprintf("DS\n%.1E",dtofds(maximum(filter(isfinite, tailstats_ref.retpers)))), linestyle=(:dash,:dense), markersize=1)
     end
-    scatterlines!(ax, dtofds.(tailstats_combined.retpers), tailstats_combined.ccdfcond.levels; color=:orange, label=@sprintf("%d×MS mean\n%.1E", Nrun, dtofds(sum(cost_ms))), linestyle=(:dash,:dense), markersize=1)
+    scatterlines!(ax, dtofds.(tailstats_combined.retpers), tailstats_combined.ccdfcond.levels; color=:red, label=@sprintf("%d×MS mean\n%.1E", Nrun, dtofds(sum(cost_ms))), linestyle=:solid, markersize=1, linewidth=2)
     leg = Legend(lout[1,2], ax; theme_legend()...)
     colsize!(lout, 1, Relative(3/4))
     save(figfile,fig)
@@ -411,8 +414,8 @@ function compute_plot_tailstats(
         ax = Axis(lout[1,1]; thmax..., xlabel="Return period", ylabel="Return level", xscale=log10, title=figlabel)
 
         scatterlines!(ax, dtofds.(tailstats_ms_anconly.retpers), tailstats_ms_anconly.ccdfcond.levels; color=:dodgerblue, label=@sprintf("Ancestors\n%.1E",dtofds(cost_anconly)),markersize=1)
-        scatterlines!(ax, dtofds.(tailstats_ms.retpers), tailstats_ms.ccdfcond.levels; color=:red, label=@sprintf("MS\n%.1E",dtofds(cost_ms)),markersize=1)
-        scatterlines!(ax, dtofds.(tailstats_ms_unweighted.retpers), tailstats_ms_unweighted.ccdfcond.levels; color=:purple, label="MS\nunweighted",markersize=1)
+        scatterlines!(ax, dtofds.(tailstats_ms.retpers), tailstats_ms.ccdfcond.levels; color=:red, label=@sprintf("MS\n%.1E",dtofds(cost_ms)),markersize=1, linewidth=0.25)
+        #scatterlines!(ax, dtofds.(tailstats_ms_unweighted.retpers), tailstats_ms_unweighted.ccdfcond.levels; color=:purple, label="MS\nunweighted",markersize=1)
         if !isnothing(tailstats_ref)
             scatterlines!(ax, dtofds.(tailstats_ref.retpers), tailstats_ref.ccdfcond.levels; color=:black, label="DS", linestyle=(:dash,:dense), markersize=1)
         end
