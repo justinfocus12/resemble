@@ -304,7 +304,7 @@ function get_target_qoisnaps(ense::Ensemble, scrd::MultilevelSplittingScorecard{
 end
 
 function plot_aggregate_tailstats(
-        alpm::MultilevelSplittingParams,
+        alpm::MultilevelSplittingParams{NFr},
         ;
         statsfiles::Vector{String}, 
         qoilabel::String, 
@@ -313,7 +313,7 @@ function plot_aggregate_tailstats(
         tailstats_ref=nothing, 
         replot::Bool=true, 
         dtofds::Function=identity,
-    ) 
+    ) where NFr<:Real
     get_tast(irun) = jldopen(statsfiles[irun],"r") do f
         (; (kw=>f[string(kw)] for kw=[:tailstats_ms_anconly,:tailstats_ms_unweighted,:tailstats_ms,:cost_anconly,:cost_ms])...)
     end
@@ -336,13 +336,12 @@ function plot_aggregate_tailstats(
         #scatterlines!(ax, dtofds.(tailstats_ms_unweighted[irun].retpers), tailstats_ms_unweighted[irun].ccdfcond.levels; color=:purple, labelargs_ms_unweighted..., markersize=1)
     end
     # TODO aggregate into a super-ensemble 
-    ccdf_combined = reduce((ccdf1,ccdf2)->combine_ccdfs(ccdf1,ccdf2; normalize=false), getfield.(tailstats_ms, :ccdfcond))
-    ccdf_combined.excprobs ./= Nrun
-    levels_combined = ccdf_combined.levels
+    levels_lo,levels_hi = zip(map(ts->ts.ccdfcond.levels[[1,end]], tailstats_ms)...)
+    levels_combined = collect(range(minimum(levels_lo)+eps(NFr),maximum(levels_hi)-eps(NFr); length=60))
     ccdfs_interp = map(ts->interp_ccdf(ts.ccdfcond, levels_combined), tailstats_ms)
     ccdf_combined = CCDF(levels_combined, reduce(.+, map(c->c.excprobs./Nrun, ccdfs_interp)))
     returnperiod_base = minimum(tast->tast.retpers[1], tailstats_ms)
-    tailstats_combined = TailStatistics(returnperiod_base, returnperiod_base, ccdf_combined)
+    tailstats_combined = TailStatistics(returnperiod_base, NFr(alpm.horizon), ccdf_combined)
     if !isnothing(tailstats_ref)
         scatterlines!(ax, dtofds.(tailstats_ref.retpers), tailstats_ref.ccdfcond.levels; color=:black, label=@sprintf("DS\n%.1E",dtofds(maximum(filter(isfinite, tailstats_ref.retpers)))), linestyle=(:dash,:dense), markersize=1)
     end

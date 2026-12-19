@@ -247,34 +247,38 @@ function return_period_from_exceedance_probability(exc_prob::Real, time_horizon:
     return -time_horizon / log(1 - exc_prob)
 end
 
-function find_peaks_over_threshold(xs::AbstractVector{NFr}, u::NFr, mingap::Int64) where NFr<:Real
-    ivbegs = Int64[] # start of valleys
-    ivends = Int64[] # ends of valleys
+function find_peaks_over_threshold(xs::AbstractVector{NFr}, u::NFr, pregap::Int64, postgap::Int64) where NFr<:Real
+    peakstarts = Int64[] 
+    peakstops = Int64[] 
 
     N = length(xs)
     Npeak = 0
     
-    ivbeg = 0
-    ivend = 0
-    while Npeak < 1000 && ivend < N-mingap-1
-        ivbeg = ivend + something(findfirst(>(u), @view(xs[ivend+1:N])), N-(ivend+1))
-        ivend = ivbeg + mingap + something(findfirst(<=(u), @view(xs[ivbeg+1:N])), N-(ivbeg+mingap))
-        if ivend > ivbeg && xs[ivbeg]>u
-            push!(ivbegs, ivbeg)
-            push!(ivends, ivend)
+    peakstart = 0
+    peakstop = 0
+    while Npeak < 1000 && peakstop < N-1
+        peakstart = peakstop + pregap + something(findfirst(>(u), @view(xs[peakstop+pregap+1:N])), N-(peakstart+pregap+1))
+        peakstop = peakstart + something(findfirst(<=(u), @view(xs[peakstart:N])), N-peakstart)
+        peakstop = min(N, peakstop+postgap)
+        if peakstop>peakstart && xs[peakstart]>u
+            push!(peakstarts,peakstart)
+            push!(peakstops,peakstop)
             Npeak += 1
         end
     end
 
-    Npeak = length(ivbegs)-1
+    Npeak = length(peakstarts)-1
     println("Npeak = $(Npeak)")
 
     xspeak = zeros(NFr, Npeak)
     itspeak = zeros(Int64, Npeak)
     for ipeak = 1:Npeak
-        itspeak[ipeak] = ivbegs[ipeak]-1 + argmax(xs[ivbegs[ipeak]:ivends[ipeak]-1])
+        itspeak[ipeak] = peakstarts[ipeak]-1 + argmax(xs[peakstarts[ipeak]:peakstops[ipeak]-1])
         xspeak[ipeak] = xs[itspeak[ipeak]]
     end
+
+    @show minimum(diff(itspeak)), pregap, postgap
+    #@infiltrate minimum(diff(itspeak)) < pregap+postgap
 
     return xspeak,itspeak
 end
