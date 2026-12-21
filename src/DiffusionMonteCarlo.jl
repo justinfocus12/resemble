@@ -212,7 +212,7 @@ function compute_plot_tailstats(
         leafpeaks = map(bran->maximum(filter(!isnan, qoitarget[bran])), 1:Nbran)
         leafweights = scrd.membweights[leafmembs]
         ccdfcond_emp_unweighted = CCDF_empirical(leafpeaks) 
-        tailstats_DMC_unweighted = TailStatistics(scrd.returnperiod_base, NFr(alpm.horizon_pergen*alpm.Ngen), ccdfcond_emp_unweighted)
+        tailstats_DMC_unweighted = TailStatistics(scrd.returnperiod_base, NFr(alpm.horizon_pergen*alpm.Ngen), ccdfcond_emp_unweighted; use_poisson_approx=false)
 
         ccdfcond_emp = CCDF_empirical_fixedweights(leafpeaks, leafweights) # unweighted
         tailstats_DMC = TailStatistics(scrd.returnperiod_base, NFr(alpm.horizon_pergen*alpm.Ngen), ccdfcond_emp)

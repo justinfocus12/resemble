@@ -97,7 +97,7 @@ function plot_spaghettus_qoi!(ax::Axis, qoinames::NTuple{Nqoi,Symbol}, qoilabels
 end
 
 function compute_plot_bodystats(
-        qoinames::NTuple{Nqoi,Symbol},
+        qoi_timeavgs::Vector{Vector{NFr}},
         ense::Ensemble,
         scrd::DirectSimulationScorecard{NFr},
         ;
@@ -105,15 +105,15 @@ function compute_plot_bodystats(
         bodystatsfile::String,
         figfile::String,
         qoigrouplabel::String,
-        qoilabels::NTuple{Nqoi,String},
+        qoilabels::Vector{String},
         title=nothing,
         recompute::Bool=true,
         replot::Bool=true,
-    ) where {NFr<:Real,Nqoi}
+        avgwindows::Vector{Int64} = [0],
+    ) where {NFr<:Real,}
     if recompute
-        qois = load_qois(ense, scrd; qoinames)
-        ccdfs = Resemble.mapnt(qoi->Resemble.CCDF_empirical(qoi,32), qois)
-        pdfs = Resemble.mapnt(Resemble.pdf_from_ccdf, ccdfs)
+        ccdfs = map(qoi_timeavg->Resemble.CCDF_empirical(qoi_timeavg,32), qoi_timeavgs)
+        pdfs = map(Resemble.pdf_from_ccdf, ccdfs)
         jldopen(bodystatsfile,"w") do ff
             ff["ccdfs"] = ccdfs
             ff["pdfs"] = pdfs
@@ -125,20 +125,20 @@ function compute_plot_bodystats(
         # Layout: PDF on top, CCDF on bottom
         thmax = theme_ax()
         thmleg = theme_legend()
-        fig = Figure(size=(400,300))
+        fig = Figure(size=(600,400))
         lout = fig[1,1] = GridLayout()
         axpdf = Axis(lout[1,1]; thmax..., yscale=identity, title=title, xlabel=qoigrouplabel, xlabelvisible=false, ylabel="PDF")
         axccdf = Axis(lout[2,1]; thmax..., yscale=log10, title, titlevisible=false, xlabel=qoigrouplabel, ylabel="CCDF")
-        maxspdf = zeros(NFr,length(qoinames))
+        maxspdf = zeros(NFr,length(qoi_timeavgs))
         minpdf = NFr(Inf)
         minccdf = NFr(Inf)
-        for (i_qoiname,qoiname) in enumerate(qoinames)
-            colargs = (; color=i_qoiname,colormap=:managua,colorrange=length(qoinames).*(0,1))
-            lines!(axpdf, midlevels(ccdfs[qoiname].levels), pdfs[qoiname]; colargs..., label=qoilabels[i_qoiname])
-            lines!(axccdf, ccdfs[qoiname].levels, ccdfs[qoiname].excprobs; colargs..., label=qoilabels[i_qoiname])
-            minpdf = min(minpdf,minimum(filter(>(0), pdfs[qoiname])))
-            maxspdf[i_qoiname] = maximum(pdfs[qoiname])
-            minccdf = min(minccdf,minimum(filter(>(0), ccdfs[qoiname].excprobs)))
+        for i_qoi = 1:length(qoi_timeavgs)
+            colargs = (; color=i_qoi,colormap=:managua,colorrange=length(qoi_timeavgs).*(0,1))
+            lines!(axpdf, midlevels(ccdfs[i_qoi].levels), pdfs[i_qoi]; colargs..., label=qoilabels[i_qoi])
+            lines!(axccdf, ccdfs[i_qoi].levels, ccdfs[i_qoi].excprobs; colargs..., label=qoilabels[i_qoi])
+            minpdf = min(minpdf,minimum(filter(>(0), pdfs[i_qoi])))
+            maxspdf[i_qoi] = maximum(pdfs[i_qoi])
+            minccdf = min(minccdf,minimum(filter(>(0), ccdfs[i_qoi].excprobs)))
         end
         ylims!(axpdf, 0, min(maximum(maxspdf), 3*minimum(maxspdf)))
         ylims!(axccdf, minccdf, 1)
@@ -165,14 +165,12 @@ function compute_plot_tailstats(
         qoitailstats = Vector{NamedTuple}()
         rng = Random.MersenneTwister(2958)
         for blocksize = blocksizes
-            threshold_cquantile = -NFr(expm1(-9/blocksize))
-            @show threshold_cquantile
-            tasts = estimate_tailstats_evt(qoisnaps, blocksize, threshold_cquantile)
+            tasts = estimate_tailstats_evt(qoisnaps, blocksize)
             push!(qoitailstats, (; blocksize, tasts...))
         end
         jldopen(tailstatsfile,"w") do f; f["qoitailstats"] = qoitailstats; end
     else
-        qoitailstats = jldopen(statsfile,"r") do f; f["qoitailstats"]; end
+        qoitailstats = jldopen(tailstatsfile,"r") do f; f["qoitailstats"]; end
     end
     (;
      tast_all_emp,
@@ -185,7 +183,7 @@ function compute_plot_tailstats(
     ) = Resemble.unzipnt(qoitailstats) 
     if replot
         thmax = theme_ax()
-        fig = Figure(size=(750,500))
+        fig = Figure(size=(600,400))
         lout = fig[1,1] = GridLayout()
         ax_gev,ax_gpd = [Axis(lout[i,1]; thmax..., ylabel="Return level", title=title, xscale=log10, xlabel="Return period", xlabelvisible=false, xticklabelsvisible=false, ) for i=1:2]
         for (ax,tast_emp,tast_evt,evtpar) = (
@@ -199,7 +197,7 @@ function compute_plot_tailstats(
                 scatter!(ax, dtofds.(round.(Int64,tast_emp[ibl].retpers[idx_emp])), tast_emp[ibl].ccdfcond.levels[idx_emp]; marker=:star6, markersize=5+1.5*(length(blocksizes)-ibl), colargs...)
                 label_pref = @sprintf("%.1E", dtofds.(round.(Int64,tast_evt[ibl].retpers[1])))
                 lines!(ax, dtofds.(round.(Int64,tast_evt[ibl].retpers[idx_evt])), tast_evt[ibl].ccdfcond.levels[idx_evt]; color=ibl, colargs..., label=@sprintf("%s, %s",label_pref, slug(evtpar[ibl])))
-                hlines!(ax, tast_evt[ibl].ccdfcond.levels[1]; colargs...)
+                #hlines!(ax, tast_evt[ibl].ccdfcond.levels[1]; colargs...)
                 @infiltrate any(<(tast_evt[ibl].ccdfcond.levels[1]), tast_evt[ibl].ccdfcond.levels[idx_evt])
                 retper_max = max(retper_max, maximum(filter(isfinite,tast_emp[ibl].retpers)))
             end

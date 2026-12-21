@@ -288,11 +288,15 @@ struct TailStatistics{NFr<:Real}
     ccdfcond::CCDF{NFr} # first entry should be 1 
     retpers::Vector{NFr} 
 end
-function TailStatistics(baseline_return_period::NFr, time_horizon::NFr, ccdfcond_per_time_horizon::CCDF{NFr}) where NFr<:Real
+function TailStatistics(baseline_return_period::NFr, time_horizon::NFr, ccdfcond_per_time_horizon::CCDF{NFr}; use_poisson_approx=false) where NFr<:Real
     retpers = fill(NFr(NaN), length(ccdfcond_per_time_horizon.levels))
-    retpers[1] = baseline_return_period
+    retpers[1] = use_poisson_approx ? time_horizon : baseline_return_period
     idx = 1 .+ findall(ccdfcond_per_time_horizon.excprobs[2:end] .> 0)
-    retpers[idx] .= baseline_return_period ./ ccdfcond_per_time_horizon.excprobs[idx]
+    if use_poisson_approx
+        retpers[idx] .= -time_horizon ./ log1p.(-ccdfcond_per_time_horizon.excprobs[idx])
+    else
+        retpers[idx] .= baseline_return_period ./ ccdfcond_per_time_horizon.excprobs[idx]
+    end
     return TailStatistics(ccdfcond_per_time_horizon, retpers)
 end
 function TailStatistics(gevpar::GEVParams, blocksize::Int64, levels::Vector{NFr}) where NFr<:Real
@@ -325,7 +329,7 @@ function TailStatistics(gpdpar::GPDParams, threshold_return_period::NFr, levels:
 end
     
 
-function estimate_tailstats_evt(qoisnaps::Vector{NFr}, blocksize::Int64, threshold_cquantile::NFr; Nboot=100) where NFr<:Real
+function estimate_tailstats_evt(qoisnaps::Vector{NFr}, blocksize::Int64, ; Nboot=100) where NFr<:Real
 
     ccdf_all_emp = CCDF_empirical(filter(>(-Inf), qoisnaps); Nbin=min(257,length(qoisnaps))) # Nbin=60)
     tast_all_emp = TailStatistics(NFr(1), NFr(1), ccdf_all_emp)
@@ -341,8 +345,8 @@ function estimate_tailstats_evt(qoisnaps::Vector{NFr}, blocksize::Int64, thresho
     tast_bmx_gev = TailStatistics(gevpar, blocksize, ccdf_bmx_emp.levels)
 
     # GPD analysis
-    threshold = quantile(qoisnaps, 1-threshold_cquantile)
-    qoispeak,itspeak = Resemble.find_peaks_over_threshold(qoisnaps,threshold,div(blocksize,2))
+    threshold = NFr(quantile(qoisnaps, 1-1/blocksize)) #1-threshold_cquantile)
+    qoispeak,itspeak = Resemble.find_peaks_over_threshold(qoisnaps,threshold,div(blocksize,2),div(blocksize,2))
     @show threshold,length(itspeak)
     @infiltrate length(itspeak)<=5
     threshold_return_period = mean(diff(itspeak))
