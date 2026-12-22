@@ -139,10 +139,10 @@ function theme_legend()
     return thmleg
 end
 
-function theme_ax()
+function theme_ax(; labelinflation=1.0)
     thmax = (;
-             xlabelsize=10, ylabelsize=10, titlesize=12,
-             xticklabelsize=8, yticklabelsize=8, 
+             xlabelsize=10*labelinflation, ylabelsize=10*labelinflation, titlesize=12*labelinflation,
+             xticklabelsize=8*labelinflation, yticklabelsize=8*labelinflation, 
              xlabelfont="Menlo", xticklabelfont="Menlo", ylabelfont="Menlo", yticklabelfont="Menlo", titlefont="Menlo",
              xgridvisible=false, ygridvisible=false,
             )

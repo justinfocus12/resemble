@@ -123,17 +123,17 @@ function compute_plot_bodystats(
         ccdfs,pdfs = jldopen(bodystatsfile,"r") do ff; ff["ccdfs"],ff["pdfs"]; end
         midlevels(levs) = (levs[1:end-1].+levs[2:end])./2
         # Layout: PDF on top, CCDF on bottom
-        thmax = theme_ax()
+        thmax = theme_ax(; labelinflation=1.4)
         thmleg = theme_legend()
-        fig = Figure(size=(600,400))
+        fig = Figure(size=(450,400))
         lout = fig[1,1] = GridLayout()
-        axpdf = Axis(lout[1,1]; thmax..., yscale=identity, title=title, xlabel=qoigrouplabel, xlabelvisible=false, ylabel="PDF")
+        axpdf = Axis(lout[1,1]; thmax..., yscale=identity, title=title, xlabel=qoigrouplabel, xlabelvisible=false, xticklabelsvisible=false, ylabel="PDF")
         axccdf = Axis(lout[2,1]; thmax..., yscale=log10, title, titlevisible=false, xlabel=qoigrouplabel, ylabel="CCDF")
         maxspdf = zeros(NFr,length(qoi_timeavgs))
         minpdf = NFr(Inf)
         minccdf = NFr(Inf)
         for i_qoi = 1:length(qoi_timeavgs)
-            colargs = (; color=i_qoi,colormap=:managua,colorrange=length(qoi_timeavgs).*(0,1))
+            colargs = (; color=i_qoi,colormap=:managua,colorrange=length(qoi_timeavgs).*(0,1),linewidth=2)
             lines!(axpdf, midlevels(ccdfs[i_qoi].levels), pdfs[i_qoi]; colargs..., label=qoilabels[i_qoi])
             lines!(axccdf, ccdfs[i_qoi].levels, ccdfs[i_qoi].excprobs; colargs..., label=qoilabels[i_qoi])
             minpdf = min(minpdf,minimum(filter(>(0), pdfs[i_qoi])))
@@ -142,9 +142,9 @@ function compute_plot_bodystats(
         end
         ylims!(axpdf, 0, min(maximum(maxspdf), 3*minimum(maxspdf)))
         ylims!(axccdf, minccdf, 1)
-        leg = Legend(lout[1,2], axpdf, qoigrouplabel; thmleg...)
-        colsize!(lout,1,Relative(2/3))
-        colgap!(lout,1,0)
+        axislegend(axpdf, qoigrouplabel; position=:rt, thmleg...)
+        #leg = Legend(lout[1,2], axpdf, qoigrouplabel; thmleg...)
+        rowgap!(lout, 1, 10)
         save(figfile, fig)
     end
 end
@@ -157,7 +157,8 @@ function compute_plot_tailstats(
         blocksizes::Vector{Int64},
         tailstatsfile::String,
         figfile::String,
-        title::String="",
+        title::String,
+        ylabel::String,
         recompute::Bool=true,
         replot::Bool=true,
     ) where NFr<:Real
@@ -165,8 +166,12 @@ function compute_plot_tailstats(
         qoitailstats = Vector{NamedTuple}()
         rng = Random.MersenneTwister(2958)
         for blocksize = blocksizes
-            tasts = estimate_tailstats_evt(qoisnaps, blocksize)
-            push!(qoitailstats, (; blocksize, tasts...))
+            try
+                tasts = estimate_tailstats_evt(qoisnaps, blocksize)
+                push!(qoitailstats, (; blocksize, tasts...))
+            catch err
+                println("block size $(blocksize) no good")
+            end
         end
         jldopen(tailstatsfile,"w") do f; f["qoitailstats"] = qoitailstats; end
     else
@@ -181,14 +186,18 @@ function compute_plot_tailstats(
      tast_pot_gpd,
      gpdpar,
     ) = Resemble.unzipnt(qoitailstats) 
+    blocksizes = [qts.blocksize for qts=qoitailstats]
     if replot
         thmax = theme_ax()
+        evtparsymbs = ["μ","σ","ξ"]
         fig = Figure(size=(600,400))
         lout = fig[1,1] = GridLayout()
-        ax_gev,ax_gpd = [Axis(lout[i,1]; thmax..., ylabel="Return level", title=title, xscale=log10, xlabel="Return period", xlabelvisible=false, xticklabelsvisible=false, ) for i=1:2]
-        for (ax,tast_emp,tast_evt,evtpar) = (
-                                             (ax_gev,tast_bmx_emp,tast_bmx_gev,gevpar),
-                                             (ax_gpd,tast_pot_emp,tast_pot_gpd,gpdpar)
+        ax_gev,ax_gpd = [Axis(lout[(3*i-2):(3*i),1]; thmax..., ylabel=ylabel, title=title, xscale=log10, xlabel="Return period", xlabelvisible=false, xticklabelsvisible=true, ) for i=1:2]
+        axs_gevpar = [Axis(lout[i,2]; thmax..., xlabel="block size", xlabelvisible=false, xticklabelsvisible=(i==3), ylabel=evtparsymbs[i], ylabelrotation=0, xscale=log10, title="GEV", titlevisible=(i==1)) for i=1:3]
+        axs_gpdpar = [Axis(lout[3+i,2]; thmax..., xlabel="block size", xlabelvisible=(i==3), xticklabelsvisible=(i==3), ylabel=evtparsymbs[i], ylabelrotation=0, xscale=log10, title="GPD", titlevisible=(i==1)) for i=1:3]
+        for (ax,tast_emp,tast_evt,evtpar,axs_evtpar) = (
+                                             (ax_gev,tast_bmx_emp,tast_bmx_gev,gevpar,axs_gevpar),
+                                             (ax_gpd,tast_pot_emp,tast_pot_gpd,gpdpar,axs_gpdpar)
                                             )
             retper_max = 0
             for (ibl,blocksize) in enumerate(blocksizes)
@@ -200,17 +209,23 @@ function compute_plot_tailstats(
                 #hlines!(ax, tast_evt[ibl].ccdfcond.levels[1]; colargs...)
                 @infiltrate any(<(tast_evt[ibl].ccdfcond.levels[1]), tast_evt[ibl].ccdfcond.levels[idx_evt])
                 retper_max = max(retper_max, maximum(filter(isfinite,tast_emp[ibl].retpers)))
+                for (ipar,par) in enumerate(fieldnames(typeof(evtpar[ibl])))
+                    scatter!(axs_evtpar[ipar], blocksize, getfield(evtpar[ibl], par); color=ibl, colargs...)
+                end
+                # TODO see if this works 
             end
             xlims!(ax, dtofds.([blocksizes[1],ceil(Int64,retper_max)]))
         end
         thmleg = theme_legend()
-        leg_gev = Legend(lout[1,2], ax_gev, "block size, GEV(μ,σ,ξ)"; thmleg..., framevisible=true)
-        leg_gpd = Legend(lout[2,2], ax_gpd, "μ-return period, GPD(μ,σ,ξ)"; thmleg..., framevisible=true)
-        colsize!(lout, 1, Relative(3/5))
-        rowgap!(lout,1,0)
-        colgap!(lout,1,0)
-        ax_gpd.xlabelvisible = ax_gpd.xticklabelsvisible = true
-        ax_gpd.titlevisible = false
+        colsize!(lout, 1, Relative(1/2))
+        hlines!(axs_gevpar[3], 0; color=:black, linestyle=(:dash,:dense))
+        hlines!(axs_gpdpar[3], 0; color=:black, linestyle=(:dash,:dense))
+        for i=1:3; linkyaxes!(axs_gevpar[i], axs_gpdpar[i]); end
+        rowgap!.(Ref(lout),[1,2,3,4,5],0)
+        colgap!(lout,1,10)
+        ax_gpd.xlabelvisible = true
+        ax_gev.titlevisible = true
+        ax_gpd.titlevisible = true
         linkaxes!(ax_gev,ax_gpd)
         save(figfile, fig)
     end
