@@ -130,13 +130,20 @@ function subscr(k::Int64)
     return ss
 end
 
-function theme_legend()
+function theme_legend(; labelinflation=1.0)
     thmleg = (;
-              titlesize=12, labelsize=10,
+              titlesize=12*labelinflation, labelsize=10*labelinflation,
               labelfont="Menlo", titlefont="Menlo",
               framevisible=false,
              )
     return thmleg
+end
+
+function theme_label()
+    thmlab = (;
+              fontsize=12, halign=:center, font="Menlo",
+             )
+    return thmlab
 end
 
 function theme_ax(; labelinflation=1.0)

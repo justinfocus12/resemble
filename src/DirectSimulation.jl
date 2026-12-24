@@ -158,7 +158,7 @@ function compute_plot_tailstats(
         tailstatsfile::String,
         figfile::String,
         title::String,
-        ylabel::String,
+        qoilabel::String,
         recompute::Bool=true,
         replot::Bool=true,
     ) where NFr<:Real
@@ -187,14 +187,17 @@ function compute_plot_tailstats(
      gpdpar,
     ) = Resemble.unzipnt(qoitailstats) 
     blocksizes = [qts.blocksize for qts=qoitailstats]
+    blocksizeticks = (dtofds.(blocksizes), map(b->@sprintf("%d", dtofds(b)), blocksizes))
     if replot
-        thmax = theme_ax()
+        thmax = theme_ax(labelinflation=1.2)
         evtparsymbs = ["μ","σ","ξ"]
-        fig = Figure(size=(600,400))
+        fig = Figure(size=(500,400))
         lout = fig[1,1] = GridLayout()
-        ax_gev,ax_gpd = [Axis(lout[(3*i-2):(3*i),1]; thmax..., ylabel=ylabel, title=title, xscale=log10, xlabel="Return period", xlabelvisible=false, xticklabelsvisible=true, ) for i=1:2]
-        axs_gevpar = [Axis(lout[i,2]; thmax..., xlabel="block size", xlabelvisible=false, xticklabelsvisible=(i==3), ylabel=evtparsymbs[i], ylabelrotation=0, xscale=log10, title="GEV", titlevisible=(i==1)) for i=1:3]
-        axs_gpdpar = [Axis(lout[3+i,2]; thmax..., xlabel="block size", xlabelvisible=(i==3), xticklabelsvisible=(i==3), ylabel=evtparsymbs[i], ylabelrotation=0, xscale=log10, title="GPD", titlevisible=(i==1)) for i=1:3]
+        lab = Label(lout[1,1:2], qoilabel; theme_label()...)
+        ax_gev = Axis(lout[2:4,1]; thmax..., title=title, xscale=log10, xlabel="Return period", xlabelvisible=false, xticklabelsvisible=false, titlevisible=false, ylabel="GEV", ylabelrotation=0)
+        ax_gpd = Axis(lout[5:7,1]; thmax..., title=title, xscale=log10, xlabel="Return period", xlabelvisible=false, xticklabelsvisible=true, titlevisible=false, ylabel="GPD", ylabelrotation=0)
+        axs_gevpar = [Axis(lout[1+i,2]; thmax..., xlabel="block size", xlabelvisible=false, xticklabelsvisible=false, xticks=blocksizeticks, ylabel=evtparsymbs[i], ylabelrotation=0, xscale=log10, title="GEV", titlevisible=false, yticks=LinearTicks(3)) for i=1:3]
+        axs_gpdpar = [Axis(lout[4+i,2]; thmax..., xlabel="block size", xlabelvisible=(i==3), xticklabelsvisible=(i==3), xticks=blocksizeticks, ylabel=evtparsymbs[i], ylabelrotation=0, xscale=log10, title="GPD", titlevisible=false, yticks=LinearTicks(3)) for i=1:3]
         for (ax,tast_emp,tast_evt,evtpar,axs_evtpar) = (
                                              (ax_gev,tast_bmx_emp,tast_bmx_gev,gevpar,axs_gevpar),
                                              (ax_gpd,tast_pot_emp,tast_pot_gpd,gpdpar,axs_gpdpar)
@@ -210,22 +213,23 @@ function compute_plot_tailstats(
                 @infiltrate any(<(tast_evt[ibl].ccdfcond.levels[1]), tast_evt[ibl].ccdfcond.levels[idx_evt])
                 retper_max = max(retper_max, maximum(filter(isfinite,tast_emp[ibl].retpers)))
                 for (ipar,par) in enumerate(fieldnames(typeof(evtpar[ibl])))
-                    scatter!(axs_evtpar[ipar], blocksize, getfield(evtpar[ibl], par); color=ibl, colargs...)
+                    scatter!(axs_evtpar[ipar], dtofds(blocksize), getfield(evtpar[ibl], par); color=ibl, colargs...)
                 end
                 # TODO see if this works 
             end
             xlims!(ax, dtofds.([blocksizes[1],ceil(Int64,retper_max)]))
         end
         thmleg = theme_legend()
+        rowsize!(lout, 1, Relative(1/6))
         colsize!(lout, 1, Relative(1/2))
         hlines!(axs_gevpar[3], 0; color=:black, linestyle=(:dash,:dense))
         hlines!(axs_gpdpar[3], 0; color=:black, linestyle=(:dash,:dense))
         for i=1:3; linkyaxes!(axs_gevpar[i], axs_gpdpar[i]); end
-        rowgap!.(Ref(lout),[1,2,3,4,5],0)
+        rowgap!.(Ref(lout),[1,2,3,5,6],0)
+        rowgap!(lout, 4, 15)
         colgap!(lout,1,10)
+        colsize!(lout, 1, Relative(3/5))
         ax_gpd.xlabelvisible = true
-        ax_gev.titlevisible = true
-        ax_gpd.titlevisible = true
         linkaxes!(ax_gev,ax_gpd)
         save(figfile, fig)
     end

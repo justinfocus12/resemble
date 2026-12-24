@@ -13,7 +13,8 @@ function slug(alpm::DiffusionMonteCarloParams{NFr}) where NFr<:Real
     return replace(@sprintf("DMC_nbr%d_gen%d_hrz%d_ivt%.1f", alpm.Nbran, alpm.Ngen, alpm.horizon_pergen, alpm.branalpm.nextsplitrule.inversetemp), "."=>"p")
 end
 function label(alpm::DiffusionMonteCarloParams{NFr}) where NFr<:Real
-    return @sprintf("DMC, 𝑁=%d, tilt=%.1f", alpm.Nbran, alpm.branalpm.nextsplitrule.inversetemp)
+    tilt = alpm.branalpm.nextsplitrule.inversetemp
+    return @sprintf("DMC, 𝑁 = %d, β = %.1f%s", alpm.Nbran, tilt, tilt==0 ? " (UNTILTED)" : "", )
 end
 function compute_membscore(
         qois_lineage, #::NamedTuple{qoinames,NTuple{Nqoi,Array{NFr}}}, # full history of qois
@@ -198,6 +199,7 @@ function compute_plot_tailstats(
         qoitarget_spec::Union{Nothing,Vector{NFr},Function},
         qoilabel::String, figlabel::String, statsfile::String, figfile::String, 
         tailstats_ref=nothing, recompute::Bool=true, replot::Bool=true, dtofds::Function=identity,
+        labelinflation::Number=1,
     ) where NFr<:Real
     if recompute
         Nbran = length(scrd.branscrds)
@@ -239,15 +241,15 @@ function compute_plot_tailstats(
 
         fig = Figure(size=(550,300))
         lout = fig[1,1] = GridLayout()
-        thmax = theme_ax()
-        ax = Axis(lout[1,1]; thmax..., xlabel="Return period", ylabel="Return level", xscale=log10, title=figlabel)
+        thmax = theme_ax(; labelinflation)
+        ax = Axis(lout[1,1]; thmax..., xlabel="Return period", ylabel=qoilabel, ylabelrotation=0, xscale=log10, title=figlabel)
 
         scatterlines!(ax, dtofds.(tailstats_DMC.retpers), tailstats_DMC.ccdfcond.levels; color=:red, label=@sprintf("DMC\n%.1E",dtofds(cost_DMC)),markersize=1)
         #scatterlines!(ax, dtofds.(tailstats_DMC_unweighted.retpers), tailstats_DMC_unweighted.ccdfcond.levels; color=:purple, label="DMC\nunweighted",markersize=10)
         if !isnothing(tailstats_ref)
             scatterlines!(ax, dtofds.(tailstats_ref.retpers), tailstats_ref.ccdfcond.levels; color=:black, label="DS", linestyle=(:dash,:dense), markersize=1)
         end
-        leg = Legend(lout[1,2], ax; theme_legend()...)
+        leg = Legend(lout[1,2], ax; theme_legend(; labelinflation)...)
         colsize!(lout, 1, Relative(3/4))
         save(figfile,fig)
     end
@@ -263,6 +265,7 @@ function plot_aggregate_tailstats(
         tailstats_ref=nothing, 
         replot::Bool=true, 
         dtofds::Function=identity,
+        labelinflation::Number=1,
     ) 
     get_tast(irun) = jldopen(statsfiles[irun],"r") do f
         (; (kw=>f[string(kw)] for kw=[:tailstats_DMC_unweighted,:tailstats_DMC,:cost_DMC])...)
@@ -273,12 +276,12 @@ function plot_aggregate_tailstats(
 
     # Aggregate 
 
-    fig = Figure(size=(550,300))
+    fig = Figure(size=(450,300))
     lout = fig[1,1] = GridLayout()
-    thmax = theme_ax()
-    ax = Axis(lout[1,1]; thmax..., xlabel="Return period", ylabel="Return level", xscale=log10, title=figlabel)
+    thmax = theme_ax(; labelinflation)
+    ax = Axis(lout[1,1]; thmax..., xlabel="Return period", ylabel=qoilabel, ylabelrotation=0, xscale=log10, title=figlabel)
     for irun = 1:Nrun
-        labelargs_DMC = irun==1 ? (; label=@sprintf("DMC\n%.1E",dtofds(mean(cost_DMC)))) : (;)
+        labelargs_DMC = irun==1 ? (; label=@sprintf("DMC\n%.1E",dtofds(mean(cost_DMC)))) :
         labelargs_DMC_unweighted = irun==1 ? (; label="DMC\nunweighted") : (;)
         scatterlines!(ax, dtofds.(tailstats_DMC[irun].retpers), tailstats_DMC[irun].ccdfcond.levels; color=:red, linewidth=0.25, labelargs_DMC..., markersize=1)
         #scatterlines!(ax, dtofds.(tailstats_DMC_unweighted[irun].retpers), tailstats_DMC_unweighted[irun].ccdfcond.levels; color=:purple, labelargs_DMC_unweighted..., markersize=1)
@@ -295,8 +298,7 @@ function plot_aggregate_tailstats(
     if !isnothing(tailstats_ref)
         lines!(ax, dtofds.(tailstats_ref.retpers), tailstats_ref.ccdfcond.levels; color=:black, label=@sprintf("DS\n%.1E",dtofds(maximum(filter(isfinite, tailstats_ref.retpers)))), linestyle=(:dash,:dense), )
     end
-    leg = Legend(lout[1,2], ax; theme_legend()...)
-    colsize!(lout, 1, Relative(3/4))
+    leg = axislegend(ax; position=:rb, theme_legend(; labelinflation)...)
     save(figfile,fig)
 end
 

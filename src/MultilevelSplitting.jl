@@ -30,8 +30,13 @@ end
 function slug(alpm::MultilevelSplittingParams{NFr}) where NFr<:Real
     return "MS_nbr$(alpm.Nbran)_ast$(alpm.ast)pm$(alpm.astran)-$(alpm.astprepeak ? "PCT" : "TXT")_nsr$(slug(alpm.branalpm.nextsplitrule))" # peak-cresting time or threshold-crossing time 
 end
-function label(alpm::MultilevelSplittingParams{NFr}, dtofds::Function=identity) where NFr<:Real
-    s = @sprintf("𝐴=%.1f±%.1f, 𝑁=%d", dtofds(alpm.ast), dtofds(alpm.astran), alpm.Nbran)
+function label(alpm::MultilevelSplittingParams{NFr}, dtofds::Function=identity; shorthand=false) where NFr<:Real
+    if shorthand
+        s = @sprintf("MS, 𝐴 = %.1f, 𝑁 = %d", dtofds(alpm.ast), alpm.Nbran)
+    else
+        s = @sprintf("MS, 𝐴 = %.1f±%.1f, 𝑁 = %d", dtofds(alpm.ast), dtofds(alpm.astran), alpm.Nbran)
+    end
+    return s
 end
 
 function compute_membscore(qois::NamedTuple{qoinames,NTuple{Nqoi,Array{NFr}}}, alpm::MultilevelSplittingParams{NFr}, phpm::AbstractPhysicsParams{NFr}) where {NFr<:Real,qoinames,Nqoi} end # Important that this ONLY be a function of qois 
@@ -313,6 +318,7 @@ function plot_aggregate_tailstats(
         tailstats_ref=nothing, 
         replot::Bool=true, 
         dtofds::Function=identity,
+        labelinflation::Number=1,
     ) where NFr<:Real
     get_tast(irun) = jldopen(statsfiles[irun],"r") do f
         (; (kw=>f[string(kw)] for kw=[:tailstats_ms_anconly,:tailstats_ms_unweighted,:tailstats_ms,:cost_anconly,:cost_ms])...)
@@ -323,10 +329,10 @@ function plot_aggregate_tailstats(
 
     # Aggregate 
 
-    fig = Figure(size=(550,300))
+    fig = Figure(size=(420,320))
     lout = fig[1,1] = GridLayout()
-    thmax = theme_ax()
-    ax = Axis(lout[1,1]; thmax..., xlabel="Return period", ylabel="Return level", xscale=log10, title=figlabel)
+    thmax = theme_ax(; labelinflation)
+    ax = Axis(lout[1,1]; thmax..., xlabel="Return period", ylabel=qoilabel, ylabelrotation=0, xscale=log10, title=figlabel)
     for irun = 1:Nrun
         labelargs_anconly = irun==1 ? (; label=@sprintf("Ancestors\n%.1E",dtofds(mean(cost_anconly)))) : (;)
         labelargs_ms = irun==1 ? (; label=@sprintf("MS\n%.1E",dtofds(mean(cost_ms)))) : (;)
@@ -346,8 +352,7 @@ function plot_aggregate_tailstats(
         scatterlines!(ax, dtofds.(tailstats_ref.retpers), tailstats_ref.ccdfcond.levels; color=:black, label=@sprintf("DS\n%.1E",dtofds(maximum(filter(isfinite, tailstats_ref.retpers)))), linestyle=(:dash,:dense), markersize=1)
     end
     scatterlines!(ax, dtofds.(tailstats_combined.retpers), tailstats_combined.ccdfcond.levels; color=:red, label=@sprintf("%d×MS mean\n%.1E", Nrun, dtofds(sum(cost_ms))), linestyle=:solid, markersize=1, linewidth=2)
-    leg = Legend(lout[1,2], ax; theme_legend()...)
-    colsize!(lout, 1, Relative(3/4))
+    axislegend(ax; theme_legend(; labelinflation)..., position=:rb)
     save(figfile,fig)
 end
 
@@ -358,6 +363,7 @@ function compute_plot_tailstats(
         qoitarget_spec::Union{Nothing,Vector{NFr},Function},
         qoilabel::String, figlabel::String, statsfile::String, figfile::String, 
         tailstats_ref=nothing, recompute::Bool=true, replot::Bool=true, dtofds::Function=identity,
+        labelinflation::Number=1,
     ) where NFr<:Real
     if recompute
         Nbran = length(scrd.branscrds)
@@ -407,9 +413,9 @@ function compute_plot_tailstats(
             )
         end
 
-        fig = Figure(size=(550,300))
+        fig = Figure(size=(400,500))
         lout = fig[1,1] = GridLayout()
-        thmax = theme_ax()
+        thmax = theme_ax(; labelinflation)
         ax = Axis(lout[1,1]; thmax..., xlabel="Return period", ylabel="Return level", xscale=log10, title=figlabel)
 
         scatterlines!(ax, dtofds.(tailstats_ms_anconly.retpers), tailstats_ms_anconly.ccdfcond.levels; color=:dodgerblue, label=@sprintf("Ancestors\n%.1E",dtofds(cost_anconly)),markersize=1)
@@ -419,8 +425,7 @@ function compute_plot_tailstats(
             scatterlines!(ax, dtofds.(tailstats_ref.retpers), tailstats_ref.ccdfcond.levels; color=:black, label="DS", linestyle=(:dash,:dense), markersize=1)
         end
         hlines!(ax, scrd.scorelevels; color=:grey79)
-        leg = Legend(lout[1,2], ax; theme_legend()...)
-        colsize!(lout, 1, Relative(3/4))
+        axislegend(ax; theme_legend(; labelinflation)...)
         save(figfile,fig)
     end
 end

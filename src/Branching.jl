@@ -201,7 +201,7 @@ function plot_qoi_spaghetti!(
             print(err)
             error()
         end
-        vlines!(ax, tsnapss[memb][it1]; linargs...)
+        vlines!(ax, tsnapss[memb][it1]; linargs..., colargs...)
     end
 end
 
