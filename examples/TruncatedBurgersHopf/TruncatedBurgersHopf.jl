@@ -1,8 +1,5 @@
 using Printf: @sprintf
-using Infiltrator: @infiltrate
 using UnPack: @unpack
-using InteractiveUtils: @which
-import UnicodePlots as UP
 using Statistics: quantile, median, mean
 import Random
 using JLD2: jldopen, jldsave
@@ -16,7 +13,14 @@ import TOML
 Base.@kwdef struct TBHParams{NFr<:Real}
     Kx::Int64 = 8 # truncation wavenumber 
     consmom::NTuple{3,Bool} = (true,true,false)
-    dtstep::Rational{Int64} = 1//480
+    dtstep::Rational{Int64} = 1//60
+end
+
+function slug(tbhpm::TBHParams{NFr}) where NFr<:Real
+    return @sprintf("TBH_K%d_dt%do%d", tbhpm.Kx, tbhpm.dtstep.num, tbhpm.dtstep.den)
+end
+function label(tbhpm::TBHParams{NFr}) where NFr<:Real
+    return "TBH"
 end
 
 Base.@kwdef struct TBHSimRK4{NFr<:Real} 
@@ -197,7 +201,7 @@ function qoisfun_standard(uok::Vector{Complex{NFr}}) where NFr<:Real
     qois[3] = uok[1]
     qois[4] = spec2gridpoint(uok,NFr(pi))^2/2
     qois[5] = regional_integral(spec2grid(uok,2*(length(uok)-1)).^2 ./ 2, regionbounds...)./(regionbounds[2]-regionbounds[1])
-    qois[6] = energy(uok)
+    qois[6] = meansquare(uok)/2
     return qois
 end
 function qoinames_standard()
@@ -214,12 +218,16 @@ function qoislabel_standard(qoiname::Symbol; label_field::Bool=true, label_regio
         if qoiname in [:upt,:Ept]
             region_label = "(𝑥=π)"
         elseif qoiname in [:urm, :Erm]
-            region_label = @sprintf("mean(𝑥∈2π⋅[%.2f,%.2f])", (regionbounds_hardcode()./(2pi))...)
+            region_label = @sprintf("mean(𝑥∈2π⋅[%.2f,%.2f])", (regionbounds_standard()./(2pi))...)
         elseif qoiname in [:ugm,:Egm]
             region_label = "mean(𝑥∈2π⋅[0,1])"
         end
     end
     return @sprintf("%s%s", field_label, region_label) 
+end
+
+function meansquare(uok::Vector{Complex{NFr}}) where NFr<:Real
+    return abs2(uok[1]) + meansquaredev(uok)
 end
 
 function meansquaredev(uok::Vector{Complex{NFr}}) where NFr<:Real
@@ -266,12 +274,12 @@ function integrate_and_observe!(
         qoisnaps[:,i_snap] .= qoisfun(getuok(sim))
         i_snap += 1
     end
-    t_first_snap = t_init + step_first_snap*sim.dtstep
+    t_first_snap = t_init + step_first_snap*tbhpm.dtstep
     for i_step = 1:Nstep
         pertfun_generic(sim,pert_generic)
         timestep!(sim, tbhpm)
         if mod(i_step-step_first_snap, Nstep_persnap) == 0
-            sim.t[] = t_init + (step_first_snap+i_step)*sim.dtstep # reduce accumulated error
+            sim.t[] = t_init + (step_first_snap+i_step)*tbhpm.dtstep # reduce accumulated error
             uoksnaps[:,i_snap] .= sim.uokpad[1:tbhpm.Kx+1]
             umomsnaps[:,i_snap] .= sim.umom
             qoisnaps[:,i_snap] .= qoisfun(getuok(sim))

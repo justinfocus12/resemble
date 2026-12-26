@@ -44,7 +44,7 @@ function CCDF_empirical(
             levels = vcat(xlo, (xsou[1:max(1,Nsou-1)].+xsou[min(Nsou,2):Nsou])./2, xhi)
         else
             # divide the xs as evenly as possible among bins 
-            @infiltrate Nbin==2
+            #@infiltrate Nbin==2
             mid_levels = xsou[unique(round.(Int64, range(1, Nsou; length=Nbin-1)))]
             levels = unique(vcat(xlo, mid_levels, xhi))
         end
@@ -56,8 +56,8 @@ function CCDF_empirical(
         Nxgt -= searchsortedfirst(xso[N-Nxgt+1:N], levels[ilev])-1
         excprobs[ilev] = Nxgt/N
     end
-    @infiltrate !all(<=(0), diff(excprobs))
-    @infiltrate eltype(levels)!==NFr
+    @assert all(<=(0), diff(excprobs))
+    @assert eltype(levels)==NFr
     return CCDF(levels,excprobs)
 end
 
