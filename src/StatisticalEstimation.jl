@@ -348,7 +348,6 @@ function estimate_tailstats_evt(qoisnaps::Vector{NFr}, blocksize::Int64, ; Nboot
     threshold = NFr(quantile(qoisnaps, 1-1/blocksize)) #1-threshold_cquantile)
     qoispeak,itspeak = Resemble.find_peaks_over_threshold(qoisnaps,threshold,div(blocksize,2),div(blocksize,2))
     @show threshold,length(itspeak)
-    @infiltrate length(itspeak)<=5
     threshold_return_period = mean(diff(itspeak))
     ccdf_pot_emp = CCDF_empirical(qoispeak; xlo=threshold, Nbin=min(257, length(qoispeak)))
     @infiltrate any(<=(0), diff(ccdf_pot_emp.levels))

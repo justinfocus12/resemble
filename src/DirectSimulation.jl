@@ -161,6 +161,7 @@ function compute_plot_tailstats(
         qoilabel::String,
         recompute::Bool=true,
         replot::Bool=true,
+        pause::Bool=false,
     ) where NFr<:Real
     if recompute
         qoitailstats = Vector{NamedTuple}()
@@ -168,6 +169,9 @@ function compute_plot_tailstats(
         for blocksize = blocksizes
             try
                 tasts = estimate_tailstats_evt(qoisnaps, blocksize)
+                if pause
+                    @infiltrate
+                end
                 push!(qoitailstats, (; blocksize, tasts...))
             catch err
                 println("block size $(blocksize) no good")
@@ -208,7 +212,12 @@ function compute_plot_tailstats(
                 idx_all_emp,idx_emp,idx_evt = [findall(isfinite.(tast.retpers)) for tast=[tast_all_emp[ibl],tast_emp[ibl],tast_evt[ibl]]]
                 scatter!(ax, dtofds.(round.(Int64,tast_emp[ibl].retpers[idx_emp])), tast_emp[ibl].ccdfcond.levels[idx_emp]; marker=:star6, markersize=5+1.5*(length(blocksizes)-ibl), colargs...)
                 label_pref = @sprintf("%.1E", dtofds.(round.(Int64,tast_evt[ibl].retpers[1])))
-                lines!(ax, dtofds.(round.(Int64,tast_evt[ibl].retpers[idx_evt])), tast_evt[ibl].ccdfcond.levels[idx_evt]; color=ibl, colargs..., label=@sprintf("%s, %s",label_pref, slug(evtpar[ibl])))
+                try
+                    lines!(ax, dtofds.(tast_evt[ibl].retpers[idx_evt]), tast_evt[ibl].ccdfcond.levels[idx_evt]; color=ibl, colargs..., label=@sprintf("%s, %s",label_pref, slug(evtpar[ibl])))
+                catch err
+                    @infiltrate
+                    error()
+                end
                 #hlines!(ax, tast_evt[ibl].ccdfcond.levels[1]; colargs...)
                 @infiltrate any(<(tast_evt[ibl].ccdfcond.levels[1]), tast_evt[ibl].ccdfcond.levels[idx_evt])
                 retper_max = max(retper_max, maximum(filter(isfinite,tast_emp[ibl].retpers)))
@@ -217,7 +226,7 @@ function compute_plot_tailstats(
                 end
                 # TODO see if this works 
             end
-            xlims!(ax, dtofds.([blocksizes[1],ceil(Int64,retper_max)]))
+            xlims!(ax, dtofds.([blocksizes[1],32*retper_max]))
         end
         thmleg = theme_legend()
         rowsize!(lout, 1, Relative(1/6))

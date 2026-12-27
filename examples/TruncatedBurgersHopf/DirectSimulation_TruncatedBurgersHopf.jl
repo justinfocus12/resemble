@@ -100,11 +100,11 @@ end
 function run_DirectSimulation_TBH(config::Dict, ) #; Ta::Real=1, Gr::Real, Kg::Real, consmom::NTuple{3,Bool})
     todo = Dict{String,Bool}(
                              "overwrite" =>                     0,
-                             "run" =>                           1,
-                             "plot_spaghetti_qoi" =>            1,
+                             "run" =>                           0,
+                             "plot_spaghetti_qoi" =>            0,
                              "plot_hovmoller" =>                1,
-                             "compute_plot_tailstats" =>        1,
-                             "compute_plot_bodystats" =>        1,
+                             "compute_plot_tailstats" =>        0,
+                             "compute_plot_bodystats" =>        0,
                             )
 
     # ===================
@@ -189,8 +189,8 @@ function run_DirectSimulation_TBH(config::Dict, ) #; Ta::Real=1, Gr::Real, Kg::R
         # ---------------------- Hovmollers -----------------------
         t_inits = [tofs(ense.memblist[memb].sime_init, phpm) for memb=1:Nmemb]
         tmin,tmax = t_inits[end]-4*timescale2plot,t_inits[end]
-        membmin = Nmemb #max(1,searchsortedlast(t_inits,tmin))
-        membmax = Nmemb #max(1,searchsortedlast(t_inits,tmax))
+        membmin = 36 #Nmemb #max(1,searchsortedlast(t_inits,tmin))
+        membmax = 36 #Nmemb #max(1,searchsortedlast(t_inits,tmax))
         membs_to_hov = collect(membmin:membmax)
 
         plot_hov_trace(
@@ -220,6 +220,13 @@ function run_DirectSimulation_TBH(config::Dict, ) #; Ta::Real=1, Gr::Real, Kg::R
     if todo["compute_plot_bodystats"]
         for qoiname = [:Ept]
             qoi = Resemble.load_qoi(ense, scrd, qoiname)
+            ts = dtofds.(Resemble.load_simerange(ense, scrd))
+            duration_spinup = vtor(config["duration_spinup_numden"])
+            it0 = searchsortedfirst(ts, duration_spinup)
+            qoi = qoi[it0+1:end]
+            ts = ts[it0+1:end]
+            @infiltrate
+
             avgwindows = dsofdt.(vtor.(config["avgwindows_phys_numden"]), Ref(phpm))
             qoi_timeavgs = map(avgwindow->reduce(.+, [qoi[avgwindow+1-lag:end-lag] for lag=0:avgwindow])./(1+avgwindow), avgwindows)
             Resemble.compute_plot_bodystats(
@@ -239,9 +246,14 @@ function run_DirectSimulation_TBH(config::Dict, ) #; Ta::Real=1, Gr::Real, Kg::R
     if todo["compute_plot_tailstats"]
         # Show return period curves estimated by both block maxima and peaks-over-threshold, using a range of block sizes and thresholds respectively. 
         # EVT and empirical analysis on the same plot 
-        for qoiname = [:Erm,:Ept,:urm,:upt]
+        for qoiname = [:Ept]
             qoiname_peak = qoiname*:_peak
             qoisnaps = Resemble.load_qoi(ense, scrd, qoiname)
+            ts = dtofds.(Resemble.load_simerange(ense, scrd), Ref(phpm))
+            duration_spinup = vtor(config["duration_spinup_numden"])
+            it0 = searchsortedfirst(ts, duration_spinup)
+            qoisnaps = qoisnaps[it0+1:end]
+            ts = ts[it0+1:end]
             avgwindows = dsofdt.(vtor.(config["avgwindows_phys_numden"]), Ref(phpm))
 
             for avgwindow in avgwindows
@@ -256,6 +268,7 @@ function run_DirectSimulation_TBH(config::Dict, ) #; Ta::Real=1, Gr::Real, Kg::R
                                             qoilabel=@sprintf("%s, 𝑊=%.1f", qoislabel_standard(qoiname), dtofds(avgwindow,phpm)),
                                             recompute=true,
                                             replot=true,
+                                            pause=(avgwindow==450),
                                            )
             end
         end
@@ -266,7 +279,7 @@ function run_DirectSimulation_TBH(config::Dict, ) #; Ta::Real=1, Gr::Real, Kg::R
 end
 
 function main_dstbh()
-    config = TOML.parsefile("config_DS.toml")
+    config = TOML.parsefile("config_DirectSimulation_TruncatedBurgersHopf.toml")
     run_DirectSimulation_TBH(config)
 end
 

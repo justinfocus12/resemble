@@ -118,7 +118,7 @@ function timestep!(sim::TBHSimRK4{NFr}, tbhpm::TBHParams{NFr}) where NFr<:Real
     NLTfun!(Ga,uokpada)
     uokpadb[1:(Kx+1)] .= uokpad[1:(Kx+1)] .+ (h/2).*Ga
     NLTfun!(Gb,uokpadb)
-    uokpadc[1:(Kx+1)] .= uokpada[1:(Kx+1)] .+ h.*Gb
+    uokpadc[1:(Kx+1)] .= uokpad[1:(Kx+1)] .+ h.*Gb
     NLTfun!(Gc,uokpadc)
 
     # Nonlinear update 
