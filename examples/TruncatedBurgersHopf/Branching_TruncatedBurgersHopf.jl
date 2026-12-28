@@ -11,6 +11,10 @@ Base.@kwdef struct TBHBranchingPhysicsParams{NFr<:Real} <: Resemble.AbstractPhys
     qoiname_target::Symbol
 end
 
+function terminate(ense::Resemble.Ensemble, scrd::Resemble.BranchingScorecard{NFr}, alpm::Resemble.BranchingParams{NFr}, phpm::TBHBranchingPhysicsParams{NFr}) where NFr<:Real
+    return size(ense) >= scrd.Nleaf_limit[]
+end
+
 function pert_rank(phpm::TBHBranchingPhysicsParams)
     return length(phpm.pert_wavenums)
 end
@@ -34,10 +38,10 @@ Base.@kwdef struct TBHBranchingFDIC{NFr<:Real} <: Resemble.AbstractMemberFDIC
     # initial conditions, duration
     sime_init::Int64
     duration::Int64
-    simdir::String
-    init_cond_filepath::Union{Nothing,String} 
-    traj_filepath::String # trajectory (maybe reduced version) 
-    term_cond_filepath::String # Restart file 
+    init_cond_filepath::String
+    simdir::Union{Nothing,String}
+    traj_filepath::Union{Nothing,String} # trajectory (maybe reduced version) 
+    term_cond_filepath::Union{Nothing,String} # Restart file 
     # forcing
     perts::NTuple{Npert,Vector{NFr}} where Npert
     simes_pert::NTuple{Npert,Int64} where Npert
@@ -45,6 +49,9 @@ end
 function check(fdic::TBHBranchingFDIC{NFr}) where NFr<:Real
     @assert fdic.sime_init <= minimum(fdic.simes_pert) <= maximum(fdic.simes_pert) 
     return fdic
+end
+function specify_fdic_filepaths(fdic::TBHBranchingFDIC{NFr}, simdir::String, traj_filepath::String, term_cond_filepath::String) where NFr<:Real
+    return TBHBranchingFDIC{NFr}(; (fn=>getfield(fdic,fn) for fn=[:sime_init,:duration,:init_cond_filepath,:perts,:simes_pert])..., simdir, traj_filepath, term_cond_filepath)
 end
 
 # --------- Convenience -----------
@@ -97,36 +104,22 @@ function Resemble.integrate_and_observe(phpm::TBHBranchingPhysicsParams{NFr}, fd
     end
     qoinames_oft,qoinames_oft_jac,qoinames_peak,qoinames_speak = categorize_qoinames(alpm.qoinames)
     function qois_ofpert(pert_generic)
-        qois_oft,sim = integrate_and_observe!(uoksnaps, umomsnaps, uok_term, umom_term, uok_init, [umom_init_const...], t_init_real, dtstep_real, Nstep_persnap, 0, tbhpm, qoisfun_standard_hardcode, pertfun_generic!, pert_generic)
+        qois_oft,sim = integrate_and_observe!(uoksnaps, umomsnaps, uok_term, umom_term, uok_init, [umom_init_const...], t_init_real, Nstep_persnap, 0, tbhpm, qoisfun_standard, pertfun_generic!, pert_generic)
         #uok_term[:] .= getuok(sim) #TODO THIS LINE IS THE CULPRIT ??? 
         return qois_oft
     end
-    use_Enzyme::Bool = 1
     dperts = tuple((deepcopy(fdic.perts) for _=1:pert_rank(phpm))...)
     k = 0
     for pertc = 1:pert_rank(phpm)
         k += 1
         dperts[k][end][pertc] = 1.0
     end
-    dperts = tuple(dperts...)
-    if use_Enzyme
-        dual_and_primal = Enzyme.autodiff(Enzyme.ForwardWithPrimal, Enzyme.Const(qois_ofpert), Enzyme.BatchDuplicated(fdic.perts, dperts))
-        qois_oft_jac,qois_oft = dual_and_primal
-
-    else
-        qois_oft = qois_ofpert(fdic.perts)
-        qois_oft_jac = tuple((zero(qois_oft) for dpert=dperts)...)
-    end
+    qois_oft = qois_ofpert(fdic.perts)
     qois = Dict{Symbol,Array{NFr}}()
     # Calculate values and timings of the peaks 
     for (i_qoiname,qoiname) in enumerate(qoinames_standard())
         qois[qoiname] = qois_oft[i_qoiname,:]
         peakval,ispeak = findmax(qois[qoiname])
-        if isa(qois_oft_jac, AbstractArray) # in case one single perturbation dimension at one single time pert_rank(phpm) == 1
-            qois_oft_jac = (qois_oft_jac,)
-        end
-        # TODO make jacobian into a matrix or something
-        qois[qoiname*"_jac"] = reduce(hcat, (qois_oft_jac[i_pertcomp][i_qoiname,:] for i_pertcomp=1:length(qois_oft_jac)))
         qois[qoiname*"_peak"] = [peakval]
         qois[qoiname*"_speak"] = [NFr(Resemble.get_sime_init(fdic) + ispeak - 1)]
     end
@@ -155,7 +148,7 @@ end
 function energy_density_midchannel(u::Vector{Complex{NFr}}) where {NFr<:Real}
     return spec2gridpoint(u,NFr(pi))^2/2
 end
-function peak_restricting_drift(qoi::Vector{NFr}, sime_init::Int64, sime_peak_parent::Int64, sime_peak_max_drift::Int64) where NFr<:Real #scrd::BranchingScorecard, alpm::BranchingPrams{NFr}) where NFr<:Real
+function peak_restricting_drift(qoi::Vector{NFr}, sime_init::Int64, sime_peak_parent::Int64, sime_peak_max_drift::Int64) where NFr<:Real 
     sime_min,sime_max = sime_peak_parent .+ (-1,1).*sime_peak_max_drift
     i_snap_min,i_snap_max = clamp.((sime_peak_parent-sime_init+1) .+ (-1,1).*sime_peak_max_drift, 1, length(qoi))
     i_sime_peak = i_snap_min - 1 + argmax(qoi[i_snap_min:i_snap_max])
@@ -290,19 +283,24 @@ function filepaths_traj_term(phpm::TBHBranchingPhysicsParams, memb::Int64, trajd
 end
 
 function find_initial_conditions_from_DS(
-        DS_simdir::String, qoinames::NTuple{Nqoi,Symbol}, qoitarget_cquantile::NFr, horizon_prepeak_phys::Rational{Int64}, horizon_postpeak_phys::Rational{Int64}, mingap_phys::Rational{Int64}, dsofdt::Function,
-        ; 
-        qoitarget_spec::Union{Symbol,Function},
-        choose_times_randomly::Bool = false,
-        rngseed_initcond_selection::Resemble.Ornt{Int64}=nothing,
-    ) where {NFr<:Real,Nqoi}
+        DS_simdir::String, 
+        horizon_prepeak_phys::Rational{Int64}, 
+        horizon_postpeak_phys::Rational{Int64}, 
+        mingap_phys::Rational{Int64}, 
+        dsofdt::Function,
+        qoifuns::NamedTuple, # functions of the state directly
+        qoiname_target::Symbol,
+        qoifun_target::Function,
+        qoicquant_target::NFr,
+    ) where {NFr<:Real}
     # ---- find an event from a DS --------
     DS_traj_filepath(i_memb_DS) = joinpath(DS_simdir,"traj","memb$(i_memb_DS)","traj.jld2")
     Nmemb_DS = sum(isfile.(DS_traj_filepath.(1:180)))
     @show Nmemb_DS
+    qoinames = keys(qoifuns)
     compute_qoisnaps_DS_memb(i_memb_DS) = jldopen(DS_traj_filepath(i_memb_DS), "r") do ff
         qoisnaps_DS_memb = (; 
-                            (qoiname=>trajectorize(uok->qoisfun_standard(uok,qoiname))(ff["uoksnaps"])
+                            (qoiname=>trajectorize(qoifuns[qoiname])(ff["uoksnaps"])
                              for qoiname=qoinames)...
                            )
         return qoisnaps_DS_memb
@@ -315,7 +313,6 @@ function find_initial_conditions_from_DS(
     end
     uok1,umom1 = load_uoksnaps_umomsnaps_DS_memb(1);
 
-    # TODO need  smarter way to reduce memory footprint 
     tsnaps_chunks_DS = map(load_tsnaps_DS_memb, 1:Nmemb_DS)
     tsnap_starts_DS = first.(tsnaps_chunks_DS)
     tsnap_stops_DS = last.(tsnaps_chunks_DS)
@@ -325,10 +322,7 @@ function find_initial_conditions_from_DS(
     println("got qoisnaps_DS_chunks")
     qoisnaps_DS = (; (qoiname=>reduce(Resemble.catclip,getfield.(qoisnaps_DS_chunks,qoiname)) for qoiname=qoinames)...)
     println("catclipped")
-    qoitarget_snaps = begin
-        isa(qoitarget_spec,Symbol) ? qoisnaps_DS[qoitarget_spec] :
-        qoitarget_spec(qoisnaps_DS) 
-    end
+    qoitarget_snaps = qoifun_target(qoisnaps_DS)
     itmin = searchsortedfirst(tsnaps_DS, horizon_prepeak_phys)
     sniptime(arr) = (timedim = ndims(arr); Nt = size(arr,timedim); selectdim(arr, timedim, itmin+1:Nt))
     (
@@ -339,19 +333,18 @@ function find_initial_conditions_from_DS(
              tsnaps_DS,
             )
            )
-    println("snipped times")
     qoisnaps_DS = Resemble.mapnt(sniptime, qoisnaps_DS)
-    threshold = NFr(quantile(qoitarget_snaps, 1-qoitarget_cquantile))
+    println("snipped times")
+    threshold = NFr(quantile(qoitarget_snaps, 1-qoicquant_target))
 
     # finding multiple
     qoispeak,isnaps_peak = Resemble.find_peaks_over_threshold(qoitarget_snaps[(1+dsofdt(horizon_prepeak_phys)):end-dsofdt(horizon_postpeak_phys)-1], threshold, dsofdt(mingap_phys), dsofdt(mingap_phys))
     @infiltrate any(diff(isnaps_peak) .< dsofdt(mingap_phys))
     isnaps_peak .+= dsofdt(horizon_prepeak_phys)
-    #returnperiod_base = NFr(1/qoitarget_cquantile) 
     returnperiod_base = NFr(mean(diff(isnaps_peak)))
     threshold = (1//2 .+ [1,-1].*11//20)'*[minimum(qoispeak),maximum(qoispeak)]
     Npeak = length(isnaps_peak)
-    # TODO load only indices as needed from original snapshots
+    # Load full-state observables only as needed from the full dataset 
     function load_uoksnap_umomsnap(tsnap::Rational{Int64})
         iseg = searchsortedlast(tsnap_starts_DS, tsnap)
         uokmom = load_uoksnaps_umomsnaps_DS_memb(iseg)
@@ -391,20 +384,38 @@ function find_initial_conditions_from_DS(
         println("contextualizd peak $(i_peak) out of $(length(isnaps_peak))")
     end
 
-    return (; qoisnaps_DS,times_target,times_root,uoks_root,umoms_root, returnlevel_base=threshold, returnperiod_base, qoitarget_max=maximum(qoispeak), qoitarget_peaks=qoispeak, qoitarget_segments, qoisnaps_segments)
+    return (; 
+            qoisnaps_DS,
+            times_target,
+            times_root,
+            uoks_root,
+            umoms_root, 
+            returnlevel_base=threshold, 
+            returnperiod_base, 
+            qoitarget_max=maximum(qoispeak), 
+            qoitarget_peaks=qoispeak, 
+            qoitarget_segments, 
+            qoisnaps_segments
+           )
 end
 
+"""
+Make pairs (fdic,scrd) by extracting initial conditions from long DS. Leave directories for terminal conditions and trajectories unspecified. 
+"""
 function initialize_fdics_scrds(
-        confignt::NamedTuple, simdir::String, initdir::String, trajdir::String, alpm::Resemble.BranchingParams{NFr}, phpm::TBHBranchingPhysicsParams{NFr}, 
-        Nbran_per_run::Int64
-        ;
-
-        qoitarget_spec::Union{Symbol,Function},
-        choose_times_randomly::Bool = false,
-        rngseed_initcond_selection::Resemble.Ornt{Int64} = nothing,
-        duration_phys::Resemble.Ornt{Rational{Int64}}=nothing,
-    ) where {NFr<:Real}#,Ninit}
-    DS_simdir = joinpath(confignt[:DS_simdir_presuf][1], slug(phpm.tbhpm), confignt[:DS_simdir_presuf][2])
+        alpm::Resemble.BranchingParams{NFr}, 
+        phpm::TBHBranchingPhysicsParams{NFr}, 
+        horizon_prepeak_phys::Rational{Int64},
+        horizon_postpeak_phys::Rational{Int64},
+        mingap_phys::Rational{Int64},
+        DS_simdir::String, # where to look for the Direct Simulation output 
+        initdir::String, 
+        qoifuns::NamedTuple,
+        qoifun_target::Function,
+        qoiname_target::Symbol,
+        qoicquant_target::NFr,
+        Nleaf_limit::Int64,
+    ) where {NFr<:Real}
     DS_procdir = joinpath(DS_simdir,"processed")
     (;
      qoisnaps_DS,
@@ -420,26 +431,21 @@ function initialize_fdics_scrds(
      qoisnaps_segments
     ) = find_initial_conditions_from_DS(
                                        DS_simdir,
-                                       filter(s->!endswith(string(s),"jac"), alpm.qoinames),
-                                       # TODO pass in observable functions instead of keywords in qoinames
-                                       NFr(confignt[:qoitarget_cquantile]),
-                                       # TODO correct the allocation of duration 
-                                       vtor(confignt[:horizon_prepeak_phys_numden]),
-                                       vtor(confignt[:horizon_postpeak_phys_numden]),
-                                       vtor(confignt[:root_mingap_phys_numden]),
+                                       horizon_prepeak_phys,
+                                       horizon_postpeak_phys,
+                                       mingap_phys,
                                        (dt->dsofdt(dt,phpm)),
-                                       #Ninit
-                                       ;
-                                       qoitarget_spec,
-                                       choose_times_randomly,
-                                       rngseed_initcond_selection,
+                                       qoifuns,
+                                       qoiname_target,
+                                       qoifun_target,
+                                       qoicquant_target,
                                       )
     Ninit = length(times_target)
     fdics_root = Vector{TBHBranchingFDIC}([])
     scrds_init = Vector{Resemble.BranchingScorecard{NFr}}([])
     function build_next_fdic_scorecard(i_root,time_target,time_root,uok_root,umom_root)
         sime_target,sime_root = soft.((time_target,time_root), Ref(phpm))
-        sime_root = sime_target - dsofdt(vtor(confignt[:horizon_prepeak_phys_numden]), phpm)
+        sime_root = sime_target - dsofdt(horizon_prepeak_phys, phpm)
 
         init_cond_filepath = joinpath(initdir,"root$(i_root).jld2")
         jldopen(init_cond_filepath,"w") do ff
@@ -448,17 +454,14 @@ function initialize_fdics_scrds(
             ff["umom"] = umom_root
         end
         scrd_init = Resemble.BranchingScorecard(alpm; sime_root)
-        Resemble.grow_capacity!(scrd_init, confignt[:Nleaf_limit])
-        get_global_address(i_root) = mod(i_root-1,Nbran_per_run) + 1
-        traj_filepath,term_cond_filepath = filepaths_traj_term(phpm,get_global_address(i_root),trajdir)
-           
+        scrd_init.Nleaf_limit[] = Nleaf_limit
         fdic_root = TBHBranchingFDIC{NFr}(; 
                                          sime_init=scrd_init.sime_root,
-                                         duration=confignt[:membduration], 
-                                         simdir,
+                                         duration=dsofdt(horizon_prepeak_phys+horizon_postpeak_phys, phpm), 
                                          init_cond_filepath, 
-                                         traj_filepath, 
-                                         term_cond_filepath,
+                                         simdir=nothing,
+                                         traj_filepath=nothing,
+                                         term_cond_filepath=nothing,
                                          perts=(zeros(NFr, pert_rank(phpm)), ),
                                          simes_pert=(scrd_init.sime_root, ),
                                         ) 
@@ -508,6 +511,7 @@ function run_Branching_TBH(config::Dict, nextsplitrule::Resemble.AbstractNextSpl
     plotdir = joinpath(simdir,"plot")
     for dir = [initdir,trajdir,procdir,plotdir]; mkpath(dir); end
 
+    DS_simdir = joinpath(config["DS_simdir_presuf"][1], slug(tbhpm), config["DS_simdir_presuf"][2])
 
     if todo["run"]
         mkpath(simdir)
@@ -516,20 +520,40 @@ function run_Branching_TBH(config::Dict, nextsplitrule::Resemble.AbstractNextSpl
         end
         if (!todo["overwrite"]) && isfile(joinpath(simdir, "ensemble.jld2")) && isfile(joinpath(simdir,"scorecard.jld2"))
             ense,scrd = Resemble.load_algo_state(simdir)
-            Resemble.grow_capacity!(scrd, config["Nleaf_limit"])
+            scrd.Nleaf_limit[] = config["Nleaf_limit"]
         else
             mkpath(trajdir)
             #     Define the initial conditions
-            Nbran_per_run = 1
-            (; fdics_root, scrds_init) = initialize_fdics_scrds(confignt, simdir, initdir, trajdir, alpm, phpm, Nbran_per_run; qoitarget_spec=phpm.qoiname_target)
-            fdic_root,scrd_init = map(first, (fdics_root,scrds_init)) 
-
+            qoifuns = qoifuns_standard(NFr)
+            qoifun_target = qoisnaps->qoisnaps[phpm.qoiname_target]
+            (; 
+             fdics_root, 
+             scrds_init
+            ) = initialize_fdics_scrds(
+                                       alpm,
+                                       phpm,
+                                       vtor(config["horizon_prepeak_phys_numden"]),
+                                       vtor(config["horizon_postpeak_phys_numden"]),
+                                       vtor(config["mingap_phys_numden"]),
+                                       DS_simdir,
+                                       initdir,
+                                       qoifuns,
+                                       qoifun_target,
+                                       phpm.qoiname_target,
+                                       NFr(config["qoicquant_target"]),
+                                       config["Nleaf_limit"],
+                                      )
+            scrd_init = scrds_init[1]
+            memb = 1
+            traj_filepath = joinpath(trajdir,@sprintf("memb%d",memb),"traj.jld2")
+            term_cond_filepath = joinpath(trajdir,@sprintf("memb%d",memb),"term_cond.jld2")
+            fdic_root = specify_fdic_filepaths(fdics_root[1], simdir, traj_filepath, term_cond_filepath)
             ense,scrd = Resemble.initialize_ensemble(scrd_init, fdic_root, alpm, phpm)
             Resemble.save_algo_state(ense, scrd, simdir)
         end
 
-        while size(ense) < Resemble.fullsize(scrd)
-            println("---------- PROGRESS $(Resemble.size(ense)/Resemble.fullsize(scrd)) grown ------------")
+        while !terminate(ense, scrd, alpm, phpm)
+            println("---------- PROGRESS $(Resemble.size(ense)/scrd.Nleaf_limit[]) grown ------------")
             Resemble.extend_ensemble!(ense, scrd, alpm, phpm)
             Resemble.save_algo_state(ense, scrd, simdir)
         end
@@ -780,13 +804,10 @@ function run_Branching_TBH(config::Dict, nextsplitrule::Resemble.AbstractNextSpl
 end
 
 
-function main_ksbr()
+function main_brtbh()
     config = TOML.parsefile("config_Branching_TruncatedBurgersHopf.toml")
     for nextsplitrule = (Resemble.RandomSplitSameTerm(), Resemble.BinaryTree(), Resemble.RandomSplitSameDuration())
-        for i_coefcombo = [1, 2]
-            println("=========\nBeginning combo $(i_coefcombo)\n=======")
-            run_Branching_TBH(config, i_coefcombo, nextsplitrule)
-        end
+        run_Branching_TBH(config, nextsplitrule)
     end
 end
 

@@ -53,14 +53,6 @@ function slug(scrd::BranchingScorecard)
     s = @sprintf("srt%d", scrd.sime_root)
 end
 
-function fullsize(scrd::BranchingScorecard{NFr}) where NFr<:Real
-    return 1 + scrd.Nleaf_limit[]
-end
-function grow_capacity!(scrd::BranchingScorecard{NFr}, Nleaf_limit::Int64) where NFr<:Real #whorlcaps::Vector{Int64}, asts::Vector{Int64}) where NFr<:Real
-    @assert Nleaf_limit >= scrd.Nleaf_limit[]
-    scrd.Nleaf_limit[] = Nleaf_limit
-end
-
 function get_membs_by_whorl(parentmemb::Int64, split_sime::Int64, ense::Ensemble, scrd::BranchingScorecard)
     children = Graphs.outneighbors(ense.famtree,parentmemb) 
     membs = children[findall(==(split_sime), scrd.simes_split[children])]

@@ -209,6 +209,19 @@ function qoinames_standard()
     return (:upt, :urm, :ugm, :Ept, :Erm, :Egm)
 end
 
+function qoifuns_standard(NFr::Type{<:Real})
+    regionbounds = NFr.(regionbounds_standard())
+    qoifuns = (;
+               upt = uok->spec2gridpoint(uok,NFr(pi)),
+               urm = uok->regional_integral(spec2grid(uok,2*(length(uok)-1)), regionbounds...)./(regionbounds[2]-regionbounds[1]),
+               ugm = uok->uok[1],
+               Ept = uok->spec2gridpoint(uok,NFr(pi))^2/2,
+               Erm = uok->regional_integral(spec2grid(uok,2*(length(uok)-1)).^2 ./ 2, regionbounds...)./(regionbounds[2]-regionbounds[1]),
+               Egm = uok->meansquare(uok)/2,
+              )
+    return qoifuns
+end
+
 function qoislabel_standard(qoiname::Symbol; label_field::Bool=true, label_region::Bool=true)
     field_label = label_field ? (
                                  startswith(String(qoiname), "u") ? "𝑢" : "(½)𝑢²" 
@@ -224,6 +237,12 @@ function qoislabel_standard(qoiname::Symbol; label_field::Bool=true, label_regio
         end
     end
     return @sprintf("%s%s", field_label, region_label) 
+end
+
+function trajectorize(F::Function)
+    # F: vector -> scalar
+    G = V->mapslices(F, V; dims=1)[1,:]
+    return G
 end
 
 function meansquare(uok::Vector{Complex{NFr}}) where NFr<:Real
