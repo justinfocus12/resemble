@@ -28,7 +28,7 @@ Base.@kwdef struct BranchingScorecard{NFr<:Real} <: AbstractScorecard{NFr}
     perts_split::Vector{Array{NFr}} = []
     # convenience arrays to track tree structure 
     sibling_ranks::Vector{Int64} = [] # each member's seniority within its own whorl
-    parent_by_memb::Vector{Int64} = [] # which whorl each member branches from. 
+    parent_by_memb::Vector{Union{Nothing,Int64}} = [] # which whorl each member branches from. 
     Nleaf_limit::Ref{Int64} = Ref(1)
 end
 function build_fdic(
@@ -92,7 +92,7 @@ function evolve_algo_state!(ense::Ensemble, scrd::BranchingScorecard{NFr}, fdic:
     push!(scrd.simes_split, get_sime_split(fdic))
     whorl_size = isnothing(parentmemb) ? 0 : length(get_membs_by_whorl(parentmemb, get_sime_split(fdic), ense, scrd))
     push!(scrd.sibling_ranks, whorl_size+1)
-    if !isnothing(parentmemb); push!(scrd.parent_by_memb, parentmemb); end
+    push!(scrd.parent_by_memb, parentmemb)
     add_member!(ense, EnsembleMember(fdic, get_sime_init(fdic), get_duration(fdic)); parentmemb)
 end
 

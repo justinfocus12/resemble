@@ -27,8 +27,9 @@ function slug(phpm::TBHBranchingPhysicsParams{NFr}) where NFr<:Real
     return s
 end
 
-function label(phpm::TBHBranchingPhysicsParams{NFr}) where NFr<:Real
+function label(phpm::TBHBranchingPhysicsParams{NFr}; shorthand::Bool=true) where NFr<:Real
     s1 = label(phpm.tbhpm)
+    shorthand && return s1
     s2 = @sprintf("ω ∈ {%s}", join(["ϕ$(Resemble.subscr(k))" for k=phpm.pert_wavenums], ","))
     s = s1*", "*s2
     return s
@@ -480,11 +481,10 @@ end
 
 function run_Branching_TBH(config::Dict, nextsplitrule::Resemble.AbstractNextSplitRule)
     todo = Dict{String,Bool}(
-                             "overwrite" =>                     1,
+                             "overwrite" =>                     0,
                              "run" =>                           1,
-                             "plot_hovmoller" =>                1,
                              "plot_spaghetti" =>                1,
-                             "plot_stats" =>                    1,
+                             "plot_hovmoller" =>                1,
                             )
     # ===================
     #     constants 
@@ -562,243 +562,72 @@ function run_Branching_TBH(config::Dict, nextsplitrule::Resemble.AbstractNextSpl
     #                Postprocessing and visualization 
     # =======================================================
     ense,scrd = Resemble.load_algo_state(simdir)
-    if todo["plot_larva"]
-        qoinames_oft,qoinames_oft_jac,qoinames_peak,qoinames_speak = categorize_qoinames(alpm.qoinames)
-        for qoiname = qoinames_oft
-            qoiname_peak = Symbol(String(qoiname)*"_peak")
-            qoiname_speak = Symbol(String(qoiname)*"_speak")
-            qoiname_jac= Symbol(String(qoiname)*"_jac")
-            Nast = length(scrd.asts)
-            whorls = sortperm(scrd.asts)
-            thmax = theme_ax()
-            for pertcoord = 1:pert_rank(phpm)
-                fig = Figure(size=(400,100*Nast))
-                lout = fig[1,1] = GridLayout()
-                axs_rsp = map(i->Axis(lout[i,1]; thmax...,
-                                      limits=((-1,1)./2, tuple(extrema(getindex.(scrd.qois[qoiname_peak],1))...)),
-                                      xlabel=@sprintf("δω/(2π⋅%.2f)",phpm.pert_scale), xlabelvisible=(i==Nast), xticklabelsvisible=(i==Nast),
-                                      ylabel=@sprintf("𝐴=\n%.2f", dtofds(scrd.asts[whorls[i]], phpm)), ylabelrotation=0,
-                                      title=label(phpm)*"\n"*qoislabel_standard(qoiname), titlevisible=(i==1),
-                                     ), 1:Nast) |> collect
-                memb_trunk = 1
-                fdic_trunk = ense.memblist[memb_trunk].fdic
-                qoi_peak_trunk = scrd.qois[qoiname_peak][memb_trunk][1]
-                ispeak_trunk = Int64(scrd.qois[qoiname_speak][memb_trunk][1] - Resemble.get_sime_init(fdic_trunk) + 1)
-                for i = 1:Nast
-                    membs = Resemble.get_membs_by_whorl(whorls[i], scrd)
-                    ax = axs_rsp[i]
-                    for memb = membs
-                        fdic = ense.memblist[memb].fdic
-                        ispeak = Int64(scrd.qois[qoiname_speak][memb][1] - Resemble.get_sime_init(fdic) + 1)
-                        pertc = Resemble.get_pert_split(fdic)[pertcoord]
-                        scatter!(ax, pertc, scrd.qois[qoiname][memb][ispeak]; color=:firebrick)
-                        lines!(ax, pertc.+[-1,1]./20, scrd.qois[qoiname_peak][memb][].+scrd.qois[qoiname_jac][memb][ispeak,pertcoord].*[-1,1]./20; color=:firebrick)
-                    end
-                    hlines!(ax, qoi_peak_trunk; color=:black, linestyle=(:dash,:dense))
-                end
-                for i=1:Nast-1; rowgap!(lout, i, 0); end
-                save(joinpath(plotdir,"larva_$(qoiname)_pertcoord$(pertcoord).png"), fig)
-            end
-        end
-    end
 
-    if todo["plot_hovmoller"]
-        # TODO migrate this to a function 
-        Nmemb = Resemble.size(ense)
-        thmax = theme_ax()
-        Nhov = 3
-        fig = Figure(size=(500,100*Nhov))
-        lout = fig[1,1] = GridLayout()
-        axs_hov = map(i->Axis(lout[i,1]; thmax...,
-                              limits=(scrd.sime_root .+ (0,Resemble.get_duration(ense.memblist[1].fdic)),(0,2pi)),
-                              yticks=([0,pi,2pi],["0","π","2π"]),
-                              xlabel="𝑡", title=label(phpm),
-                               titlevisible=(i==1),
-                             ), 
-                      1:Nhov) |> collect
-        qoiname = :urm
-        axs_qoi = map(i->Axis(lout[i,2]; thmax...,
-                              xlabel="𝑡", title=qoislabel_standard(qoiname, label_field=true),
-                              xlabelvisible=(i==Nhov),xticklabelsvisible=(i==Nhov), titlevisible=(i==1),
-                             ), 1:Nhov) |> collect
-        Nx = 256
-        xgrid = collect(range(0, 2*pi; length=Nx+1)[1:Nx])
-        uoksnaps_trunk,uoxsnaps_trunk,tsnaps_trunk = jldopen(ense.memblist[1].fdic.traj_filepath,"r") do ff; return ff["uoksnaps"],spec2grid(ff["uoksnaps"],Nx),ff["tsnaps"]; end
-        qoi_trunk = scrd.qois[qoiname][1]
-        for i = 1:Nast
-            membs = Resemble.get_membs_by_whorl(whorls[i],scrd)
-            memb_neartop = membs[1+argmax(scrd.qois[Symbol(String(qoiname)*"_peak")][membs[2:end]])]
-            fdic_top = ense.memblist[memb_neartop].fdic
-            ax = axs_hov[i]
-            @show Resemble.get_pert_split(fdic_top)
-            uoksnaps,uoxsnaps,tsnaps = jldopen(fdic_top.traj_filepath,"r") do ff; return ff["uoksnaps"],spec2grid(ff["uoksnaps"],Nx),ff["tsnaps"]; end
-            hm = heatmap!(ax, tsnaps, xgrid, uoxsnaps'; colormap=:coolwarm, colorrange=(-1,1).*maximum(abs.(uoxsnaps_trunk)))
-            co = contour!(ax, tsnaps, xgrid, uoxsnaps_trunk'; color=:black, linewidth=0.25, levels=collect(range(((-1,1).*maximum(abs.(uoxsnaps_trunk)))...; length=3)))
-            hlines!(ax, 2pi.*[1/3,2/3]; color=:black, linestyle=(:dash,:dense))
-            ax = axs_qoi[i]
-            for memb = membs
-                lines!(ax, tsnaps, scrd.qois[qoiname][memb]; color=:grey79)
-            end
-            lines!(ax, tsnaps, scrd.qois[qoiname][memb_neartop]; color=:red)
-            lines!(ax, tsnaps, scrd.qois[qoiname][1]; color=:black, linestyle=(:dash,:dense))
-            for ax = [axs_hov[i],axs_qoi[i]]
-                vlines!(ax, tofs(scrd.sime_target, phpm); color=:black, linestyle=:solid, linewidth=0.5)
-                vlines!(ax, tofs(Resemble.get_sime_split(fdic_top), phpm); color=:black, linestyle=:solid, linewidth=0.5)
-            end
-        end
-        for i = 1:Nast-1
-            rowgap!(lout, i, 0)
-        end
-        colgap!(lout, 1, 10)
-        linkyaxes!(axs_qoi...)
-        linkxaxes!(axs_qoi...,axs_hov...)
-        save(joinpath(plotdir,"hovs.png"),fig)
-
-
-        # ------------------------------------------------------
-        
-    end
     if todo["plot_spaghetti"]
         # TODO migrate this to a function
         ense,scrd = Resemble.load_algo_state(simdir)
         Nmemb = size(ense)
         tsnapss = collect(map(memb->tofs.(Resemble.load_sime(memb, ense), Ref(phpm)), 1:Nmemb))
-        qoinames_oft,qoinames_oft_jac,qoinames_peak,qoinames_speak = categorize_qoinames(alpm.qoinames)
-
-        for (i_qoiname,qoiname) in enumerate(qoinames_oft)
+        for (i_qoiname,qoiname) in enumerate(alpm.qoinames)
             thmax = theme_ax()
             thmleg = theme_legend()
-            fig = Figure(size=(700,300))
+            fig = Figure(size=(450,200))
             lout = fig[1,1] = GridLayout()
-            ax1 = Axis(lout[1,1]; thmax..., xscale=identity, xlabel="𝑡", title=label(phpm))
+            ax1 = Axis(lout[1,1]; thmax..., xscale=identity, xlabel="𝑡", title=label(phpm), ylabel=qoislabel_standard(qoiname))
             Resemble.plot_qoi_spaghetti!(ax1, ense, scrd, alpm; qoispec=qoiname, tofs=(s->tofs(s,phpm)), dtofds=(ds->dtofds(ds,phpm)))
-            leg = Legend(lout[1,2], ax1, qoislabel_standard(qoiname); thmleg...)
             save(joinpath(plotdir,"spaghetti_$(qoiname).png"), fig)
         end
     end
-    if todo["plot_stats"]
-        qoinames_oft,qoinames_oft_jac,qoinames_peak,qoinames_speak = categorize_qoinames(filter(qn->contains(String(qn),r"rm|pt"), alpm.qoinames))
-        DS_simdir = joinpath(config["DS_simdir_presuf"][1], slug(tbhpm), config["DS_simdir_presuf"][2])
-        DS_procdir = joinpath(DS_simdir,"processed")
-        for (qoiname_oft,qoiname_peak) in zip(qoinames_oft,qoinames_peak)
-            # --------- Compare to Body Statistics of DS ---------
-            ccdf_oft_ref = jldopen(joinpath(DS_procdir,"bodystats_$(String(qoiname_peak)[1:1]).jld2"),"r") do f; return f["ccdfs"][qoiname_oft]; end
-            # Ensemble's spread at target time 
-            qoitargettime = let
-                Nmemb = size(ense)
-                qoitt = zeros(NFr,Nmemb)
-                for memb = 1:size(ense)
-                    isnap = findfirst(==(scrd.sime_target), Resemble.membsimes(ense,memb))
-                    qoitt[memb] = scrd.qois[qoiname_oft][memb][isnap]
-                end
-                qoitt
-            end
-            statsfile_body = joinpath(procdir,"stats_$(qoiname_oft).jld2")
-            figfile_body = joinpath(plotdir,"stats_$(qoiname_oft).png")
-            Resemble.compute_plot_stats(qoitargettime, ense, scrd, phpm, alpm;
-                                   statsfile=statsfile_body, figfile=figfile_body, 
-                                   ccdf_ref=ccdf_oft_ref,
-                                   qoilabel=qoislabel_standard(qoiname_oft),
-                                   phpmlabel=label(phpm),
-                                   recompute=true, replot=true)
-            # Ensemble spread at peak time 
-            statsfile_peak = joinpath(procdir,"stats_$(qoiname_peak).jld2")
-            figfile_peak = joinpath(plotdir,"stats_$(qoiname_peak).png")
-            qoi_peak = Resemble.load_qoi(ense, scrd, qoiname_peak) .|> (q->q[1])
-            # Ensemble spread at peak time, compared to DS's tail statistics
-            ccdf_peak_ref = jldopen(joinpath(DS_procdir,"stats_$(String(qoiname_peak)).jld2"), "r") do f
-                return f["qoitailstats"][1].tast_pot_emp.ccdfcond
-            end
-            Resemble.compute_plot_stats(qoi_peak, ense, scrd, phpm, alpm;
-                                   statsfile=statsfile_peak, figfile=figfile_peak, 
-                                   ccdf_ref=ccdf_peak_ref,
-                                   qoilabel=qoislabel_standard(qoiname_oft)*" peak",
-                                   phpmlabel=label(phpm),
-                                   recompute=true, replot=true)
+    if todo["plot_hovmoller"]
+        # TODO migrate this to a function 
+        Nmemb = Resemble.size(ense)
+        lineage = Int64[Nmemb]
+        parentmemb = scrd.parent_by_memb[lineage[1]]
+        while !isnothing(parentmemb)
+            pushfirst!(lineage,parentmemb)
+            parentmemb = scrd.parent_by_memb[lineage[1]]
         end
-    end
-
-
-       
-
-
-    if todo["plot_tailstats"]
-        # For each observable, plot its PDF for different lead times 
-        # Need to load in the DS histograms as well
+        Nhov = min(6,length(lineage))
+        membs2plot = lineage[1:Nhov]
         thmax = theme_ax()
-        thmleg = theme_legend()
-
-        
-        for qoiname = [:urm,:upt,:Erm,:Ept]
-            i_blocksize = 1 # doesn't matter for the all_emp 
-            tast_DS_all,tast_DS_peak = jldopen(joinpath(DS_procdir,"tailstats_$(qoiname).jld2"),"r") do ff 
-                return [ff["qoitailstats"][i_blocksize][key] for key=[:tast_all_emp,:tast_pot_emp]]
+        fig = Figure(size=(500,75*Nhov))
+        lout = fig[1,1] = GridLayout()
+        axs_hov = map(i->Axis(lout[i,1]; thmax...,
+                              #limits=(tofs.(scrd.sime_root.+(0,Resemble.get_duration(1, ense)), Ref(phpm)),(0,2pi)),
+                              limits=(nothing,(0,2pi)),
+                              yticks=([0,pi,2pi],["0","π","2π"]),
+                              xlabel="𝑡", title=label(phpm),
+                              titlevisible=(i==1), xlabelvisible=(i==Nhov), xticklabelsvisible=(i==Nhov),
+                             ), 
+                      1:Nhov) |> collect
+        Nx = 256
+        xgrid = collect(range(0, 2*pi; length=Nx+1)[1:Nx])
+        (
+         uoksnapss,
+         uoxsnapss,
+         tsnapss
+        ) = zip(map(memb->
+                    jldopen(ense.memblist[memb].fdic.traj_filepath,"r") do ff
+                        return ff["uoksnaps"],spec2grid(ff["uoksnaps"],Nx),ff["tsnaps"]
+                    end, 
+                    membs2plot
+                   )...
+               )
+        for (imemb,memb) in enumerate(membs2plot)
+            fdic = ense.memblist[memb].fdic
+            ax = axs_hov[imemb]
+            uoksnaps,uoxsnaps,tsnaps = uoksnapss[imemb],uoxsnapss[imemb],tsnapss[imemb]
+            hm = heatmap!(ax, tsnaps, xgrid, uoxsnaps'; colormap=:coolwarm, colorrange=(-1,1).*maximum(abs.(uoxsnapss[1])))
+            if imemb > 1
+                co = contour!(ax, tsnapss[imemb-1], xgrid, uoxsnapss[imemb-1]'; color=:black, linewidth=0.25, levels=collect(range(((-1,1).*maximum(abs.(uoxsnapss[imemb-1])))...; length=3)))
             end
-            qDS = trajectorize(uok->qoisfun_standard(uok,qoiname), uoksnaps_DS)
-            function ccdfs_at_whorl(whorl)
-                membs = Resemble.get_membs_by_whorl(whorl, scrd)
-                isnap_target(memb) = alpm.sime_target-Resemble.get_sime_init(memb,ense)+1
-                @assert all(scrd.perts[membs[1]] .== 0)
-                qoi_nopert_jac = scrd.qois[qoiname*"_jac"][membs[1]]
-                
-                # Snapshots at target time 
-                qoitarget = map(memb->scrd.qois[qoiname][memb][isnap_target(memb)], membs)
-                ccdf_target = Resemble.CCDF_empirical(qoitarget)
-                # Linear approximation at target time 
-                qoitarget_linapprox = map(memb->scrd.qois[qoiname][memb][isnap_target(memb)] + sqrt(sum(scrd.perts[memb].^2))*qoi_nopert_jac[isnap_target(memb)], membs)
-                ccdf_target_linapprox = Resemble.CCDF_empirical(qoitarget_linapprox)
-                # Snapshots at peak time 
-                isnap_peak(memb) = Int64(scrd.qois[qoiname*"_speak"][memb][]-Resemble.get_sime_init(memb,ense) + 1)
-                qoi_peak = map(memb->scrd.qois[qoiname][memb][isnap_peak(memb)], membs)
-                ccdf_peak = Resemble.CCDF_empirical(qoi_peak)
-                qoi_peak_linapprox = map(memb->scrd.qois[qoiname][memb][isnap_peak(membs[1])] + qoi_nopert_jac[isnap_peak(memb)]*sqrt(sum(scrd.perts[memb].^2)), membs)
-                ccdf_peak_linapprox = Resemble.CCDF_empirical(qoi_peak_linapprox)
-                return (; ccdf_target,ccdf_target_linapprox,ccdf_peak,ccdf_peak_linapprox)
-            end
-            Nast = length(scrd.asts)
-            ccdfs = map(ccdfs_at_whorl, 1:Nast)
-            (; 
-             ccdf_target,ccdf_target_linapprox, 
-             ccdf_peak, ccdf_peak_linapprox
-            ) = Resemble.unzipnt(ccdfs)
-            fig = Figure(size=(750,250))
-            lout = fig[1,1] = GridLayout()
-            qsnapsmin = minimum(minimum.(scrd.qois[qoiname]))
-            qsnapsmax = maximum(maximum.(scrd.qois[qoiname]))
-            qpeaksmin = minimum(minimum.(scrd.qois[qoiname*"_peak"]))
-            qpeaksmax = maximum(maximum.(scrd.qois[qoiname*"_peak"]))
-            ax1 = Axis(lout[1,1]; thmax..., title=label(phpm)*", unconditional", xlabel=qoislabel_standard(qoiname; label_region=true), ylabel="CCDF", limits=((qsnapsmin,qsnapsmax), (-0.05,1.05)))
-            ax2 = Axis(lout[1,2]; thmax..., title=label(phpm)*", peaks", xlabel=qoislabel_standard(qoiname), ylabel="CCDF", ylabelvisible=false, yticklabelsvisible=false, limits=((qpeaksmin,qpeaksmax), (-0.05,1.05)))
-            for (whorl,ast) in enumerate(scrd.asts)
-                for (ax,tast_DS,ccdfs,ccdfs_linapprox) in (
-                                                               (ax1,tast_DS_all,ccdf_target,ccdf_target_linapprox),
-                                                               (ax2,tast_DS_peak,ccdf_peak,ccdf_peak_linapprox))
-                    if tast_DS.ccdfcond.levels[end] < ccdfs[whorl].levels[end]
-                        println("boosting exceeded precedent")
-                    end
-                    scatterlines!(ax, ccdfs[whorl].levels, ccdfs[whorl].excprobs; markersize=3.0, linewidth=0.5, color=whorl, colormap=:roma10, colorrange=(1,length(scrd.asts)), label=@sprintf("%.1f",dtofds(ast,phpm)))
-                    scatterlines!(ax, ccdfs_linapprox[whorl].levels, ccdfs_linapprox[whorl].excprobs; markersize=3.0, linewidth=0.5, color=whorl, colormap=:roma10, colorrange=(1,length(scrd.asts)), linestyle=(:dash,:dense))
-                    lines!(ax, tast_DS.ccdfcond.levels, tast_DS.ccdfcond.excprobs; color=:black, linestyle=(:dash,:dense), )
-                    hlines!(ax, [0, 1]; color=:grey79, linewidth=1.5)
-                end
-            end
-            leg1 = Legend(lout[1,3], ax1, "AST"; thmleg...)
-            colgap!(lout, 1, 0)
-            save(joinpath(plotdir, @sprintf("ccdfs_%s.png", qoiname)), fig)
+            vlines!(ax, tofs(scrd.simes_split[memb], phpm); color=:black, linestyle=(:dash,:dense))
         end
-    end
-    if todo["plot_error_growth"]
-        distfun(u1,u2) = sqrt.(2 .* energy(u1 .- u2))
-        minpertmag = jldopen(ense.memblist[1].fdic.traj_filepath, "r") do f
-            mpm = NFr(Inf)
-            for t = 2:size(f["uoksnaps"],2)
-                mpm = min(mpm, distfun(f["uoksnaps"][:,t-1],f["uoksnaps"][:,t]))
-            end
-            return mpm/100
+        for i = 1:nrows(lout)-1
+            rowgap!(lout, i, 0)
         end
-        for whorl=1:min(5,alpm.Nwhorl[])
-            plot_error_growth(ense, scrd, phpm, alpm; distfun, plotdir, procdir, whorl, pert_wavenums=phpm.pert_wavenums, minpertmag)
-        end
+        linkaxes!(axs_hov...)
+        save(joinpath(plotdir,"hovs.png"),fig)
     end
     
 end
