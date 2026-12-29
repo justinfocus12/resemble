@@ -166,7 +166,7 @@ function run_DiffusionMonteCarlo_TBH(config::Dict)
                                                   NFr(config["qoicquant_target"]),
                                                   config["Nbran"],
                                                   ;
-                                                  Nmemb_DS=32,
+                                                  Nmemb_DS=360,
                                                  )
                 println("FINISH: initial condition collection")
             end
@@ -196,8 +196,8 @@ function run_DiffusionMonteCarlo_TBH(config::Dict)
                 (
                  fdics_root_irun
                 ) = map(
-                        iic->specify_fdic_filepaths(fdics_root[iic], simdir_irun, filepaths_traj_term(phpm, 1, changesimdir(trajdir))...),
-                        idx_init
+                        bran->specify_fdic_filepaths(fdics_root[idx_init[bran]], simdir_irun, filepaths_traj_term(phpm, bran, changesimdir(trajdir))...),
+                        1:alpm.Nbran
                        )
                 ense,scrd = Resemble.initialize_ensemble(
                                                          scrds_init[idx_init], fdics_root_irun, alpm, phpm; 
@@ -258,8 +258,7 @@ function run_DiffusionMonteCarlo_TBH(config::Dict)
             rowsize!(lout, 1, Relative(1/2))
             #rowsize!(lout, 2, Relative(1/3))
             #rowgap!(lout, 1, 0)
-            rowgap!(lout, 2, 10)
-            rowgap!.(Ref(lout),collect(3:nrows(lout)-1), 0)
+            rowgap!.(Ref(lout), collect(2:nrows(lout)-1), 10)
             save(joinpath(plotdir, "spaghetti_run$(irun).png"), fig)
         end
     end
@@ -304,7 +303,7 @@ end
 
 function main_dmctbh()
     config = TOML.parsefile("config_DiffusionMonteCarlo_TruncatedBurgersHopf.toml")
-    for inversetemp = [0,700]
+    for inversetemp = [0,350,700]
         config["inversetemp"] = inversetemp
         run_DiffusionMonteCarlo_TBH(config)
     end

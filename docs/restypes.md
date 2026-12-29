@@ -1,5 +1,5 @@
 ---
-title: "```Resemble.jl``` type system"
+title: "```Resemble.jl``` design overview"
 bibliography: references.bib
 header-includes:
 - \usepackage{mathrsfs}
@@ -9,7 +9,7 @@ header-includes:
 
 This document accompanies the preprint "Rare event sampling in Weather and Climate", describing the design of the code base in more detail. The repository, ```Resemble.jl```, is still under construction and the details will evolve. Nonetheless, we believe it is helpful to lay out the ideas here along with the release of the manuscript. 
 
-One can view an algorithm as a \emph{state machine} [@Seshia2017introduction], a formal model of computation that is useful for reasoning about software. A physical dynamical system is one kind of state machine, where the state $X(t)$ evolves in time according to a flow map $\Phi$ that maps an earlier state to a later state: $X(t)=\Phi[t,t_0]X(t_0)$. An algorithm in \texttt{Resemble.jl} is another kind of state machine, where the state $\mathscr{E}(n)$ is an ensemble of finite trajectories $\{X^i(t)\}_{i=1}^n$. It evolves over \emph{algorithmic} time $n$ according to an update rule $\Psi:\mathscr{E}(n)\mapsto\mathscr{E}(n+1)$ that adds one new trajectory, usually by splitting existing trajectories. One could add multiple trajectories in batches, but any parallel algorithm can be expressed serially, and for simplicity we adhere to the serial formulation, so that $n$ is the number of trajectories so far. 
+One can view an algorithm of the form discussed in the manuscript as a \emph{state machine} [@Seshia2017introduction], a formal model of computation that is useful for reasoning about software. A physical dynamical system is one kind of state machine, where the state $X(t)$ evolves in time according to a flow map $\Phi$ that maps an earlier state to a later state: $X(t)=\Phi[t,t_0]X(t_0)$. An algorithm in \texttt{Resemble.jl} is another kind of state machine, where the state $\mathscr{E}(n)$ is an ensemble of finite trajectories $\{X^i(t)\}_{i=1}^n$. It evolves over \emph{algorithmic} time $n$ according to an update rule $\Psi:\mathscr{E}(n)\mapsto\mathscr{E}(n+1)$ that adds one new trajectory, usually by splitting existing trajectories. One could add multiple trajectories in batches, but any parallel algorithm can be expressed serially, and for simplicity we adhere to the serial formulation, so that $n$ is the number of trajectories so far. 
 
 
 \subsubsection{\texttt{Resemble.jl} type system}
