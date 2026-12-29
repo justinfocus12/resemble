@@ -66,10 +66,9 @@ function get_membqois(memb::Int64, scrd::MultilevelSplittingScorecard{NFr}) wher
     return get_membqois(branrank, scrd.branscrds[home_bran])
 end
 function fullsize(scrd::MultilevelSplittingScorecard{NFr}) where NFr<:Real
-    return sum(fullsize.(scrd.branscrds))
+    return sum(s->s.Nleaf_limit[], scrd.branscrds)
 end
 function grow_capacity!(scrd::MultilevelSplittingScorecard{NFr}, Nleaf_limit::Int64) where NFr<:Real #whorlcaps::Vector{Int64}, asts::Vector{Int64}) where NFr<:Real
-    @assert Nleaf_limit >= scrd.Nleaf_limit[]
     for branscrd = scrd.branscrds
         branscrd.Nleaf_limit[] = Nleaf_limit
     end
@@ -343,11 +342,13 @@ function plot_aggregate_tailstats(
     end
     # TODO aggregate into a super-ensemble 
     levels_lo,levels_hi = zip(map(ts->ts.ccdfcond.levels[[1,end]], tailstats_ms)...)
-    levels_combined = collect(range(minimum(levels_lo)+eps(NFr),maximum(levels_hi)-eps(NFr); length=60))
+    levels_combined = sort(unique(reduce(vcat, (ts.ccdfcond.levels for ts=tailstats_ms)))) #collect(range(minimum(levels_lo)+eps(NFr),maximum(levels_hi)-eps(NFr); length=60))
+    levels_combined[end] -= eps(NFr)
     ccdfs_interp = map(ts->interp_ccdf(ts.ccdfcond, levels_combined), tailstats_ms)
     ccdf_combined = CCDF(levels_combined, reduce(.+, map(c->c.excprobs./Nrun, ccdfs_interp)))
     returnperiod_base = minimum(tast->tast.retpers[1], tailstats_ms)
     tailstats_combined = TailStatistics(returnperiod_base, NFr(alpm.horizon), ccdf_combined)
+    @infiltrate
     if !isnothing(tailstats_ref)
         scatterlines!(ax, dtofds.(tailstats_ref.retpers), tailstats_ref.ccdfcond.levels; color=:black, label=@sprintf("DS\n%.1E",dtofds(maximum(filter(isfinite, tailstats_ref.retpers)))), linestyle=(:dash,:dense), markersize=1)
     end
@@ -375,7 +376,8 @@ function compute_plot_tailstats(
                      isa(qoitarget_spec, Function) ? map(memb->qoitarget_spec(get_membqois(memb,scrd)), 1:size(ense)) : 
                      error()
                     )
-        ccdfcond_emp_anconly = CCDF_empirical(scrd.membscore_peaks[ancs]; xlo=scrd.scorelevel_base, Nbin=20)
+        ccdfcond_emp_anconly = CCDF_empirical(scrd.membscore_peaks[ancs]; xlo=scrd.scorelevel_base)
+        println("Max anc score = $(maximum(scrd.membscore_peaks[ancs]))")
         tailstats_ms_anconly = TailStatistics(scrd.returnperiod_base, NFr(alpm.horizon), ccdfcond_emp_anconly)
         
         membs_valid = findall(>(scrd.scorelevel_base), scrd.membscore_peaks)
@@ -384,6 +386,7 @@ function compute_plot_tailstats(
 
         ccdfcond_emp = CCDF_empirical_fixedweights(scrd.membscore_peaks[membs_valid], scrd.membweights[membs_valid]; xlo=scrd.scorelevel_base) # unweighted
         tailstats_ms = TailStatistics(scrd.returnperiod_base, NFr(alpm.horizon), ccdfcond_emp)
+        @infiltrate
 
         cost_anconly = (scrd.returnperiod_base + alpm.horizon) * length(ancs) 
         cost_ms = cost_anconly + (size(ense)-length(ancs)) * alpm.horizon

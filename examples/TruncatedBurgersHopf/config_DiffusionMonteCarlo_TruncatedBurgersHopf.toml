@@ -1,19 +1,11 @@
 DS_simdir_presuf = [
-    "/Users/justinfinkel/scratch/pdestrian_output/KuramotoSivashinsky/2026-12-09/01",
+    "/Users/justinfinkel/scratch/resemble_output/TruncatedBurgersHopf/2026-12-25/01",
     "DirectSimulation/toff0o1_dtsn1o30"
 ]
-exptdir = "/Users/justinfinkel/scratch/pdestrian_output/KuramotoSivashinsky/2026-12-09/06"
+exptdir = "/Users/justinfinkel/scratch/resemble_output/TruncatedBurgersHopf/2026-12-25/01"
 
 NFr = "Float32" 
-
-coefnames = [
-    "Kx","Kg",   "Tainv","Gr",
-]
-coefcombos = [
-    [8 ,3.5,       1   ,      1   ,     ],
-    [8 ,3.5 ,       1   ,     1.5  ,     ], 
-]
-
+Kx = 8
 consmom = [true,true,false] # conserve [mean velocity, mean-square velocity, mean-cube velocity]
 dtstep_numden = [1,60]
 dtsnap_numden = [1,30]
@@ -25,23 +17,16 @@ avgwindow_target_phys_numden = [15,1] # length of time over which we're sampling
 Ngen = 3 # ~ (horizon_prepeak + horizon_postpeak) / (turnover timescale)
 avgwindow_score_phys_numden = [30,3] # turnover timescale
 inversetemp = 4000.0
-root_mingap_phys_numden = [15,1]
+mingap_phys_numden = [15,1]
 
 
 pert_wavenums = [6,7] 
 pert_scale = 0.02
 
-qoinames = [
-            "upt", "upt_jac", # pointwise 
-            "urm", "urm_jac", # regional-mean
-            "ugm", "ugm_jac", # global-mean
-            "Ept", "Ept_jac", # pointwise 
-            "Erm", "Erm_jac", # regional-mean
-            "Egm", "Egm_jac", # global-mean 
-           ]
+qoinames = ["upt", "urm", "ugm", "Ept", "Erm", "Egm", ]
 qoiname_target = "Ept"
 qoiname_score = "Ept"
-qoitarget_cquantile = 0.5 # For long time averages, specially selecting initial condition is not usually necessary 
-Nbran = 128
+qoicquant_target = 0.5 # For long time averages, specially selecting initial condition is not usually necessary 
+Nbran = 4
 Nrun = 4
 rngseed = 8337

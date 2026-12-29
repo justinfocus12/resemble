@@ -293,10 +293,12 @@ function find_initial_conditions_from_DS(
         qoiname_target::Symbol,
         qoifun_target::Function,
         qoicquant_target::NFr,
+        ;
+        Nmemb_DS::Int64 = 360,
     ) where {NFr<:Real}
     # ---- find an event from a DS --------
     DS_traj_filepath(i_memb_DS) = joinpath(DS_simdir,"traj","memb$(i_memb_DS)","traj.jld2")
-    Nmemb_DS = sum(isfile.(DS_traj_filepath.(1:180)))
+    Nmemb_DS = sum(isfile.(DS_traj_filepath.(1:Nmemb_DS)))
     @show Nmemb_DS
     qoinames = keys(qoifuns)
     compute_qoisnaps_DS_memb(i_memb_DS) = jldopen(DS_traj_filepath(i_memb_DS), "r") do ff
@@ -408,6 +410,7 @@ function initialize_fdics_scrds(
         phpm::TBHBranchingPhysicsParams{NFr}, 
         horizon_prepeak_phys::Rational{Int64},
         horizon_postpeak_phys::Rational{Int64},
+        duration_phys::Rational{Int64},
         mingap_phys::Rational{Int64},
         DS_simdir::String, # where to look for the Direct Simulation output 
         initdir::String, 
@@ -416,6 +419,8 @@ function initialize_fdics_scrds(
         qoiname_target::Symbol,
         qoicquant_target::NFr,
         Nleaf_limit::Int64,
+        ; 
+        Nmemb_DS::Int64 = 360,
     ) where {NFr<:Real}
     DS_procdir = joinpath(DS_simdir,"processed")
     (;
@@ -440,6 +445,8 @@ function initialize_fdics_scrds(
                                        qoiname_target,
                                        qoifun_target,
                                        qoicquant_target,
+                                       ;
+                                       Nmemb_DS
                                       )
     Ninit = length(times_target)
     fdics_root = Vector{TBHBranchingFDIC}([])
@@ -458,7 +465,7 @@ function initialize_fdics_scrds(
         scrd_init.Nleaf_limit[] = Nleaf_limit
         fdic_root = TBHBranchingFDIC{NFr}(; 
                                          sime_init=scrd_init.sime_root,
-                                         duration=dsofdt(horizon_prepeak_phys+horizon_postpeak_phys, phpm), 
+                                         duration=dsofdt(duration_phys, phpm), 
                                          init_cond_filepath, 
                                          simdir=nothing,
                                          traj_filepath=nothing,
@@ -534,6 +541,7 @@ function run_Branching_TBH(config::Dict, nextsplitrule::Resemble.AbstractNextSpl
                                        phpm,
                                        vtor(config["horizon_prepeak_phys_numden"]),
                                        vtor(config["horizon_postpeak_phys_numden"]),
+                                                                                  vtor(config["horizon_prepeak_phys_numden"])+vtor(config["horizon_postpeak_phys_numden"]),
                                        vtor(config["mingap_phys_numden"]),
                                        DS_simdir,
                                        initdir,

@@ -1,24 +1,24 @@
-include("./KuramotoSivashinsky.jl")
-include("./Branching_KuramotoSivashinsky.jl")
+include("./TruncatedBurgersHopf.jl")
+include("./Branching_TruncatedBurgersHopf.jl")
 
 
-Base.@kwdef struct KSDiffusionMonteCarloPhysicsParams{NFr<:Real} <: Resemble.AbstractPhysicsParams{NFr}
-    branphpm::KSBranchingPhysicsParams{NFr}
+Base.@kwdef struct TBHDiffusionMonteCarloPhysicsParams{NFr<:Real} <: Resemble.AbstractPhysicsParams{NFr}
+    branphpm::TBHBranchingPhysicsParams{NFr}
     qoiname_target::Symbol 
     qoiname_score::Symbol
     avgwindow_target::Int64
     avgwindow_score::Int64
 end
-function label(phpm::KSDiffusionMonteCarloPhysicsParams{NFr}) where NFr<:Real; return @sprintf("%s\nSeverity: %s, 𝑊 = %.1f",label(phpm.branphpm),qoislabel_standard(phpm.qoiname_target), dtofds(phpm.avgwindow_target,phpm)); end
-function label(alpm::Resemble.DiffusionMonteCarloParams{NFr},phpm::KSDiffusionMonteCarloPhysicsParams{NFr}) where NFr<:Real; return @sprintf("%s\n%s, 𝑇 = %d×%.1f",label(phpm), Resemble.label(alpm), alpm.Ngen, dtofds(alpm.horizon_pergen,phpm)); end
+function label(phpm::TBHDiffusionMonteCarloPhysicsParams{NFr}) where NFr<:Real; return @sprintf("%s\nSeverity: %s, 𝑊 = %.1f",label(phpm.branphpm),qoislabel_standard(phpm.qoiname_target), dtofds(phpm.avgwindow_target,phpm)); end
+function label(alpm::Resemble.DiffusionMonteCarloParams{NFr},phpm::TBHDiffusionMonteCarloPhysicsParams{NFr}) where NFr<:Real; return @sprintf("%s\n%s, 𝑇 = %d×%.1f",label(phpm), Resemble.label(alpm), alpm.Ngen, dtofds(alpm.horizon_pergen,phpm)); end
 
-function slug(phpm::KSDiffusionMonteCarloPhysicsParams{NFr}) where NFr<:Real; return slug(phpm.branphpm)*"_"*String(phpm.qoiname_target)*"_avgwtg$(phpm.avgwindow_target)_avgwsc$(phpm.avgwindow_score)"; end
+function slug(phpm::TBHDiffusionMonteCarloPhysicsParams{NFr}) where NFr<:Real; return slug(phpm.branphpm)*"_"*String(phpm.qoiname_target)*"_avgwtg$(phpm.avgwindow_target)_avgwsc$(phpm.avgwindow_score)"; end
 
 function Resemble.compute_membscore(membqois, alpm, phpm); return compute_score_target(membqois, alpm, phpm; is_score=true); end
 
 function compute_target(membqois, alpm, phpm); return compute_score_target(membqois, alpm, phpm; is_score=false); end
 
-function compute_score_target(membqois::NamedTuple, alpm::Resemble.DiffusionMonteCarloParams{NFr}, phpm::KSDiffusionMonteCarloPhysicsParams{NFr}; is_score::Bool) where {NFr<:Real}
+function compute_score_target(membqois::NamedTuple, alpm::Resemble.DiffusionMonteCarloParams{NFr}, phpm::TBHDiffusionMonteCarloPhysicsParams{NFr}; is_score::Bool) where {NFr<:Real}
     # collect ancestral line of qois 
     qoi_oft = begin
         phpm.qoiname_target == :Egm ? membqois[:Egm] : 
@@ -41,14 +41,13 @@ end
 
 # --------- Convenience -----------
 vtor(numden::Vector{Int64}) = numden[1]//numden[2]
-tofs(sime::Real, phpm::KSDiffusionMonteCarloPhysicsParams) = tofs(sime,phpm.branphpm)
-soft(timestamp::Real, phpm::KSDiffusionMonteCarloPhysicsParams) = soft(timestamp,phpm.branphpm)
-dtofds(dsime::Real, phpm::KSDiffusionMonteCarloPhysicsParams) = dtofds(dsime,phpm.branphpm)
-dsofdt(dtimestamp::Real, phpm::KSDiffusionMonteCarloPhysicsParams) = dsofdt(dtimestamp,phpm.branphpm)
+tofs(sime::Real, phpm::TBHDiffusionMonteCarloPhysicsParams) = tofs(sime,phpm.branphpm)
+soft(timestamp::Real, phpm::TBHDiffusionMonteCarloPhysicsParams) = soft(timestamp,phpm.branphpm)
+dtofds(dsime::Real, phpm::TBHDiffusionMonteCarloPhysicsParams) = dtofds(dsime,phpm.branphpm)
+dsofdt(dtimestamp::Real, phpm::TBHDiffusionMonteCarloPhysicsParams) = dsofdt(dtimestamp,phpm.branphpm)
 categorize_qoinames(alpm, phpm) = categorize_qoinames(alpm.branalpm, phpm.branphpm)
-# --------------- Forwarding ---------
 
-function Resemble.build_fdic(ense::Resemble.Ensemble, scrd::Resemble.DiffusionMonteCarloScorecard{NFr}, alpm::Resemble.DiffusionMonteCarloParams{NFr}, phpm::KSDiffusionMonteCarloPhysicsParams{NFr}, parentmemb::Int64, sime_split::Int64) where NFr<:Real
+function Resemble.build_fdic(ense::Resemble.Ensemble, scrd::Resemble.DiffusionMonteCarloScorecard{NFr}, alpm::Resemble.DiffusionMonteCarloParams{NFr}, phpm::TBHDiffusionMonteCarloPhysicsParams{NFr}, parentmemb::Int64, sime_split::Int64) where NFr<:Real
     bran = scrd.bran_by_memb[parentmemb]
     branense,_ = Resemble.get_subensemble(ense, scrd.membs_by_bran[bran])
     sime_term = sime_split + alpm.horizon_pergen
@@ -68,48 +67,38 @@ function Resemble.build_fdic(ense::Resemble.Ensemble, scrd::Resemble.DiffusionMo
 end
 
 
-function Resemble.integrate_and_observe(home_bran::Int64, phpm::KSDiffusionMonteCarloPhysicsParams{NFr}, fdic::KSBranchingFDIC{NFr}, alpm::Resemble.DiffusionMonteCarloParams{NFr}) where NFr<:Real
+function Resemble.integrate_and_observe(home_bran::Int64, phpm::TBHDiffusionMonteCarloPhysicsParams{NFr}, fdic::TBHBranchingFDIC{NFr}, alpm::Resemble.DiffusionMonteCarloParams{NFr}) where NFr<:Real
     qois = Resemble.integrate_and_observe(phpm.branphpm, fdic, alpm.branalpm)
     return qois
 end
 
-function get_simdir(exptdir::String, phpm::KSDiffusionMonteCarloPhysicsParams, alpm::Resemble.DiffusionMonteCarloParams)
-    simdir = joinpath(exptdir, slug(phpm.branphpm.kspm), slug(phpm), Resemble.slug(alpm))
+function get_simdir(exptdir::String, phpm::TBHDiffusionMonteCarloPhysicsParams, alpm::Resemble.DiffusionMonteCarloParams)
+    simdir = joinpath(exptdir, slug(phpm.branphpm.tbhpm), slug(phpm), Resemble.slug(alpm))
     return simdir
 end
 
-function filepaths_traj_term(phpm::KSDiffusionMonteCarloPhysicsParams, memb::Int64, trajdir::String)
-    # TODO outsourcethis file-naming function to a utility file shared by only KS components 
+function filepaths_traj_term(phpm::TBHDiffusionMonteCarloPhysicsParams, memb::Int64, trajdir::String)
+    # TODO outsourcethis file-naming function to a utility file shared by only TBH components 
     traj_filepath = joinpath(trajdir,@sprintf("memb%d",memb),"traj.jld2")
     term_cond_filepath = joinpath(trajdir,@sprintf("memb%d",memb),"term_cond.jld2")
     return (; traj_filepath,term_cond_filepath)
 end
-function run_DiffusionMonteCarlo_KS(config::Dict, i_coefcombo::Int64, rngseed_initcond_selection::Int64)
+function run_DiffusionMonteCarlo_TBH(config::Dict)
     todo = Dict{String,Bool}(
-                             "overwrite_init" =>                0,
-                             "overwrite_run" =>                 0,
-                             "run" =>                           0,
+                             "overwrite_init" =>                1,
+                             "overwrite_run" =>                 1,
+                             "run" =>                           1,
                              "plot_spaghetti"  =>               1,
                              "plot_stats" =>                    1,
-                             "plot_larva" =>                    0,
                             )
     # 
     # ===================
     #     constants 
     #     ---------
     NFr = getfield(Base, Symbol(config["NFr"]))
-    Ncoef = length(config["coefcombos"][i_coefcombo])
-    kspm = KSParams_custom(;
-               NFr,
-               (; (Symbol(config["coefnames"][i])=>
-                   config["coefcombos"][i_coefcombo][i] 
-                   for i=1:Ncoef)...
-               )...,
-               consmom = tuple(config["consmom"]...),
-               dtstep = vtor(config["dtstep_numden"]),
-           )
-    branphpm = KSBranchingPhysicsParams{NFr}(;
-                   kspm, 
+    tbhpm = TBHParams{NFr}(; Kx=config["Kx"], consmom=tuple(config["consmom"]...), dtstep=vtor(config["dtstep_numden"]))
+    branphpm = TBHBranchingPhysicsParams{NFr}(;
+                   tbhpm, 
                    dtsnap = vtor(config["dtsnap_numden"]),
                    toffset = vtor(config["toffset_numden"]),
                    pert_wavenums = config["pert_wavenums"],
@@ -117,7 +106,7 @@ function run_DiffusionMonteCarlo_KS(config::Dict, i_coefcombo::Int64, rngseed_in
                    qoiname_target = Symbol(config["qoiname_target"]),
                )
                
-    phpm = KSDiffusionMonteCarloPhysicsParams(
+    phpm = TBHDiffusionMonteCarloPhysicsParams(
                                               branphpm, 
                                               Symbol(config["qoiname_target"]),
                                               Symbol(config["qoiname_score"]),
@@ -143,6 +132,7 @@ function run_DiffusionMonteCarlo_KS(config::Dict, i_coefcombo::Int64, rngseed_in
 
     initfile = joinpath(initdir,"initinfo.jld2")
     function get_idx_init(irun); return collect((irun-1)*alpm.Nbran .+ (1:alpm.Nbran)); end 
+    DS_simdir = joinpath(config["DS_simdir_presuf"][1], slug(tbhpm), config["DS_simdir_presuf"][2])
     if todo["run"]
         # =======================================================
         #                Running the algorithm 
@@ -158,17 +148,25 @@ function run_DiffusionMonteCarlo_KS(config::Dict, i_coefcombo::Int64, rngseed_in
                 end
             else
                 println("START: initial condition collection")
-                config["Nleaf_limit"] = config["Nbran"]
                 #global_addresses = tuple(vec(collect(1:alpm.Nbran)*ones(Int64,config["Nrun"])')...)
-                confignt = (;
-                            (Symbol(cfgkey)=>config[cfgkey] for cfgkey=["DS_simdir_presuf","qoitarget_cquantile","horizon_prepeak_phys_numden","horizon_postpeak_phys_numden","root_mingap_phys_numden","Nleaf_limit"])...,
-                            :membduration=>dsofdt(NFr((vtor(config["horizon_prepeak_phys_numden"])+vtor(config["horizon_postpeak_phys_numden"]))//config["Ngen"]), phpm)
-                           )
+                qoifuns = qoifuns_standard(NFr)
+                qoifun_target = qoisnaps->compute_target(qoisnaps, alpm, phpm) #qoisnaps[phpm.qoiname_target]
                 initinfo = initialize_fdics_scrds(
-                                                  confignt, simdir, initdir, trajdir, alpm.branalpm, phpm.branphpm, alpm.Nbran 
+                                                  alpm.branalpm,
+                                                  phpm.branphpm,
+                                                  vtor(config["horizon_prepeak_phys_numden"]),
+                                                  vtor(config["horizon_postpeak_phys_numden"]),
+                                                  (vtor(config["horizon_prepeak_phys_numden"])+vtor(config["horizon_postpeak_phys_numden"]))//config["Ngen"],
+                                                  vtor(config["mingap_phys_numden"]),
+                                                  DS_simdir,
+                                                  initdir,
+                                                  qoifuns,
+                                                  qoifun_target,
+                                                  phpm.qoiname_target,
+                                                  NFr(config["qoicquant_target"]),
+                                                  config["Nbran"],
                                                   ;
-                                                  qoitarget_spec=qois->compute_target(qois,alpm,phpm),
-                                                  choose_times_randomly = false
+                                                  Nmemb_DS=32,
                                                  )
                 println("FINISH: initial condition collection")
             end
@@ -198,24 +196,15 @@ function run_DiffusionMonteCarlo_KS(config::Dict, i_coefcombo::Int64, rngseed_in
                 (
                  fdics_root_irun
                 ) = map(
-                        iic->begin
-                            fdicglob = fdics_root[iic]
-                            fdic_root_irun = KSBranchingFDIC{NFr}(;
-                                                                  (; (kw=>getfield(fdicglob,kw) for kw=(:sime_init,:duration,:perts,:simes_pert))...)...,
-                                                                  (; (kw=>changesimdir(getfield(fdicglob,kw)) for kw=(:simdir,:init_cond_filepath,:traj_filepath,:term_cond_filepath))...)...,
-                                                                 )
-                            cp(fdicglob.init_cond_filepath, fdic_root_irun.init_cond_filepath, force=true)
-                            fdic_root_irun#,branense_irun
-                        end,
+                        iic->specify_fdic_filepaths(fdics_root[iic], simdir_irun, filepaths_traj_term(phpm, 1, changesimdir(trajdir))...),
                         idx_init
                        )
-
                 ense,scrd = Resemble.initialize_ensemble(
                                                          scrds_init[idx_init], fdics_root_irun, alpm, phpm; 
                                                          returnperiod_base,
                                                          rngseed=config["rngseed"], 
                                                         )
-                Resemble.save_algo_state(ense, scrd, simdir)
+                Resemble.save_algo_state(ense, scrd, simdir_irun)
             end
 
             while !Resemble.terminate(ense,scrd,alpm,phpm)
@@ -233,7 +222,7 @@ function run_DiffusionMonteCarlo_KS(config::Dict, i_coefcombo::Int64, rngseed_in
             ense,scrd = Resemble.load_algo_state(simdirs_run[irun])
             fig = Figure(size=(600,500))
             lout = fig[1,1] = GridLayout()
-            Nbranplot = min(alpm.Nbran,2)
+            Nbranplot = min(alpm.Nbran,4)
             ax1 = Axis(lout[1,1]; thmax..., xlabel="𝑡−𝑡₀", ylabel=@sprintf("θ\n𝑊=%.1f", dtofds(phpm.avgwindow_score,phpm)), ylabelrotation=0, yticklabelsvisible=true, title=@sprintf("%s", Resemble.label(alpm)), xlabelvisible=false, xticklabelsvisible=false, xticksvisible=false)
             #ax2 = Axis(lout[2,1]; thmax..., xlabel="𝑡−𝑡₀", ylabel="Target\n−DS target", ylabelrotation=0, yticklabelsvisible=true, xlabelvisible=false, xticklabelsvisible=false, xticksvisible=false)
             branmaxscores = map(bran->maximum(memb->maximum(filter(isfinite,scrd.membscores[memb])), scrd.membs_by_bran[bran]), 1:alpm.Nbran)
@@ -247,7 +236,6 @@ function run_DiffusionMonteCarlo_KS(config::Dict, i_coefcombo::Int64, rngseed_in
                 uniformcolargs = (; color=:red, linewidth=0.5, alpha=0.25) #(; color=bran, colorrange=(1,alpm.Nbran), colormap=:lightrainbow)
                 Resemble.plot_qoi_spaghetti!(ax1, branense, branscrd, alpm.branalpm; qoispec, tofs=s->tofs(s-Resemble.get_sime_init(1,branense),phpm), dtofds=ds->dtofds(ds,phpm), uniformcolargs)
                 score_seg = Resemble.compute_membscore(qoisnaps_segments[idx_init[bran]], alpm, phpm)
-                #lines!(ax1, dtofds.(0:length(score_seg)-1, Ref(phpm)), score_seg; color=:grey79,)
                 qoibasic_seg_DS = getfield(qoisnaps_segments[idx_init[bran]], phpm.qoiname_target)
                 # plot the target 
                 target_seg_DS = compute_target(qoisnaps_segments[idx_init[bran]], alpm, phpm)
@@ -314,13 +302,10 @@ function run_DiffusionMonteCarlo_KS(config::Dict, i_coefcombo::Int64, rngseed_in
 end
 
 
-function main_ksdmc()
-    config = TOML.parsefile("config_DiffusionMonteCarlo.toml")
-    for i_coefcombo = [1]
-        println("=========\nBeginning combo $(i_coefcombo)\n=======")
-        for inversetemp = [0,200,300,350,400,500,600,700,800,900,1000,1100,1150,1200][[1,8]]
-            config["inversetemp"] = inversetemp
-            run_DiffusionMonteCarlo_KS(config, i_coefcombo, 2229)
-        end
+function main_dmctbh()
+    config = TOML.parsefile("config_DiffusionMonteCarlo_TruncatedBurgersHopf.toml")
+    for inversetemp = [0,700]
+        config["inversetemp"] = inversetemp
+        run_DiffusionMonteCarlo_TBH(config)
     end
 end

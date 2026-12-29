@@ -54,7 +54,7 @@ function CCDF_empirical(
     Nxgt = N
     for ilev = 1:Nlev
         Nxgt -= searchsortedfirst(xso[N-Nxgt+1:N], levels[ilev])-1
-        excprobs[ilev] = Nxgt/N
+        excprobs[ilev] = (Nxgt+1/2)/N
     end
     @assert all(<=(0), diff(excprobs))
     @assert eltype(levels)==NFr
@@ -73,10 +73,7 @@ function interp_ccdf(ccdf::CCDF{NFr}, target_levels::Vector{NFr}) where NFr<:Rea
         qs[1:ivstart-1] .= (1 + ps[1])/2
     end
     ivend = something(findlast(<(us[end]), vs), 0)
-    if ivend < Nv
-        qs[ivend+1:Nv] .= ps[end]/2
-    end
-    for iv = ivstart:1:ivend-1
+    for iv = ivstart:1:ivend
         iulo = findlast(<(vs[iv]), us)
         @infiltrate isnothing(iulo) 
         iuhi = iulo + 1
@@ -85,7 +82,7 @@ function interp_ccdf(ccdf::CCDF{NFr}, target_levels::Vector{NFr}) where NFr<:Rea
         qs[iv] = (disthi * ps[iulo] + distlo * ps[iuhi])/(distlo + disthi)
     end
     if ivend <= Nv
-        qs[ivend:Nv] .= ps[end]/2
+        qs[ivend+1:Nv] .= 0 #ps[end]/2
     end
     return CCDF(vs,qs)
 end
@@ -194,25 +191,17 @@ end
 function CCDF_empirical_fixedweights(xs::AbstractVector{NFr}, ws::AbstractVector{NFr}; xlo::Ornt{NFr}=nothing, xhi::Ornt{NFr}=nothing, levels::Ornt{Vector{NFr}}=nothing, Nbin::Ornt{Int64}=nothing) where NFr<:Real
     @assert (minimum(ws) >= 0) && (maximum(ws) > 0)
     N = length(xs)
-    order = sortperm(xs)
-    rank = sortperm(order)
-
+    if isnothing(levels)
+        order = sortperm(xs)
+        rank = sortperm(order)
+        wsordnorm = ws[order]./sum(ws)
+        excprobs = reverse(cumsum(reverse(wsordnorm)))
+        excprobs .-= wsordnorm./2
+        levels = xs[order]
+        return CCDF(levels, excprobs)
+    end
     xso = xs[order]
     xsou = unique(xs[order])
-    if isnothing(levels)
-        if isnothing(xlo); xlo = xsou[1]-5*eps(NFr); end
-        if isnothing(xhi); xhi = xsou[end]+5*eps(NFr); end
-        xsou = filter(x->xlo<x<xhi, xsou)
-        Nsou = length(xsou)
-        if isnothing(Nbin)
-            levels = vcat(xlo, (xsou[1:max(1,Nsou-1)].+xsou[min(Nsou,2):Nsou])./2, xhi)
-        else
-            # divide the xs as evenly as possible among bins 
-            @infiltrate Nbin==2
-            mid_levels = xsou[unique(round.(Int64, range(1, Nsou; length=Nbin-1)))]
-            levels = unique(vcat(xlo, mid_levels, xhi))
-        end
-    end
     Nlev = length(levels)
     excprobs = zeros(NFr, Nlev)
     wscumsum = cumsum(ws[order])
