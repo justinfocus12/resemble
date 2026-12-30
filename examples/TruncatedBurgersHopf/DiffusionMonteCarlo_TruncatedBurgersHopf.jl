@@ -308,8 +308,11 @@ end
 
 function main_dmctbh()
     config = TOML.parsefile("config_DiffusionMonteCarlo_TruncatedBurgersHopf.toml")
-    for inversetemp = [0,1100,1150,1200,1300,1600,2000,3000,4000,5000,6000,8000,10000][10]
+    for inversetemp = [0,1000,2000,4000,5000,6000,7000,8000,16000][5:7]
         config["inversetemp"] = inversetemp
-        run_DiffusionMonteCarlo_TBH(config)
+        for Nbran = [16,32][2]
+            config["Nbran"] = Nbran
+            run_DiffusionMonteCarlo_TBH(config)
+        end
     end
 end

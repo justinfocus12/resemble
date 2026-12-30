@@ -2,7 +2,7 @@ DS_simdir_presuf = [
     "/Users/justinfinkel/scratch/resemble_output/TruncatedBurgersHopf/2026-12-25/01",
     "DirectSimulation/toff0o1_dtsn1o30"
 ]
-exptdir = "/Users/justinfinkel/scratch/resemble_output/TruncatedBurgersHopf/2026-12-25/02"
+exptdir = "/Users/justinfinkel/scratch/resemble_output/TruncatedBurgersHopf/2026-12-25/01"
 
 NFr = "Float32" 
 Kx = 8
@@ -25,6 +25,6 @@ qoinames = ["upt", "urm", "ugm", "Ept", "Erm", "Egm", ]
 qoiname_target = "Ept"
 qoiname_score = "Ept"
 qoicquant_target = 0.5 # For long time averages, specially selecting initial condition is not usually necessary 
-Nbran = 16
+Nbran = 32
 Nrun = 8
 rngseed = 8337
