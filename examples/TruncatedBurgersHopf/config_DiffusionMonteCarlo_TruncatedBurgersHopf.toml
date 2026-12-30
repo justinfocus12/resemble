@@ -2,7 +2,7 @@ DS_simdir_presuf = [
     "/Users/justinfinkel/scratch/resemble_output/TruncatedBurgersHopf/2026-12-25/01",
     "DirectSimulation/toff0o1_dtsn1o30"
 ]
-exptdir = "/Users/justinfinkel/scratch/resemble_output/TruncatedBurgersHopf/2026-12-25/01"
+exptdir = "/Users/justinfinkel/scratch/resemble_output/TruncatedBurgersHopf/2026-12-25/02"
 
 NFr = "Float32" 
 Kx = 8
@@ -11,13 +11,11 @@ dtstep_numden = [1,60]
 dtsnap_numden = [1,30]
 toffset_numden = [0,1]
 
-horizon_prepeak_phys_numden = [30,1] # ~ same as avgwindow_target
+horizon_prepeak_phys_numden = [90,1] # ~ same as avgwindow_target
 horizon_postpeak_phys_numden = [0,1] # ~ turnover timescale
-avgwindow_target_phys_numden = [30,1] # length of time over which we're sampling extreme time-averages
+avgwindow_target_phys_numden = [90,1] # length of time over which we're sampling extreme time-averages
 Ngen = 3 # ~ (horizon_prepeak + horizon_postpeak) / (turnover timescale)
-avgwindow_score_phys_numden = [30,3] # turnover timescale
 inversetemp = 4000.0
-mingap_phys_numden = [15,1]
 
 
 pert_wavenums = [6,7] 
@@ -27,6 +25,6 @@ qoinames = ["upt", "urm", "ugm", "Ept", "Erm", "Egm", ]
 qoiname_target = "Ept"
 qoiname_score = "Ept"
 qoicquant_target = 0.5 # For long time averages, specially selecting initial condition is not usually necessary 
-Nbran = 128
+Nbran = 16
 Nrun = 8
 rngseed = 8337

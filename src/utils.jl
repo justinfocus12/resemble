@@ -33,6 +33,15 @@ function unzipnt(v) # v is a collection (vector or tuple) of NamedTuples, allwit
 end
 
 # ------ Concatenating quantities of interest -----
+function rollsum(xs::Vector{T}, w::Int64) where T<:Number
+    N = length(xs)
+    ys = zeros(T, N)
+    ys[1:w] = cumsum(xs[1:w])
+    for i = w+1:N
+        ys[i] = ys[i-1] + xs[i] - xs[i-w]
+    end
+    return ys
+end
 function vcatclip(R1::Vector{NF}, R2::Vector{NF}) where NF
     if R1[end] != R2[1]
         error("Endpoints don't match: $(R1[end])!=$(R2[1])")

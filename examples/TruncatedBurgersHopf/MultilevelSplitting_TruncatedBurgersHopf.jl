@@ -31,9 +31,9 @@ function compute_score_target(membqois::NamedTuple, alpm::Resemble.MultilevelSpl
     end
     avgwindow = (is_score ? phpm.avgwindow_score : phpm.avgwindow_target)
     maxlag = min(avgwindow, length(qoi_oft)-1) 
-    qoi_timeavg = reduce(+, (qoi_oft[(maxlag-lag+1):(end-lag)] for lag=0:maxlag)) ./ (1+avgwindow)
+    qoi_timeavg = Resemble.rollsum(qoi_oft, 1+maxlag)./(1+maxlag)
     if maxlag > 0
-        qoi_timeavg = vcat(fill(NFr(NaN), maxlag)./(1+maxlag), qoi_timeavg)
+        qoi_timeavg[1:maxlag] .= NFr(NaN) 
     end
     if is_score
         qoi_timeavg[end] = NaN # to avoid duration-0 trajectories

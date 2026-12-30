@@ -245,7 +245,7 @@ function find_peaks_over_threshold(xs::AbstractVector{NFr}, u::NFr, pregap::Int6
     
     peakstart = 0
     peakstop = 0
-    while Npeak < 1000 && peakstop < N-1
+    while peakstop < N-1 #&& Npeak<200
         peakstart = peakstop + pregap + something(findfirst(>(u), @view(xs[peakstop+pregap+1:N])), N-(peakstart+pregap+1))
         peakstop = peakstart + something(findfirst(<=(u), @view(xs[peakstart:N])), N-peakstart)
         peakstop = min(N, peakstop+postgap)
@@ -254,7 +254,11 @@ function find_peaks_over_threshold(xs::AbstractVector{NFr}, u::NFr, pregap::Int6
             push!(peakstops,peakstop)
             Npeak += 1
         end
+        if mod(Npeak,100) == 0;
+            println("Npeak =  $(Npeak)");
+        end
     end
+    @infiltrate isempty(peakstarts)
 
     Npeak = length(peakstarts)-1
     println("Npeak = $(Npeak)")

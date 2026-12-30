@@ -29,10 +29,7 @@ function compute_score_target(membqois::NamedTuple, alpm::Resemble.DiffusionMont
     
     avgwindow = (is_score ? phpm.avgwindow_score : phpm.avgwindow_target)
     maxlag = min(avgwindow, length(qoi_oft)-1) 
-    qoi_timeavg = reduce(.+, (qoi_oft[(maxlag-lag+1):(end-lag)] for lag=0:maxlag)) ./ (1+avgwindow)
-    if maxlag > 0
-        qoi_timeavg = vcat(cumsum(qoi_oft[1:maxlag])./(1+avgwindow), qoi_timeavg)  
-    end
+    qoi_timeavg = Resemble.rollsum(qoi_oft, 1+maxlag)./(1+maxlag)
     return qoi_timeavg
 end
 
@@ -85,8 +82,8 @@ function filepaths_traj_term(phpm::TBHDiffusionMonteCarloPhysicsParams, memb::In
 end
 function run_DiffusionMonteCarlo_TBH(config::Dict)
     todo = Dict{String,Bool}(
-                             "overwrite_init" =>                1,
-                             "overwrite_run" =>                 1,
+                             "overwrite_init" =>                0,
+                             "overwrite_run" =>                 0,
                              "run" =>                           1,
                              "plot_spaghetti"  =>               1,
                              "plot_stats" =>                    1,
@@ -111,7 +108,7 @@ function run_DiffusionMonteCarlo_TBH(config::Dict)
                                               Symbol(config["qoiname_target"]),
                                               Symbol(config["qoiname_score"]),
                                               dsofdt(vtor(config["avgwindow_target_phys_numden"]), branphpm),
-                                              dsofdt(vtor(config["avgwindow_score_phys_numden"]), branphpm),
+                                              dsofdt(vtor(config["avgwindow_target_phys_numden"])//config["Ngen"], branphpm),
                                              )
     branalpm = Resemble.BranchingParams{NFr}(; 
                                              nextsplitrule = Resemble.ExponentialTilt(NFr(config["inversetemp"])), # TODO make this a property fo the outer algorithm
@@ -151,20 +148,22 @@ function run_DiffusionMonteCarlo_TBH(config::Dict)
                 #global_addresses = tuple(vec(collect(1:alpm.Nbran)*ones(Int64,config["Nrun"])')...)
                 qoifuns = qoifuns_standard(NFr)
                 qoifun_target = qoisnaps->compute_target(qoisnaps, alpm, phpm) #qoisnaps[phpm.qoiname_target]
+                horizon_phys = vtor(config["horizon_prepeak_phys_numden"])+vtor(config["horizon_postpeak_phys_numden"])
+                mingap_phys = horizon_phys//2
                 initinfo = initialize_fdics_scrds(
                                                   alpm.branalpm,
                                                   phpm.branphpm,
                                                   vtor(config["horizon_prepeak_phys_numden"]),
                                                   vtor(config["horizon_postpeak_phys_numden"]),
-                                                  (vtor(config["horizon_prepeak_phys_numden"])+vtor(config["horizon_postpeak_phys_numden"]))//config["Ngen"],
-                                                  vtor(config["mingap_phys_numden"]),
+                                                  horizon_phys//alpm.Ngen,
+                                                  mingap_phys,
                                                   DS_simdir,
                                                   initdir,
                                                   qoifuns,
                                                   qoifun_target,
                                                   phpm.qoiname_target,
                                                   NFr(config["qoicquant_target"]),
-                                                  config["Nbran"],
+                                                  alpm.Nbran,
                                                   ;
                                                   Nmemb_DS=360,
                                                  )
@@ -226,7 +225,14 @@ function run_DiffusionMonteCarlo_TBH(config::Dict)
             ax1 = Axis(lout[1,1]; thmax..., xlabel="𝑡−𝑡₀", ylabel=@sprintf("θ\n𝑊=%.1f", dtofds(phpm.avgwindow_score,phpm)), ylabelrotation=0, yticklabelsvisible=true, title=@sprintf("%s", Resemble.label(alpm)), xlabelvisible=false, xticklabelsvisible=false, xticksvisible=false)
             #ax2 = Axis(lout[2,1]; thmax..., xlabel="𝑡−𝑡₀", ylabel="Target\n−DS target", ylabelrotation=0, yticklabelsvisible=true, xlabelvisible=false, xticklabelsvisible=false, xticksvisible=false)
             branmaxscores = map(bran->maximum(memb->maximum(filter(isfinite,scrd.membscores[memb])), scrd.membs_by_bran[bran]), 1:alpm.Nbran)
-            branorder = reverse(sortperm(branmaxscores))
+            branmaxtargets = fill(-NFr(Inf), alpm.Nbran)
+            for memb = scrd.membs_by_gen[alpm.Ngen]
+                bran = scrd.bran_by_memb[memb]
+                qois_lineage = Resemble.get_qois_lineage(memb, ense, scrd, alpm, phpm)
+                branmaxtargets[bran] = max(branmaxtargets[bran], maximum(filter(!isnan, compute_target(qois_lineage,alpm,phpm))))
+            end
+
+            branorder = reverse(sortperm(branmaxtargets))
             axsnoavg = map(ibran->Axis(lout[1+ibran,1]; thmax..., xlabel="𝑡−𝑡₀", ylabel="ℛ", ylabelrotation=0, yticklabelsvisible=true, xlabelvisible=(ibran==Nbranplot), xticklabelsvisible=(ibran==Nbranplot), xticksvisible=(ibran==Nbranplot), yticks=LinearTicks(3)), 1:Nbranplot)
             for (ibran,bran) in enumerate(branorder)
                 membs = findall(==(bran),scrd.bran_by_memb)
@@ -263,7 +269,6 @@ function run_DiffusionMonteCarlo_TBH(config::Dict)
         end
     end
     if todo["plot_stats"]
-        ense,scrd = Resemble.load_algo_state(simdir)
         initinfo = jldopen(initfile,"r") do f
             return (; (Symbol(k)=>f[k] for k=keys(f))...)
         end
@@ -303,7 +308,7 @@ end
 
 function main_dmctbh()
     config = TOML.parsefile("config_DiffusionMonteCarlo_TruncatedBurgersHopf.toml")
-    for inversetemp = [0,350,700]
+    for inversetemp = [0,1100,1150,1200,1300,1600,2000,3000,4000,5000,6000,8000,10000][10]
         config["inversetemp"] = inversetemp
         run_DiffusionMonteCarlo_TBH(config)
     end

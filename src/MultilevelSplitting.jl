@@ -376,15 +376,16 @@ function compute_plot_tailstats(
                      isa(qoitarget_spec, Function) ? map(memb->qoitarget_spec(get_membqois(memb,scrd)), 1:size(ense)) : 
                      error()
                     )
-        ccdfcond_emp_anconly = CCDF_empirical(scrd.membscore_peaks[ancs]; xlo=scrd.scorelevel_base)
-        println("Max anc score = $(maximum(scrd.membscore_peaks[ancs]))")
+        qoitarget_peaks = map(memb->maximum(filter(!isnan, qoitarget[memb])), 1:size(ense))
+        ccdfcond_emp_anconly = CCDF_empirical(qoitarget_peaks[ancs]; xlo=scrd.scorelevel_base)
+        println("Max anc score = $(maximum(qoitarget_peaks[ancs]))")
         tailstats_ms_anconly = TailStatistics(scrd.returnperiod_base, NFr(alpm.horizon), ccdfcond_emp_anconly)
         
         membs_valid = findall(>(scrd.scorelevel_base), scrd.membscore_peaks)
-        ccdfcond_emp_unweighted = CCDF_empirical(scrd.membscore_peaks[membs_valid]) 
+        ccdfcond_emp_unweighted = CCDF_empirical(qoitarget_peaks[membs_valid]) 
         tailstats_ms_unweighted = TailStatistics(scrd.returnperiod_base, NFr(alpm.horizon), ccdfcond_emp_unweighted)
 
-        ccdfcond_emp = CCDF_empirical_fixedweights(scrd.membscore_peaks[membs_valid], scrd.membweights[membs_valid]; xlo=scrd.scorelevel_base) # unweighted
+        ccdfcond_emp = CCDF_empirical_fixedweights(qoitarget_peaks[membs_valid], scrd.membweights[membs_valid]; xlo=scrd.scorelevel_base) # unweighted
         tailstats_ms = TailStatistics(scrd.returnperiod_base, NFr(alpm.horizon), ccdfcond_emp)
         @infiltrate
 

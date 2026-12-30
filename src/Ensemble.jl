@@ -1,14 +1,19 @@
 
 
+"""
+Information to kick off a numerical integration: 
+forcing, duration, files, directories, and initial conditions
+Implementation is left to the dynamical system specification
+"""
 abstract type AbstractMemberFDIC end # files, duration, and initial condition
-function time_from_sime end
 
+"""
+Metadata for a single trajectory run. 
+"""
 struct EnsembleMember
-    # Timing doesn't have to correlate with numerical timestep or physical time units 
     fdic::AbstractMemberFDIC 
-    # Although FDIC typically has the timespan as attributes of its own, there are some algorithms that call for stopping the simulation upon crossing some threshold, which means the final time might not be known in advance and so can't go into FDIC. The sime_init and Nsnap fields of EnsembleMember should be created only after the integration is finished. 
     sime_init::Int64 # time is measured in "SI" units: snapshot index 
-    Nsnap::Int64 # how many time intervals are in this trajectory segment
+    Nsnap::Int64 # how many time intervals are in this trajectory segment, which is one more than the trajectory duration
 end
 struct Ensemble
     memblist::Vector{EnsembleMember}

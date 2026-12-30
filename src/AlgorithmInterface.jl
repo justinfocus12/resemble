@@ -1,7 +1,10 @@
 
 # ------ Type definitions -------
+"""Physical and numerical parameters for integrating a dynamical system"""
 abstract type AbstractPhysicsParams{NFr<:Real} end
+"""Parameters for a rare event algorithm, nothing to do with physical parameters"""
 abstract type AbstractAlgoParams end # things essential to the algorithm that don't depend on the physics 
+"""Sufficient statistics from an ensemble to determine how to extend it according to a certain algorithm"""
 abstract type AbstractScorecard{NFr<:Real} end  # progress of ensemble members etc 
 
 

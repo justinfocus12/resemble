@@ -256,7 +256,7 @@ function compute_plot_tailstats(
 end
 
 function plot_aggregate_tailstats(
-        alpm::DiffusionMonteCarloParams,
+        alpm::DiffusionMonteCarloParams{NFr},
         ;
         statsfiles::Vector{String}, 
         qoilabel::String, 
@@ -266,7 +266,7 @@ function plot_aggregate_tailstats(
         replot::Bool=true, 
         dtofds::Function=identity,
         labelinflation::Number=1,
-    ) 
+    ) where NFr<:Real
     get_tast(irun) = jldopen(statsfiles[irun],"r") do f
         (; (kw=>f[string(kw)] for kw=[:tailstats_DMC_unweighted,:tailstats_DMC,:cost_DMC])...)
     end
@@ -287,16 +287,16 @@ function plot_aggregate_tailstats(
         #scatterlines!(ax, dtofds.(tailstats_DMC_unweighted[irun].retpers), tailstats_DMC_unweighted[irun].ccdfcond.levels; color=:purple, labelargs_DMC_unweighted..., markersize=1)
     end
     # TODO aggregate into a super-ensemble 
-    ccdf_combined = reduce((ccdf1,ccdf2)->combine_ccdfs(ccdf1,ccdf2; normalize=false), getfield.(tailstats_DMC, :ccdfcond))
-    levels_combined = ccdf_combined.levels
-    ccdf_combined.excprobs ./= Nrun
+    levels_combined = sort(unique(reduce(vcat, (ts.ccdfcond.levels for ts=tailstats_DMC)))) #collect(range(minimum(levels_lo)+eps(NFr),maximum(levels_hi)-eps(NFr); length=60))
+    levels_combined[end] -= eps(NFr)
     ccdfs_interp = map(ts->interp_ccdf(ts.ccdfcond, levels_combined), tailstats_DMC)
     ccdf_combined = CCDF(levels_combined, reduce(.+, map(c->c.excprobs./Nrun, ccdfs_interp)))
     returnperiod_base = minimum(tast->tast.retpers[1], tailstats_DMC)
     tailstats_combined = TailStatistics(returnperiod_base, returnperiod_base, ccdf_combined)
     lines!(ax, dtofds.(tailstats_combined.retpers), tailstats_combined.ccdfcond.levels; color=:red, label=@sprintf("%d×DMC mean\n%.1E", Nrun, dtofds(sum(cost_DMC))), linestyle=:solid, linewidth=2)
     if !isnothing(tailstats_ref)
-        lines!(ax, dtofds.(tailstats_ref.retpers), tailstats_ref.ccdfcond.levels; color=:black, label=@sprintf("DS\n%.1E",dtofds(maximum(filter(isfinite, tailstats_ref.retpers)))), linestyle=(:dash,:dense), )
+        cost_DS = maximum(filter(isfinite,tailstats_ref.retpers))
+        lines!(ax, dtofds.(tailstats_ref.retpers), tailstats_ref.ccdfcond.levels; color=:black, label=@sprintf("DS\n%.1E",dtofds(cost_DS)), linestyle=(:dash,:dense), )
     end
     leg = axislegend(ax; position=:rb, theme_legend(; labelinflation)...)
     save(figfile,fig)

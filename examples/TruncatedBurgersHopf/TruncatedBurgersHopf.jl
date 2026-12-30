@@ -245,6 +245,17 @@ function trajectorize(F::Function)
     return G
 end
 
+function trajectorize(F::typeof(spec2gridpoint))
+    function G(uoksnaps::Matrix{NFr},x::NFr) where NFr<:Real
+        Kx = size(uoksnaps,1) - 1
+        cc = cos.((0:Kx).*x)
+        ss = sin.((0:Kx).*x)
+        uatx .= (cc'*real.(uoksnaps) .- ss'*imag.(uoksnaps))'
+        return uatx
+    end
+    return G
+end
+
 function meansquare(uok::Vector{Complex{NFr}}) where NFr<:Real
     return abs2(uok[1]) + meansquaredev(uok)
 end

@@ -199,78 +199,6 @@ function Resemble.build_fdic(ense::Resemble.Ensemble, scrd::Resemble.BranchingSc
     return fdic #(; parentmemb,fdic)
 end
 
-function plot_error_growth(ense::Resemble.Ensemble, scrd::Resemble.BranchingScorecard, phpm::TBHBranchingPhysicsParams{NFr}, alpm::Resemble.BranchingParams{NFr}, 
-        ;
-        distfun=nothing,
-        plotdir::String,
-        procdir::String,
-        whorl::Int64,
-        born_rule=first,
-        pert_wavenums::Vector{Int64},
-        minpertmag=nothing,
-    ) where NFr<:Real
-    # TODO 
-    tbhpm = phpm.tbhpm
-    whmembs = Resemble.whorl_members(ense.famtree, whorl; born_rule)
-    Nmemb = length(whmembs)
-    ssnaps = Resemble.ssnaps_of_member(ense.memblist[whmembs[1]])
-    Nsnap = length(ssnaps)
-    tsnaps = Resemble.time_from_sime.(Ref(ense), ssnaps)
-    t0 = tsnaps[1]
-    tsnaps .-= t0
-    uoksnaps = zeros(Complex{NFr}, (Nmemb, tbhpm.Kx+1, Nsnap))
-    imemb0 = findfirst(==(born_rule(whmembs)), whmembs)
-    for (i_memb,memb) in enumerate(whmembs)
-        jldopen(ense.memblist[memb].fdic.traj_filepath, "r") do f
-            uoksnaps[i_memb,:,:] .= f["uoksnaps"]
-        end
-    end
-    ensmean = mean(uoksnaps; dims=1)
-    dspecmean_from_nopert = abs2.(mean((uoksnaps .- uoksnaps[imemb0:imemb0,:,:]); dims=1)[1,:,:])
-    dspecmean_from_ensmean = mean(abs2.(uoksnaps .- ensmean); dims=1)[1,:,:]
-
-
-    dists_from_nopert = zeros((Nmemb,Nsnap))
-    dists_from_ensmean = zeros((Nmemb,Nsnap))
-    if isnothing(distfun)
-        distfun = (u,v) -> energy(u .- v) # DKE
-    end
-    for i_memb = 1:Nmemb
-        for isnap = 1:Nsnap
-            dists_from_nopert[i_memb,isnap] = distfun(@view(uoksnaps[i_memb,:,isnap]), @view(uoksnaps[imemb0,:,isnap]))
-            dists_from_ensmean[i_memb,isnap] = distfun(@view(uoksnaps[i_memb,:,isnap]), @view(ensmean[1,:,isnap]))
-        end
-    end
-
-    jldopen(joinpath(procdir,"errgrowth.jld2"), "w") do f
-        f["dists_from_nopert"] = dists_from_nopert
-        f["dists_from_ensmean"] = dists_from_ensmean
-    end
-
-
-    if isnothing(minpertmag); minpertmag = reduce(min, (D->minimum(filter(>(0),D))).((dists_from_nopert, dists_from_ensmean))); end
-
-    thmax = theme_ax()
-    fig = Figure(size=(300,500))
-    lout = fig[1,1] = GridLayout()
-    distmax = 3*reduce(max, maximum.((dists_from_nopert,dists_from_ensmean)))
-    axlims = ((tsnaps[1],tsnaps[end]), (minpertmag, distmax))
-    ax1 = Axis(lout[1,1]; thmax..., xlabel=@sprintf("𝑡-%.1f", t0), ylabel="(½)‖δ𝑢‖²", title=label(phpm), xlabelvisible=false, xticklabelsvisible=false, limits=axlims, yscale=log10)
-    for i_memb = 1:Nmemb
-        lines!(ax1, tsnaps, dists_from_nopert[i_memb,:]; color=:grey79)
-    end
-    lines!(ax1, tsnaps, dists_from_nopert[imemb0,:]; color=:black)
-
-    ax3 = Axis(lout[2,1]; thmax..., xlabel=@sprintf("𝑡-%.1f", t0), ylabel="𝑘")
-    hm3 = heatmap!(ax3, tsnaps, collect(0:tbhpm.Kx), dspecmean_from_nopert'; colormap=:amp) 
-    hlines!(ax3, pert_wavenums; color=:black, linestyle=(:dash,:dense), linewidth=0.5)
-
-    linkxaxes!(ax1, ax3, )
-    rowgap!(lout, 1, 0)
-    save(joinpath(plotdir,"errgrowth_whorl$(whorl).png"), fig)
-
-
-end
 
 function get_simdir(exptdir::String, phpm::TBHBranchingPhysicsParams, alpm::Resemble.BranchingParams)
     simdir = joinpath(exptdir, slug(phpm.tbhpm), slug(phpm), Resemble.slug(alpm))
@@ -315,7 +243,7 @@ function find_initial_conditions_from_DS(
         return (; uoksnaps=f["uoksnaps"], umomsnaps=f["umomsnaps"])
     end
     uok1,umom1 = load_uoksnaps_umomsnaps_DS_memb(1);
-
+    println("about to load tsnaps")
     tsnaps_chunks_DS = map(load_tsnaps_DS_memb, 1:Nmemb_DS)
     tsnap_starts_DS = first.(tsnaps_chunks_DS)
     tsnap_stops_DS = last.(tsnaps_chunks_DS)
@@ -326,6 +254,7 @@ function find_initial_conditions_from_DS(
     qoisnaps_DS = (; (qoiname=>reduce(Resemble.catclip,getfield.(qoisnaps_DS_chunks,qoiname)) for qoiname=qoinames)...)
     println("catclipped")
     qoitarget_snaps = qoifun_target(qoisnaps_DS)
+    println("computed target")
     itmin = searchsortedfirst(tsnaps_DS, horizon_prepeak_phys)
     sniptime(arr) = (timedim = ndims(arr); Nt = size(arr,timedim); selectdim(arr, timedim, itmin+1:Nt))
     (
@@ -341,7 +270,9 @@ function find_initial_conditions_from_DS(
     threshold = NFr(quantile(qoitarget_snaps, 1-qoicquant_target))
 
     # finding multiple
+    println("about to find peaks")
     qoispeak,isnaps_peak = Resemble.find_peaks_over_threshold(qoitarget_snaps[(1+dsofdt(horizon_prepeak_phys)):end-dsofdt(horizon_postpeak_phys)-1], threshold, dsofdt(mingap_phys), dsofdt(mingap_phys))
+    println("finished finding peaks")
     @infiltrate any(diff(isnaps_peak) .< dsofdt(mingap_phys))
     isnaps_peak .+= dsofdt(horizon_prepeak_phys)
     returnperiod_base = NFr(mean(diff(isnaps_peak)))
@@ -384,7 +315,9 @@ function find_initial_conditions_from_DS(
         for qoiname=qoinames
             qoisnaps_segments[i_peak][qoiname] .= peak_context.qoisnaps_segment[qoiname]
         end
-        println("contextualizd peak $(i_peak) out of $(length(isnaps_peak))")
+        if mod(i_peak-1,100) == 0
+            println("contextualized peak $(i_peak) out of $(length(isnaps_peak))")
+        end
     end
 
     return (; 
@@ -476,7 +409,9 @@ function initialize_fdics_scrds(
         return scrd_init,fdic_root
     end
     for i_root = 1:Ninit
-        println("Starting to build fdic $(i_root) out of $(length(times_target))")
+        if mod(i_root-1,100) == 0
+            println("Starting to build fdic $(i_root) out of $(length(times_target))")
+        end
         scrd_init,fdic_root = build_next_fdic_scorecard(i_root,getindex.((times_target,times_root,uoks_root,umoms_root), i_root)...)
         push!(fdics_root,fdic_root)
         push!(scrds_init,scrd_init)
